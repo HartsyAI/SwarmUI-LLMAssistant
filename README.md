@@ -635,11 +635,11 @@ Twenty tools are built in (the table below). The tools that belong to a feature 
 | `fuse_image_descriptions` | Captions several images with role-specific prompts (style / subject / setting / reference) and merges them into one prompt. | ✅ | `llm_tool_vision` |
 | `batch_caption_folder` | Captions every image in a folder and writes `.txt` sidecars, for LoRA dataset prep. Sandboxed to your Output dir. | ❌ | `llm_tool_vision` |
 | `web_search` | DuckDuckGo HTML scrape. Returns `{title, url, snippet}`. | ✅ | `llm_tool_web_search` |
-| `file_read` | Reads a text file inside SwarmUI's `Data` directory. 64 KB default cap. | ✅ | `llm_tool_file_read` |
-| `file_list` | Lists one folder of what `file_read` can reach: `Data` and the `file_write` folder. No path lists the top. Up to 200 entries per place. | ✅ | `llm_tool_file_read` |
+| `file_read` | Reads a text file in your assistant folder, `Output/…/llm_assistant/` (where `file_write` saves). 64 KB default cap. | ✅ | `llm_tool_file_read` |
+| `file_list` | Lists one folder of your assistant folder. No path lists the top. Up to 200 entries. | ✅ | `llm_tool_file_read` |
 | `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). | ✅ | `llm_tool_file_write` |
 | `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
-| `shell_exec` | Runs a shell command on the host. Sandboxed working dir, 30 s default timeout, 64 KB output cap. | ❌ | `llm_tool_shell_exec` |
+| `shell_exec` | Runs a shell command on the host, starting in your assistant folder. 30 s default timeout, 64 KB output cap. A command can reach whatever SwarmUI's account can. | ❌ | `llm_tool_shell_exec` |
 | `memory_write` | Saves one note to the calling user's private memory (replacing the name, pronouns, bio or current work when those are written again). | ✅ | `llm_tool_memory` |
 | `memory_read` | Reads the calling user's memory notes (optionally the ones matching a `query`). | ✅ | `llm_tool_memory` |
 | `swarm_docs` | Lists and reads SwarmUI's bundled docs. Sandboxed strictly to `docs/`. | ✅ | `llm_tool_swarm_docs` |
@@ -664,6 +664,7 @@ Four read-only tools let the chat model look at what the user has before it gene
 
 ### Guardrails
 
+- **SwarmUI's data folder is out of reach of the tools' paths.** The data folder (settings, backends and their API keys, users), and the settings and backends files where they are kept elsewhere, are refused whatever folder a path starts in, by the file tools, the folder given to `batch_caption_folder`, the code tools (a workspace that holds SwarmUI itself leaves its data folder out, and the data folder cannot be added as a workspace) and links that lead there. What a model learns from it comes from core's API for your session (the image model, preset and wildcard listings). **To give the assistant a file, put it in `Output/<you>/llm_assistant/`.** Two things this cannot cover: `shell_exec` and `code_bash` run real commands, which reach whatever SwarmUI's account can (both are off by default and granted to nobody), and a skill's own files are read from the extension's skill folders.
 - **Permissions are keyed on the *handler*, not the tool id**, so defining a custom tool `{ id: "harmless", handlerId: "shell_exec" }` can't bypass the `shell_exec` gate.
 - **60-second execution timeout** per tool call by default, plus each tool's own limits. A few tools set their own: `generate_image` 10 minutes, `shell_exec` and `code_bash` their command limit plus 10 seconds, `search_knowledge` 90 seconds, `session_wait` its wait limit plus 30 seconds, and an MCP tool its server's time limit plus 5 seconds.
 - **Rate limits**: a per-user, per-tool sliding hour window. Defaults: `http_request` 60/h, `web_search` 30/h, `shell_exec` 20/h, `generate_image` 100/h, `batch_caption_folder` 5/h. Override per tool in its editor; `0` means unlimited.

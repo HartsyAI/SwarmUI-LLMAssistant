@@ -62,6 +62,11 @@ public class BatchCaptionFolderTool : ToolHandler
             if (consoleErr is not null) Logs.Warning($"[LLMAssistant] batch_caption_folder rejected path: {consoleErr}");
             return new JObject { ["success"] = false, ["error"] = userErr ?? "Invalid folder." };
         }
+        // A link in the output folder could lead into SwarmUI's own data, which no tool path reaches.
+        if (PathSandbox.IsBlocked(PathSandbox.RealPath(Path.GetFullPath(fullFolder)), PathSandbox.BlockedPaths()))
+        {
+            return new JObject { ["success"] = false, ["error"] = "SwarmUI's data folder is not available to tools." };
+        }
         if (!Directory.Exists(fullFolder))
         {
             return new JObject { ["success"] = false, ["error"] = $"Folder not found: {folder}" };

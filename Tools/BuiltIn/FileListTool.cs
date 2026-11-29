@@ -1,12 +1,11 @@
 using System.IO;
 using Newtonsoft.Json.Linq;
-using SwarmUI.Core;
-using SwarmUI.Utils;
+using Hartsy.Extensions.LLMAssistant.Services;
 
 namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 
-/// <summary>Built-in tool: list one folder of what <see cref="FileReadTool"/> can read (the SwarmUI Data directory and the calling user's <see cref="FileWriteTool"/> output
-/// sandbox), so a model can find a file's path before it reads it. A folder asked for by name is checked with <see cref="WebServer.CheckFilePath"/>, as a file read is.</summary>
+/// <summary>Built-in tool: list one folder of the calling user's assistant folder (<see cref="FileWriteTool.GetSandboxRoot"/>), so a model can find a file's path before it reads it. Nothing outside
+/// that folder is listed.</summary>
 public class FileListTool : ToolHandler
 {
     /// <inheritdoc/>
@@ -15,104 +14,79 @@ public class FileListTool : ToolHandler
     /// <inheritdoc/>
     public override ToolRisk Risk => ToolRisk.Read;
 
-    /// <summary>Most folders and files together listed for one location.</summary>
+    /// <summary>Most folders and files together in one listing.</summary>
     internal const int MaxEntries = 200;
-
-    /// <summary>What a result calls the SwarmUI Data directory.</summary>
-    internal const string DataLocation = "data";
-
-    /// <summary>What a result calls the folder file_write saves into.</summary>
-    internal const string WrittenLocation = "file_write";
 
     /// <inheritdoc/>
     public override Task<JObject> Execute(ToolExecutionContext ctx)
     {
-        // The same two places file_read looks in, in the order it looks.
-        List<(string Name, string Root)> locations = [(DataLocation, Path.GetFullPath("Data"))];
-        if (ctx.Session?.User is not null)
+        if (ctx.Session?.User is null)
         {
-            locations.Add((WrittenLocation, FileWriteTool.GetSandboxRoot(ctx.Session.User)));
+            return Task.FromResult(Fail("file_list requires an authenticated user."));
         }
-        return Task.FromResult(List(ctx.Args["path"]?.ToString(), locations, ctx.Ct));
+        return Task.FromResult(List(FileWriteTool.GetSandboxRoot(ctx.Session.User), ctx.Args["path"]?.ToString(), PathSandbox.BlockedPaths(), ctx.Ct));
     }
 
-    /// <summary>Lists the folder <paramref name="path"/> (empty for the top) in each of <paramref name="locations"/> that has it. The result is
-    /// <c>{success, path, locations: [{location, folders, files: [{name, size}], truncated}]}</c>, or an error when no location has such a folder.</summary>
-    internal static JObject List(string path, IReadOnlyList<(string Name, string Root)> locations, CancellationToken ct = default)
+    /// <summary>Lists the folder <paramref name="path"/> (empty for the top) inside <paramref name="root"/>. The result is <c>{success, path, folders, files: [{name, size}], truncated}</c>: subfolders,
+    /// then files, each by name, at most <see cref="MaxEntries"/> together.</summary>
+    internal static JObject List(string root, string path, IReadOnlyList<string> blocked, CancellationToken ct = default)
     {
         string folder = (path ?? "").Replace('\\', '/').Trim().Trim('/');
         if (folder == ".")
         {
             folder = "";
         }
-        JArray found = [];
-        string refusal = null;
-        bool isFile = false;
         try
         {
-            foreach ((string name, string root) in locations)
+            if (!FileWriteTool.TryResolveInSandbox(root, folder, blocked, out string full, out string error))
             {
-                string full = root;
-                if (folder.Length > 0)
+                return Fail(error);
+            }
+            if (File.Exists(full))
+            {
+                return Fail($"That is a file, not a folder. Read it with file_read: {path}");
+            }
+            JArray folders = [];
+            JArray files = [];
+            bool truncated = false;
+            if (Directory.Exists(full))
+            {
+                DirectoryInfo directory = new(full);
+                foreach (DirectoryInfo sub in directory.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    (string checkedPath, string consoleError, string userError) = WebServer.CheckFilePath(root, folder);
-                    if (checkedPath is null)
+                    ct.ThrowIfCancellationRequested();
+                    if (folders.Count >= MaxEntries)
                     {
-                        Logs.Warning($"[LLMAssistant] file_list rejected path: {consoleError}");
-                        refusal = userError;
-                        continue;
+                        truncated = true;
+                        break;
                     }
-                    full = checkedPath;
+                    folders.Add(sub.Name);
                 }
-                if (File.Exists(full))
+                foreach (FileInfo file in directory.EnumerateFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    isFile = true;
-                }
-                else if (Directory.Exists(full))
-                {
-                    found.Add(ListFolder(name, new DirectoryInfo(full), ct));
+                    ct.ThrowIfCancellationRequested();
+                    if (folders.Count + files.Count >= MaxEntries)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    // A link's size is its target's, which may lie outside the folder: none is given for one.
+                    files.Add(new JObject { ["name"] = file.Name, ["size"] = file.LinkTarget is null ? file.Length : 0 });
                 }
             }
+            // The top is always there to ask about, even before anything is in it.
+            else if (folder.Length > 0)
+            {
+                return Fail($"Folder not found: {path}");
+            }
+            return new JObject { ["success"] = true, ["path"] = folder, ["folders"] = folders, ["files"] = files, ["truncated"] = truncated };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new JObject { ["success"] = false, ["error"] = ex.Message };
+            return Fail(ex.Message);
         }
-        // The top is always there to ask about, even before anything is in it.
-        if (found.Count == 0 && folder.Length > 0)
-        {
-            string error = isFile ? $"That is a file, not a folder. Read it with file_read: {path}" : refusal ?? $"Folder not found: {path}";
-            return new JObject { ["success"] = false, ["error"] = error };
-        }
-        return new JObject { ["success"] = true, ["path"] = folder, ["locations"] = found };
     }
 
-    /// <summary>One location's folder: its subfolders, then its files with their sizes, each by name, at most <see cref="MaxEntries"/> together.</summary>
-    private static JObject ListFolder(string location, DirectoryInfo directory, CancellationToken ct)
-    {
-        JArray folders = [];
-        JArray files = [];
-        bool truncated = false;
-        foreach (DirectoryInfo sub in directory.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (folders.Count >= MaxEntries)
-            {
-                truncated = true;
-                break;
-            }
-            folders.Add(sub.Name);
-        }
-        foreach (FileInfo file in directory.EnumerateFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (folders.Count + files.Count >= MaxEntries)
-            {
-                truncated = true;
-                break;
-            }
-            files.Add(new JObject { ["name"] = file.Name, ["size"] = file.Length });
-        }
-        return new JObject { ["location"] = location, ["folders"] = folders, ["files"] = files, ["truncated"] = truncated };
-    }
+    /// <summary>A failed result.</summary>
+    private static JObject Fail(string error) => new() { ["success"] = false, ["error"] = error };
 }

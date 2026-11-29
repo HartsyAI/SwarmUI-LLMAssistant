@@ -1,11 +1,13 @@
 using System.IO;
+using System.Text.RegularExpressions;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.Services;
 
 /// <summary>Keeps a path inside a root folder. One check, used by everything that takes a path from a model: it refuses a path that climbs out
 /// with <c>..</c>, an absolute path that is not inside the root, names the host reserves (Windows device names, alternate data streams,
 /// UNC shares), and, unlike a purely textual check, follows symbolic links and junctions, so a link inside the root that points outside it
-/// cannot be used to reach what lies beyond.</summary>
+/// cannot be used to reach what lies beyond. Whatever the root, it never gives a path in SwarmUI's own data (see <see cref="BlockedPaths"/>).</summary>
 public static class PathSandbox
 {
     /// <summary>Windows device names, which open a device rather than a file whatever their extension.</summary>
@@ -14,12 +16,68 @@ public static class PathSandbox
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
+    /// <summary>What a refusal of one of <see cref="BlockedPaths"/> says.</summary>
+    private const string BlockedError = "SwarmUI's data folder is not available to tools.";
+
+    /// <summary>The shape of a Windows short (8.3) name such as <c>BACKEN~1.FDS</c>, another spelling of a longer name.</summary>
+    private static readonly Regex ShortName = new(@"^(?=[^.]{1,8}(\.|$))[^.]*~\d+(\.[^.]{0,3})?$", RegexOptions.Compiled);
+
     /// <summary>How path text compares on this host: names are not case-sensitive on Windows.</summary>
     private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>Resolves <paramref name="requested"/> (relative to <paramref name="root"/>, or absolute and inside it; empty means the root itself) to a full
-    /// path inside the root. Returns false with the reason in <paramref name="error"/> (written for the model, never naming host paths) when it cannot.</summary>
+    /// path inside the root. Returns false with the reason in <paramref name="error"/> (written for the model, never naming host paths) when it cannot, or when the path is one of <see cref="BlockedPaths"/>.</summary>
     public static bool TryResolve(string root, string requested, out string fullPath, out string error)
+        => TryResolve(root, requested, BlockedPaths(), out fullPath, out error);
+
+    /// <summary><see cref="TryResolve(string, string, out string, out string)"/> with the refused paths given: real paths, or none for the extension's own folders.</summary>
+    internal static bool TryResolve(string root, string requested, IReadOnlyList<string> blocked, out string fullPath, out string error)
+    {
+        if (!ResolveInside(root, requested, out fullPath, out error))
+        {
+            return false;
+        }
+        if (IsBlocked(fullPath, blocked))
+        {
+            fullPath = null;
+            error = BlockedError;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>SwarmUI's own data, which no tool path may reach whatever folder it starts from: the data folder (settings, backends and their keys, users), and the settings and backends files
+    /// where those are kept elsewhere. What a model may know of it comes from core's API, for the calling user's session.</summary>
+    public static List<string> BlockedPaths()
+    {
+        List<string> blocked = [];
+        foreach (string path in new[] { Program.DataDir, Program.SettingsFilePath, Program.Backends?.SaveFilePath })
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                blocked.Add(RealPath(Path.GetFullPath(path)));
+            }
+        }
+        return blocked;
+    }
+
+    /// <summary>Whether <paramref name="fullPath"/> (a real path) is one of <paramref name="blocked"/> or under one. Case is ignored on every host: some file systems ignore it, and refusing a look-alike costs nothing.</summary>
+    public static bool IsBlocked(string fullPath, IReadOnlyList<string> blocked)
+    {
+        string path = TrimEnd(Path.GetFullPath(fullPath));
+        foreach (string entry in blocked)
+        {
+            string no = TrimEnd(Path.GetFullPath(entry));
+            if (path.Equals(no, StringComparison.OrdinalIgnoreCase) || path.StartsWith(no + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The checks that keep a requested path inside the root.</summary>
+    private static bool ResolveInside(string root, string requested, out string fullPath, out string error)
     {
         fullPath = null;
         error = null;
@@ -78,6 +136,12 @@ public static class PathSandbox
         if (!IsInside(rootFull, candidate))
         {
             error = "The path is outside the workspace.";
+            return false;
+        }
+        // A short name would spell a folder or file in a way the checks on names do not see.
+        if (OperatingSystem.IsWindows() && Path.GetRelativePath(rootFull, candidate).Split(Path.DirectorySeparatorChar).Any(ShortName.IsMatch))
+        {
+            error = "Short (8.3) names are not allowed. Use the full name.";
             return false;
         }
         fullPath = RealPath(candidate);

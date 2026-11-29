@@ -152,10 +152,10 @@ public static class LLMAssistantAPI
         "Allows the LLM to call the built-in web_search tool (DuckDuckGo scrape) to fetch results from the internet.",
         PermissionDefault.POWERUSERS, LLMAssistantPermGroup, PermSafetyLevel.UNTESTED));
 
-    /// <summary>Permission to use the <c>file_read</c> and <c>file_list</c> built-in tools (sandboxed to SwarmUI/Data and the file_write output sandbox).</summary>
+    /// <summary>Permission to use the <c>file_read</c> and <c>file_list</c> built-in tools (limited to the calling user's assistant folder in their output).</summary>
     public static readonly PermInfo PermToolFileRead = Permissions.Register(new(
         "llm_tool_file_read", "[LLM Tool] Read File",
-        "Allows the LLM to call the built-in file_read and file_list tools. Sandboxed to SwarmUI's Data directory and the calling user's file_write output sandbox, but still lets the LLM list and read arbitrary files within those.",
+        "Allows the LLM to call the built-in file_read and file_list tools. Limited to the calling user's assistant folder in their output (where file_write saves); nothing else on the server, SwarmUI's data folder included, can be read with them.",
         PermissionDefault.POWERUSERS, LLMAssistantPermGroup, PermSafetyLevel.RISKY));
 
     /// <summary>Permission to use the <c>file_write</c> built-in tool (sandboxed to SwarmUI/Output).</summary>

@@ -154,6 +154,11 @@ public static class WorkspaceService
             error = "A drive or filesystem root cannot be a workspace.";
             return null;
         }
+        if (PathSandbox.IsBlocked(PathSandbox.RealPath(full), PathSandbox.BlockedPaths()))
+        {
+            error = "SwarmUI's data folder cannot be a workspace.";
+            return null;
+        }
         lock (SettingsService.SettingsLock)
         {
             JObject layer = SettingsService.GetSettings();

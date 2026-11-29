@@ -38,6 +38,14 @@ public class FileWriteTool : ToolHandler
         return Path.GetFullPath(Path.Combine(user.OutputDirectory, SandboxSubdir));
     }
 
+    /// <summary>Resolves a path a model gave, relative to the assistant folder <paramref name="root"/>, for the file tools: a leading slash is taken as the folder itself, and nothing outside it is given.</summary>
+    internal static bool TryResolveInSandbox(string root, string path, IReadOnlyList<string> blocked, out string fullPath, out string error)
+    {
+        bool resolved = PathSandbox.TryResolve(root, (path ?? "").Trim().TrimStart('/', '\\'), blocked, out fullPath, out error);
+        error = error?.Replace("the workspace", "the assistant folder");
+        return resolved;
+    }
+
     public override async Task<JObject> Execute(ToolExecutionContext ctx)
     {
         JObject args = ctx.Args;
@@ -87,26 +95,13 @@ public class FileWriteTool : ToolHandler
         {
             string sandboxRoot = GetSandboxRoot(session.User);
             Directory.CreateDirectory(sandboxRoot);
-            // SwarmUI's canonical sandbox check (handles traversal, symlinks, normalization).
-            (string fullPath, string consoleError, string userError) = WebServer.CheckFilePath(sandboxRoot, path);
-            if (fullPath is null)
+            if (!TryResolveInSandbox(sandboxRoot, path, PathSandbox.BlockedPaths(), out string resolved, out string pathError))
             {
-                if (consoleError is not null) Logs.Warning($"[LLMAssistant] file_write rejected path: {consoleError}");
-                return new JObject { ["success"] = false, ["error"] = userError ?? "Invalid path." };
+                Logs.Warning($"[LLMAssistant] file_write rejected path '{path}': {pathError}");
+                return new JObject { ["success"] = false, ["error"] = pathError };
             }
-            // Defense-in-depth: re-verify the resolved path lives inside the sandbox. WebServer.CheckFilePath
-            // is already the primary line of defense; this second check guards against a regression in that
-            // helper or an unusual symlink/junction case it didn't catch.
-            string sandboxFull = Path.GetFullPath(sandboxRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string targetFull = Path.GetFullPath(fullPath);
-            bool isInside = targetFull.Equals(sandboxFull, StringComparison.Ordinal)
-                || targetFull.StartsWith(sandboxFull + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                || targetFull.StartsWith(sandboxFull + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
-            if (!isInside)
-            {
-                Logs.Warning($"[LLMAssistant] file_write defense-in-depth check rejected '{targetFull}' (sandbox '{sandboxFull}').");
-                return new JObject { ["success"] = false, ["error"] = "Path escaped sandbox (defense-in-depth check failed)." };
-            }
+            // Written, and addressed, under the folder as it is configured: the output folder may itself be a link, which the resolved path has followed.
+            string fullPath = Path.GetFullPath(Path.Combine(sandboxRoot, PathSandbox.Relative(PathSandbox.RealPath(sandboxRoot), resolved)));
             string parentDir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(parentDir))
             {

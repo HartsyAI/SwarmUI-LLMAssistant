@@ -566,7 +566,7 @@ public static class ToolRegistryService
         {
             ["id"] = ToolConstants.FileRead,
             ["name"] = "Read File",
-            ["description"] = "Read a text file from the user's SwarmUI data directory, or from the file_write sandbox (so a file you wrote with file_write can be read back). Sandboxed - cannot access files outside those two locations.",
+            ["description"] = "Read a text file from your assistant folder, which holds what file_write saves. Use file_list to find paths. Nothing outside that folder can be read.",
             ["parameters"] = new JObject
             {
                 ["type"] = "object",
@@ -575,7 +575,7 @@ public static class ToolRegistryService
                     ["path"] = new JObject
                     {
                         ["type"] = "string",
-                        ["description"] = "Relative path within SwarmUI's Data directory."
+                        ["description"] = "Relative path inside the assistant folder."
                     },
                     ["maxBytes"] = new JObject
                     {
@@ -598,7 +598,7 @@ public static class ToolRegistryService
         {
             ["id"] = ToolConstants.FileList,
             ["name"] = "List Files",
-            ["description"] = "List the folders and files file_read can reach: SwarmUI's data directory and the folder file_write saves into. Call it with no path to see the top, then with a folder's path to look inside. Use it to find a file's path before reading it.",
+            ["description"] = "List the folders and files in your assistant folder, which holds what file_write saves. Call it with no path to see the top, then with a folder's path to look inside. Use it to find a file's path before reading it.",
             ["parameters"] = new JObject
             {
                 ["type"] = "object",
@@ -863,7 +863,7 @@ public static class ToolRegistryService
                     ["workingDirectory"] = new JObject
                     {
                         ["type"] = "string",
-                        ["description"] = "Optional working directory (relative to the SwarmUI Data folder; must stay inside it)."
+                        ["description"] = "Optional working directory, relative to the assistant folder (where commands start by default); must stay inside it."
                     },
                     ["timeoutSeconds"] = new JObject
                     {
