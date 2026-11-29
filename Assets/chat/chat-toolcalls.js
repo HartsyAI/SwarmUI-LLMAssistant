@@ -26,6 +26,7 @@
         generate_image: ['Generated an image', 'generated {n} images', 'Generating an image'],
         web_search: ['Searched the web', 'searched the web {n} times', 'Searching the web'],
         file_read: ['Read a file', 'read {n} files', 'Reading a file'],
+        file_list: ['Listed files', 'listed files {n} times', 'Listing files'],
         file_write: ['Wrote a file', 'wrote {n} files', 'Writing a file'],
         shell_exec: ['Ran a command', 'ran {n} commands', 'Running a command'],
         http_request: ['Made a request', 'made {n} requests', 'Making a request'],

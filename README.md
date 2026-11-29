@@ -395,7 +395,7 @@ The **Ask / Auto / Plan** control in the composer sets how this chat approves to
 
 **Allow for this chat** covers that one tool until the chat is deleted or the server restarts. A denied call gives the model a refusal result it can act on, so it carries on without the tool. Stop, closing the tab or deleting the chat while a call waits ends the wait. You are asked only about tools you are allowed to use, and a tool you run yourself from the `/` picker is never asked about. Voice turns have nobody to ask, so they always run in Auto.
 
-Each tool declares what it can do, which is what the modes read: `file_read`, `memory_read`, `swarm_docs`, `web_search`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `http_request` sends a request; `shell_exec` runs a command. A tool that does not say counts as a change.
+Each tool declares what it can do, which is what the modes read: `file_read`, `file_list`, `memory_read`, `swarm_docs`, `web_search`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `http_request` sends a request; `shell_exec` runs a command. A tool that does not say counts as a change.
 
 ### Hooks
 
@@ -636,6 +636,7 @@ Twenty tools are built in (the table below). The tools that belong to a feature 
 | `batch_caption_folder` | Captions every image in a folder and writes `.txt` sidecars, for LoRA dataset prep. Sandboxed to your Output dir. | ❌ | `llm_tool_vision` |
 | `web_search` | DuckDuckGo HTML scrape. Returns `{title, url, snippet}`. | ✅ | `llm_tool_web_search` |
 | `file_read` | Reads a text file inside SwarmUI's `Data` directory. 64 KB default cap. | ✅ | `llm_tool_file_read` |
+| `file_list` | Lists one folder of what `file_read` can reach: `Data` and the `file_write` folder. No path lists the top. Up to 200 entries per place. | ✅ | `llm_tool_file_read` |
 | `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). | ✅ | `llm_tool_file_write` |
 | `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
 | `shell_exec` | Runs a shell command on the host. Sandboxed working dir, 30 s default timeout, 64 KB output cap. | ❌ | `llm_tool_shell_exec` |
@@ -904,7 +905,7 @@ These permissions are all under the **LLMAssistant** group in `Server > Users`. 
 | `llm_tool_create_image_preset` | POWERUSERS *(untested)* | `create_image_preset` |
 | `llm_tool_vision` | POWERUSERS | `caption_image`, `fuse_image_descriptions`, `batch_caption_folder` |
 | `llm_tool_web_search` | POWERUSERS *(untested)* | `web_search` |
-| `llm_tool_file_read` | POWERUSERS *(risky)* | `file_read` |
+| `llm_tool_file_read` | POWERUSERS *(risky)* | `file_read`, `file_list` |
 | `llm_tool_file_write` | POWERUSERS *(risky)* | `file_write` |
 | `llm_tool_http_request` | POWERUSERS *(risky)* | `http_request` |
 | `llm_tool_shell_exec` | **NOBODY** *(powerful)* | `shell_exec` |

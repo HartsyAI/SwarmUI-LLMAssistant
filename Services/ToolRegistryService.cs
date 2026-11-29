@@ -594,6 +594,32 @@ public static class ToolRegistryService
             ["updated"] = now
         };
 
+        tools[ToolConstants.FileList] = new JObject
+        {
+            ["id"] = ToolConstants.FileList,
+            ["name"] = "List Files",
+            ["description"] = "List the folders and files file_read can reach: SwarmUI's data directory and the folder file_write saves into. Call it with no path to see the top, then with a folder's path to look inside. Use it to find a file's path before reading it.",
+            ["parameters"] = new JObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JObject
+                {
+                    ["path"] = new JObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "Folder to list, as a relative path. Leave out for the top."
+                    }
+                },
+                ["required"] = new JArray()
+            },
+            ["handlerType"] = ToolConstants.HandlerBuiltIn,
+            ["handlerId"] = ToolConstants.FileList,
+            ["enabled"] = true,
+            ["isBuiltIn"] = true,
+            ["created"] = now,
+            ["updated"] = now
+        };
+
         tools[ToolConstants.HttpRequest] = new JObject
         {
             ["id"] = ToolConstants.HttpRequest,
