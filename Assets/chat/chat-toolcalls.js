@@ -436,6 +436,10 @@
      * @returns {string} The whole address, decoded; the address as given when it cannot be read.
      */
     function llmaImageAddress(url) {
+        // A data URI is the image itself, megabytes of it: compared as it is, not decoded on every render of a reply.
+        if (url?.startsWith('data:')) {
+            return url;
+        }
         try {
             return decodeURI(new URL(url, document.baseURI).href);
         }
@@ -461,13 +465,17 @@
             if (img.closest('.llma-image-gallery, .llma-tool-group') || !carded.has(llmaImageAddress(img.getAttribute('src')))) {
                 continue;
             }
-            // A link or paragraph holding nothing else goes with the image, so no gap is left.
-            let hidden = img;
-            while (hidden.parentElement.matches('a, p') && hidden.parentElement.textContent.trim() == '' && hidden.parentElement.querySelectorAll('img').length == 1) {
-                hidden = hidden.parentElement;
+            img.classList.add('d-none');
+            // A link, paragraph or list left with nothing to show goes too, so no gap or empty number stays.
+            for (let box = img.parentElement; box.matches('a, p, li, ul, ol') && llmaShowsNothing(box); box = box.parentElement) {
+                box.classList.add('d-none');
             }
-            hidden.classList.add('d-none');
         }
+    }
+
+    /** Whether an element has no words and nothing in it that still shows. */
+    function llmaShowsNothing(element) {
+        return element.textContent.trim() == '' && Array.from(element.children).every(child => child.matches('br, .d-none'));
     }
 
     /**

@@ -131,8 +131,9 @@ test('an image written into a reply that has no card for it stays', async ({ llm
 });
 
 test('a batch shows one image large, and a small one under it brings another up', async ({ llm }) => {
-    // The text repeats the second image, which is not the one shown.
-    await chatWithImage(llm, { imageUrls: [ADDRESS, OTHER_ADDRESS] }, { reply: `Here it is:\n\n![the second](${OTHER_ADDRESS})` });
+    // The text repeats the second image, which is not the one shown, then lists both and puts both in one paragraph.
+    let reply = `Here it is:\n\n![the second](${OTHER_ADDRESS})\n\n1. ![listed one](${ADDRESS})\n2. ![listed two](${OTHER_ADDRESS})\n\n![pair one](${ADDRESS}) ![pair two](${OTHER_ADDRESS})`;
+    await chatWithImage(llm, { imageUrls: [ADDRESS, OTHER_ADDRESS] }, { reply: reply });
     let gallery = llm.locator('.llma-image-gallery');
     let card = gallery.locator('.llma-asset-card');
     let thumbs = gallery.locator('.llma-gallery-thumb');
@@ -143,6 +144,9 @@ test('a batch shows one image large, and a small one under it brings another up'
     await expect(thumbs.first()).toHaveAttribute('aria-pressed', 'true');
     await expect(card.locator('.llma-asset-card-title')).toBeHidden();
     await expect(lastAssistant(llm).locator('img[alt="the second"]')).toBeHidden();
+    // No empty numbers or paragraphs stay where the images were.
+    await expect(lastAssistant(llm).locator('ol')).toBeHidden();
+    await expect(lastAssistant(llm).locator('p:has(img[alt="pair one"])')).toBeHidden();
     await thumbs.nth(1).click();
     await expect(card).toHaveCount(1);
     await expect(card.locator('img')).toHaveAttribute('src', OTHER_ADDRESS);

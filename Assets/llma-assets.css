@@ -617,7 +617,7 @@
 .llma-image-gallery { margin: 8px 0; }
 .llma-gallery-main .llma-asset-card.preview { margin: 0; max-width: 520px; }
 .llma-gallery-main .llma-asset-preview.kind-image,
-.llma-gallery-main .llma-asset-preview.kind-image img { max-height: 520px; }
+.llma-gallery-main .llma-asset-preview.kind-image img { max-height: min(520px, 55vh); }
 /* The name is made from the prompt and says nothing the picture does not: only the buttons stay. */
 .llma-gallery-main .llma-asset-card-body { display: none; }
 .llma-gallery-main .llma-asset-foot { justify-content: flex-end; padding: 6px 10px; }
