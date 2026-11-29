@@ -23,7 +23,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` runs the whole suite in Chromium. `npm run test:smoke` runs the specs tagged `@smoke` (load, send a message, open settings) in Firefox and WebKit; install those once with `npm run install-browsers`. A bare `npx playwright test` runs both, so it needs all three browsers.
+`npm test` runs the whole suite in Chromium. `npm run test:smoke` runs the specs tagged `@smoke` (load, send a message, open settings) in Chromium, Firefox and WebKit; install the browsers once with `npm run install-browsers`. A bare `npx playwright test` runs the whole suite and the Firefox and WebKit smoke, so it needs all three too.
 
 Or `E2E/run-e2e.ps1` / `E2E/run-e2e.sh` from anywhere.
 
@@ -52,14 +52,25 @@ Environment: `E2E_SWARM_PORT` (17801), `E2E_MOCK_PORT` (17802), `E2E_SWARM_ROOT`
 
 ## In CI
 
-`.github/workflows/e2e.yml` runs on every pull request and every push to `main`. It checks out SwarmUI and this extension, builds SwarmUI, and runs:
+`.github/workflows/e2e.yml` checks out SwarmUI and this extension and builds SwarmUI. What it runs depends on why it runs.
 
-- the unit tests (`dotnet test Tests/LLMAssistant.Tests.csproj`), once, in shard 1;
+**A pull request** runs the quick checks:
+
+- the unit tests (`dotnet test Tests/LLMAssistant.Tests.csproj`);
+- the browser spec files the pull request adds or changes (`E2E/tests/*.spec.ts`), in Chromium, if there are any;
+- the **`e2e-smoke`** job: the `@smoke` specs in Chromium, Firefox and WebKit, on a runner of its own.
+
+**A push to `main`** (so every merge), and a run started by hand for any branch (*Actions > E2E > Run workflow*), runs the whole suite:
+
+- the unit tests, once, in shard 1;
 - the browser suite in Chromium split over **3 shards** (`npx playwright test --project=chromium --shard=N/3`, Playwright splits by spec file), each on its own runner with its own throwaway SwarmUI, with a **120-minute limit per shard** (`fail-fast` is off, so one failing shard does not cancel the others);
-- an **`e2e-smoke`** job: the `@smoke` specs in Firefox and WebKit, on a runner of its own beside the shards;
-- one aggregate job named **`e2e`**, the single check name to require: it passes only when every shard and the smoke job passed (a cancelled or skipped one fails it).
+- the `e2e-smoke` job.
 
-Each shard uploads its Playwright report and server logs as the `e2e-report-N` artifact. Specs inside one shard still run serially against one server (`workers: 1`), so a spec must not depend on another shard's state. No test counts are quoted in the docs: count them with `npx playwright test --list` and `dotnet test`.
+So a pull request that breaks a feature whose spec it did not touch shows only after the merge, as a failed run on `main`. After a change to shared test code (`fixtures.ts`, `harness/`, the mock) or to something many features use, start the whole suite by hand on the branch before merging.
+
+Either way one aggregate job named **`e2e`** is the single check name to require: it passes only when the jobs that run needs passed.
+
+The browser jobs upload their Playwright report and server logs as `e2e-report-*` artifacts. Specs inside one shard still run serially against one server (`workers: 1`), so a spec must not depend on another shard's state. No test counts are quoted in the docs: count them with `npx playwright test --list` and `dotnet test`.
 
 ## Scripting the mock
 

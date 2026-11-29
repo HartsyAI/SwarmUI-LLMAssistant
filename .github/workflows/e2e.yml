@@ -2,17 +2,92 @@ name: E2E
 
 # Unit tests plus the browser e2e suite (Playwright against a throwaway SwarmUI and a scripted mock LLM).
 # See E2E/README.md. The local GGUF engine is not covered here (it needs a GPU).
+# A pull request runs the quick checks: the unit tests, the @smoke specs in three browsers and the spec files it changes. The whole
+# browser suite runs after a merge to main, and by hand for any branch (Actions > E2E > Run workflow).
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  # The browser suite is split over three runners (Playwright shards it by spec file; each shard has its own throwaway
+  # Pull requests only: the unit tests, then the browser specs the pull request adds or changes.
+  e2e-changed:
+    name: unit tests and changed specs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out SwarmUI
+        uses: actions/checkout@v4
+        with:
+          repository: mcmonkeyprojects/SwarmUI
+          path: SwarmUI
+
+      - name: Check out this extension into SwarmUI
+        uses: actions/checkout@v4
+        with:
+          path: SwarmUI/src/Extensions/SwarmUI-LLMAssistant
+          # The commit tested is the merge with the base branch: its first parent tells what the pull request changes.
+          fetch-depth: 2
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build SwarmUI
+        working-directory: SwarmUI
+        run: dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release
+
+      - name: Unit tests
+        working-directory: SwarmUI
+        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
+
+      - name: Find the specs this pull request changes
+        id: specs
+        working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant
+        run: |
+          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- 'E2E/tests/*.spec.ts')
+          files=$(echo "$changed" | sed 's|^E2E/||' | tr '\n' ' ' | xargs)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "Changed specs: ${files:-none}"
+
+      - name: Install e2e dependencies
+        if: steps.specs.outputs.files != ''
+        working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
+        run: |
+          npm ci || npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Changed browser specs
+        if: steps.specs.outputs.files != ''
+        working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
+        env:
+          SPECS: ${{ steps.specs.outputs.files }}
+        run: npx playwright test --project=chromium $SPECS
+
+      - name: Upload report and logs
+        if: always() && steps.specs.outputs.files != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-changed
+          path: |
+            SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
+            SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
+            SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+
+  # After a merge to main, or by hand: the whole browser suite. It is split over three runners (Playwright shards it by spec file; each shard has its own throwaway
   # SwarmUI, so the specs of one shard never see another shard's server state). The unit tests run once, in shard 1.
   e2e-shard:
     name: e2e shard ${{ matrix.shard }}/3
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -70,10 +145,10 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
 
-  # Firefox and WebKit, only the specs tagged @smoke (load, send a message, open settings). A job of its own, so it adds runner time but runs beside
-  # the shards instead of lengthening one of them. One Playwright run covers both browsers, with one throwaway SwarmUI.
+  # Every run: only the specs tagged @smoke (load, send a message, open settings), in Chromium, Firefox and WebKit. A job of its own, so it
+  # runs beside the others instead of lengthening one of them. One Playwright run covers the three browsers, with one throwaway SwarmUI.
   e2e-smoke:
-    name: e2e smoke (Firefox, WebKit)
+    name: e2e smoke (Chromium, Firefox, WebKit)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,7 +181,7 @@ jobs:
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
         run: |
           npm ci || npm install --no-audit --no-fund
-          npx playwright install --with-deps firefox webkit
+          npx playwright install --with-deps chromium firefox webkit
 
       - name: Browser smoke
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
@@ -122,16 +197,21 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
 
-  # One required check name for the whole suite: passes only when every shard and the smoke job passed (a cancelled or skipped one fails it).
+  # One check name for the run: passes only when the smoke job passed, and with it the changed-specs job (pull requests) or every shard
+  # (main and manual runs). A cancelled one, or a skipped one that this kind of run needs, fails it.
   e2e:
     name: e2e
-    needs: [e2e-shard, e2e-smoke]
+    needs: [e2e-changed, e2e-shard, e2e-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: All shards and the smoke job passed
+      - name: The jobs this run needs passed
         run: |
-          echo "shards: ${{ needs.e2e-shard.result }}, smoke: ${{ needs.e2e-smoke.result }}"
-          test "${{ needs.e2e-shard.result }}" = "success"
+          echo "changed: ${{ needs.e2e-changed.result }}, shards: ${{ needs.e2e-shard.result }}, smoke: ${{ needs.e2e-smoke.result }}"
           test "${{ needs.e2e-smoke.result }}" = "success"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            test "${{ needs.e2e-changed.result }}" = "success"
+          else
+            test "${{ needs.e2e-shard.result }}" = "success"
+          fi
