@@ -63,7 +63,7 @@ public class BatchCaptionFolderTool : ToolHandler
             return new JObject { ["success"] = false, ["error"] = userErr ?? "Invalid folder." };
         }
         // A link in the output folder could lead into SwarmUI's own data, which no tool path reaches.
-        if (PathSandbox.IsBlocked(PathSandbox.RealPath(Path.GetFullPath(fullFolder)), PathSandbox.BlockedPaths()))
+        if (PathSandbox.IsBlocked(PathSandbox.RealPath(Path.GetFullPath(fullFolder)), PathSandbox.BlockedPaths(outputRoot)))
         {
             return new JObject { ["success"] = false, ["error"] = "SwarmUI's data folder is not available to tools." };
         }
@@ -97,6 +97,13 @@ public class BatchCaptionFolderTool : ToolHandler
             string captionPath = Path.Combine(fullFolder, baseName + ".txt");
             try
             {
+                // Either file may be a link of its own: the image is sent to a model and the caption overwrites what is there.
+                List<string> blocked = PathSandbox.BlockedPaths(outputRoot);
+                if (PathSandbox.IsBlocked(PathSandbox.RealPath(imagePath), blocked) || PathSandbox.IsBlocked(PathSandbox.RealPath(captionPath), blocked))
+                {
+                    failedList.Add(new JObject { ["image"] = Path.GetFileName(imagePath), ["error"] = "SwarmUI's data folder is not available to tools." });
+                    continue;
+                }
                 byte[] bytes = await File.ReadAllBytesAsync(imagePath, ctx.Ct);
                 string mime = ImageInputResolver.GuessMimeFromExt(imagePath);
                 ExtendedLLMInput input = new()

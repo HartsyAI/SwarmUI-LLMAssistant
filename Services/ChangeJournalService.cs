@@ -39,7 +39,7 @@ public static class ChangeJournalService
         {
             return null;
         }
-        return Path.GetFullPath(Path.Combine(user.OutputDirectory, FileWriteTool.SandboxSubdir, "changes", threadId));
+        return Path.GetFullPath(Path.Combine(user.OutputDirectory, FileWriteTool.SandboxSubdir, FileWriteTool.ReservedFolder, threadId));
     }
 
     /// <summary>The recorder for a chat's workspace, or null when nothing can be recorded (no chat, so a call made outside one).</summary>
@@ -117,7 +117,8 @@ public static class ChangeJournalService
         {
             JObject journal = Load(folder, workspace);
             JObject files = (JObject)journal["files"];
-            string relative = PathSandbox.Relative(workspace.Root, fullPath);
+            // Against the root's real place, as the path is real: a root reached through a link would otherwise give a path that climbs out.
+            string relative = PathSandbox.Relative(PathSandbox.RealPath(workspace.Root), fullPath);
             string key = KeyFor(relative);
             if (files.ContainsKey(key))
             {
@@ -157,7 +158,7 @@ public static class ChangeJournalService
         lock (JournalLock)
         {
             JObject journal = Load(folder, workspace);
-            if (((JObject)journal["files"])[KeyFor(PathSandbox.Relative(workspace.Root, fullPath))] is JObject entry && File.Exists(fullPath))
+            if (((JObject)journal["files"])[KeyFor(PathSandbox.Relative(PathSandbox.RealPath(workspace.Root), fullPath))] is JObject entry && File.Exists(fullPath))
             {
                 entry["lastHash"] = HashFile(fullPath);
                 Save(folder, journal);
@@ -214,13 +215,37 @@ public static class ChangeJournalService
     /// <summary>The text of a journal value, or null when it is missing or JSON null (which <c>ToString</c> would turn into an empty string).</summary>
     private static string Text(JToken token) => token is null || token.Type == JTokenType.Null ? null : token.ToString();
 
+    /// <summary>The name a saved earlier content is given by <see cref="RecordBefore"/>.</summary>
+    private static readonly Regex BlobName = new("^[0-9]{1,4}-[0-9a-f]{32}\\.bin$", RegexOptions.Compiled);
+
+    /// <summary>Whether an entry can be acted on, and the file it is about. The journal is a file in the user's output, so nothing in it is taken on trust: the path goes through the same check every
+    /// tool path does and stays out of <c>.git</c>, and the earlier content is only a file of the journal's own naming beside it.</summary>
+    private static bool TryRead(string folder, Workspace workspace, JObject entry, out string full, out string error)
+    {
+        if (!PathSandbox.TryResolve(workspace.Root, Text(entry["path"]), out full, out error))
+        {
+            return false;
+        }
+        string baseline = Text(entry["baseline"]);
+        bool ownBaseline = baseline is null || (BlobName.IsMatch(baseline) && new FileInfo(Path.Combine(folder, baseline)).LinkTarget is null);
+        if (!ownBaseline || PathSandbox.Relative(PathSandbox.RealPath(workspace.Root), full).Split('/').Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+        {
+            error = "This change record cannot be used.";
+            return false;
+        }
+        return true;
+    }
+
     /// <summary>One journal entry compared with the file now, or null when the file is as it was before the tools touched it.</summary>
     private static FileChange Describe(string folder, Workspace workspace, JObject entry, bool withDiff)
     {
         string relative = entry["path"]!.ToString();
         bool existed = entry["existed"]?.Value<bool>() ?? false;
         bool untracked = entry["untracked"]?.Value<bool>() ?? false;
-        string full = Path.GetFullPath(Path.Combine(workspace.Root, relative));
+        if (!TryRead(folder, workspace, entry, out string full, out _))
+        {
+            return null;
+        }
         bool exists = File.Exists(full);
         string baselineName = Text(entry["baseline"]);
         bool revertable = !untracked && (!existed || baselineName is not null);
@@ -329,8 +354,7 @@ public static class ChangeJournalService
     /// <summary>Restores one tracked file: the baseline's bytes back over it, or the file deleted when the assistant created it.</summary>
     private static void PutBack(string folder, Workspace workspace, JObject entry)
     {
-        // The journal is the extension's own, but a path is only ever acted on after the same check every tool path goes through.
-        if (!PathSandbox.TryResolve(workspace.Root, entry["path"]!.ToString(), out string full, out string error))
+        if (!TryRead(folder, workspace, entry, out string full, out string error))
         {
             throw new IOException(error);
         }

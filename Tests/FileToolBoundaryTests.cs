@@ -141,6 +141,121 @@ public sealed class FileToolBoundaryTests : IDisposable
         Assert.False(FileListTool.List(_own, "shortcut", _blocked)["success"].Value<bool>());
     }
 
+    [Fact]
+    public async Task ALinkWhoseTargetGoesThroughAnotherLinkIsStillRefused()
+    {
+        // As a cloned project could hold: one link into the data folder, and another that goes through it.
+        string through = Path.Combine(_base, "Output", "b");
+        string file = Path.Combine(_base, "Output", "a");
+        if (!TryLink(through, _data) || !TryFileLink(file, Path.Combine("b", "Backends.fds")))
+        {
+            return;
+        }
+        Assert.False(PathSandbox.TryResolve(Path.Combine(_base, "Output"), "a", _blocked, out string full, out _), full);
+        JObject read = await Read(Path.Combine(_base, "Output"), "a");
+        Assert.DoesNotContain("SECRET", read.ToString());
+        // And one that does not exist yet, which a write would make.
+        Assert.True(TryFileLink(Path.Combine(_base, "Output", "c"), Path.Combine("b", "not-there.txt")));
+        Assert.False(PathSandbox.TryResolve(Path.Combine(_base, "Output"), "c", _blocked, out full, out _), full);
+    }
+
+    [Fact]
+    public void LinksThatGoRoundAreRefused()
+    {
+        if (!TryFileLink(Path.Combine(_own, "one"), "two") || !TryFileLink(Path.Combine(_own, "two"), "one"))
+        {
+            return;
+        }
+        Assert.False(PathSandbox.TryResolve(_own, "one", _blocked, out _, out string error));
+        Assert.NotNull(error);
+    }
+
+    [Fact]
+    public void AWindowsJunctionIsFollowed()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        string junction = Path.Combine(_own, "junction");
+        using System.Diagnostics.Process made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{_data}\"") { CreateNoWindow = true, UseShellExecute = false });
+        made.WaitForExit();
+        Assert.Equal(0, made.ExitCode);
+        Assert.Equal(PathSandbox.RealPath(Path.Combine(_data, "Backends.fds")), PathSandbox.RealPath(Path.Combine(junction, "Backends.fds")), ignoreCase: true);
+        Assert.False(PathSandbox.TryResolve(_own, "junction/Backends.fds", _blocked, out _, out _));
+    }
+
+    [Fact]
+    public void ADriveRootAsTheDataFolderBlocksWhatIsUnderIt()
+    {
+        string drive = Path.GetPathRoot(_base);
+        Assert.True(PathSandbox.IsBlocked(_base, [drive]));
+    }
+
+    [Fact]
+    public void AnOutputFolderKeptInTheDataFolderStaysTheUsersAndNothingBesideIt()
+    {
+        string data = PathSandbox.RealPath(_data);
+        string output = Path.Combine(data, "Output");
+        string own = Path.Combine(output, "someone", "llm_assistant");
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(own, "mine.txt"), "mine");
+        List<string> blocked = PathSandbox.Allowing([data], own, output);
+        Assert.True(PathSandbox.TryResolve(own, "mine.txt", blocked, out _, out string error), error);
+        Assert.False(PathSandbox.TryResolve(own, "../../../Backends.fds", blocked, out _, out _));
+        // A root outside the output folder keeps every block.
+        Assert.Equal([data], PathSandbox.Allowing([data], PathSandbox.RealPath(_base), output));
+    }
+
+    [Theory]
+    [InlineData("notes.md", "notes.md")]
+    [InlineData("a/b.txt", "a/b.txt")]
+    [InlineData("a\\b.txt", "a/b.txt")]
+    [InlineData("Q&A: x.md", "QA x.md")]
+    [InlineData("C#%20notes.md", "C notes.md")]
+    [InlineData("report.html/", null)]
+    [InlineData("report.html\\", null)]
+    [InlineData("report.html/.", null)]
+    [InlineData("???", null)]
+    public void AWrittenPathLosesWhatALinkCannotHoldAndMustNameAFile(string asked, string cleaned)
+        => Assert.Equal(cleaned, FileWriteTool.CleanPath(asked));
+
+    [Theory]
+    [InlineData("notes.md", true)]
+    [InlineData("workspaces/default/readme.md", true)]
+    [InlineData("report.html", false)]
+    [InlineData("changes/abc/journal.json", false)]
+    [InlineData("CHANGES/abc/journal.json", false)]
+    [InlineData("workspaces/default/.git/hooks/pre-commit", false)]
+    [InlineData("workspaces/default/.GIT/config", false)]
+    [InlineData("", false)]
+    public void SomeFilesAreNeverWritten(string relative, bool allowed)
+        => Assert.Equal(allowed, FileWriteTool.RefusedWrite(relative, [".md", ".json"]) is null);
+
+    [Theory]
+    [InlineData("::ffff:127.0.0.1")]
+    [InlineData("::ffff:10.0.0.1")]
+    [InlineData("::")]
+    [InlineData("::1")]
+    public void PrivateAddressesWrittenAsIPv6AreStillPrivate(string address)
+    {
+        Assert.True(NetworkSafety.IsPrivateIp(System.Net.IPAddress.Parse(address)));
+        Assert.True(NetworkSafety.IsPrivateOrLoopback(new Uri($"http://[{address}]/")));
+    }
+
+    private static bool TryFileLink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     [Theory]
     [InlineData("Data")]
     [InlineData("data")]
@@ -175,9 +290,12 @@ public sealed class FileToolBoundaryTests : IDisposable
         {
             return;
         }
+        // A real name of that shape is itself; one that names nothing stands for nothing.
+        File.WriteAllText(Path.Combine(_base, "notes~1.md"), "x");
+        Assert.True(PathSandbox.TryResolve(_base, "notes~1.md", _blocked, out _, out string error), error);
+        Assert.True(PathSandbox.TryResolve(_base, "draft~2.md", _blocked, out _, out error), error);
+        // Another spelling of the data folder's file is refused, whether or not this drive makes short names.
         Assert.False(PathSandbox.TryResolve(_base, "Data/BACKEN~1.FDS", _blocked, out _, out _));
-        Assert.False(PathSandbox.TryResolve(_base, "LONGFO~1/x.txt", _blocked, out _, out _));
-        Assert.True(PathSandbox.TryResolve(_base, "a-long-name-with~1-in-it.txt", _blocked, out _, out string error), error);
     }
 
     [Fact]

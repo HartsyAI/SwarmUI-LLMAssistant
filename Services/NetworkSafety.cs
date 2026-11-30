@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using SwarmUI.Utils;
 
 namespace Hartsy.Extensions.LLMAssistant.Services;
 
@@ -8,13 +10,22 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// (and accidentally miss IPv6 unique-local or cloud-metadata addresses).</summary>
 public static class NetworkSafety
 {
+    /// <summary>A client for addresses a model or a request names. It follows no redirect by itself, since the address redirected to has not been checked: a caller that wants it checks it and asks again.</summary>
+    public static HttpClient MakeClient()
+    {
+        HttpClient client = new(new SocketsHttpHandler() { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SwarmUI/{Utilities.Version}");
+        client.Timeout = TimeSpan.FromMinutes(10);
+        return client;
+    }
+
     /// <summary>True if the given URI resolves to a loopback, private, link-local, or otherwise
     /// non-routable address. Blocks SSRF to internal SwarmUI services, cloud metadata endpoints
     /// (like 169.254.169.254), LAN hosts, etc. Returns false on DNS failure so the caller sees
     /// a real network error instead of a misleading "blocked" message.</summary>
     public static bool IsPrivateOrLoopback(Uri uri)
     {
-        string host = uri?.Host;
+        string host = uri?.DnsSafeHost;
         if (string.IsNullOrEmpty(host))
         {
             return true;
@@ -48,7 +59,12 @@ public static class NetworkSafety
     /// <summary>True for loopback / RFC1918 / link-local / IPv6 ULA / loopback6.</summary>
     public static bool IsPrivateIp(IPAddress ip)
     {
-        if (IPAddress.IsLoopback(ip))
+        // An IPv4 address written as IPv6 is judged as itself.
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.IPv6Any))
         {
             return true;
         }

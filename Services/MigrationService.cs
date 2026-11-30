@@ -156,6 +156,7 @@ public static class MigrationService
     private static readonly (string Tool, string Parameter, string Old)[] OldWording =
     [
         (ToolConstants.FileRead, "", "Read a text file from the user's SwarmUI data directory, or from the file_write sandbox (so a file you wrote with file_write can be read back). Sandboxed - cannot access files outside those two locations."),
+        (ToolConstants.FileRead, "", "Read a text file from the user's SwarmUI data directory. Sandboxed - cannot access files outside the SwarmUI Data folder."),
         (ToolConstants.FileRead, "path", "Relative path within SwarmUI's Data directory."),
         (ToolConstants.ShellExec, "workingDirectory", "Optional working directory (relative to the SwarmUI Data folder; must stay inside it)."),
     ];

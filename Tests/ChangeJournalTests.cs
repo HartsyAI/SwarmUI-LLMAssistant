@@ -132,6 +132,37 @@ public sealed class ChangeJournalTests : IDisposable
         Assert.True(result.Text.Split('\n').Length <= TextDiff.MaxDiffLines);
     }
 
+    // ---- a journal someone else wrote ---------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("a.txt", "{outside}")]
+    [InlineData("a.txt", "../outside.txt")]
+    [InlineData("a.txt", "journal.json")]
+    [InlineData("{outside}", null)]
+    [InlineData("../outside.txt", null)]
+    [InlineData(".git/hooks/pre-commit", null)]
+    public void AForgedEntryIsNeitherShownNorActedOn(string path, string baseline)
+    {
+        string outside = Path.Combine(_base, "outside.txt");
+        File.WriteAllText(outside, "SECRET");
+        File.WriteAllText(Full("a.txt"), "mine");
+        Newtonsoft.Json.Linq.JObject entry = new()
+        {
+            ["path"] = path.Replace("{outside}", outside),
+            ["existed"] = true,
+            ["baseline"] = baseline?.Replace("{outside}", outside),
+            ["lastHash"] = null
+        };
+        Directory.CreateDirectory(_journalFolder);
+        File.WriteAllText(Path.Combine(_journalFolder, "journal.json"),
+            new Newtonsoft.Json.Linq.JObject { ["workspace"] = _workspace.Id, ["total"] = 0, ["files"] = new Newtonsoft.Json.Linq.JObject { ["x"] = entry } }.ToString());
+        Assert.DoesNotContain("SECRET", string.Join("\n", Changes(withDiff: true).Select(c => c.Diff)));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, _workspace, onlyPath: null, force: true).Reverted);
+        Assert.Equal("SECRET", File.ReadAllText(outside));
+        Assert.Equal("mine", File.ReadAllText(Full("a.txt")));
+        Assert.False(File.Exists(Full(".git/hooks/pre-commit")));
+    }
+
     // ---- the journal --------------------------------------------------------------------------------------
 
     [Fact]

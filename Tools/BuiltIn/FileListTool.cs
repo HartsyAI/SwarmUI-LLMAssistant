@@ -24,7 +24,7 @@ public class FileListTool : ToolHandler
         {
             return Task.FromResult(Fail("file_list requires an authenticated user."));
         }
-        return Task.FromResult(List(FileWriteTool.GetSandboxRoot(ctx.Session.User), ctx.Args["path"]?.ToString(), PathSandbox.BlockedPaths(), ctx.Ct));
+        return Task.FromResult(List(FileWriteTool.GetSandboxRoot(ctx.Session.User), ctx.Args["path"]?.ToString(), PathSandbox.BlockedPaths(FileWriteTool.GetSandboxRoot(ctx.Session.User)), ctx.Ct));
     }
 
     /// <summary>Lists the folder <paramref name="path"/> (empty for the top) inside <paramref name="root"/>. The result is <c>{success, path, folders, files: [{name, size}], truncated}</c>: subfolders,

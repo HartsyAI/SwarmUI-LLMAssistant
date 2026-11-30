@@ -63,7 +63,7 @@ public sealed class SkillTool : ToolHandler
         }
         // A user's own skills and the shared ones are the extension's files, kept in SwarmUI's data folder and found for the session's user: reading them is what this tool is for. No other skill reaches there.
         bool ownStore = skill.Scope is PromptAsset.ScopePersonal or PromptAsset.ScopeShared;
-        if (!PathSandbox.TryResolve(skill.Directory, file, ownStore ? [] : PathSandbox.BlockedPaths(), out string full, out string error))
+        if (!PathSandbox.TryResolve(skill.Directory, file, ownStore ? [] : PathSandbox.BlockedPaths(skill.Directory), out string full, out string error))
         {
             return Fail(error ?? "That file is not in the skill's folder.");
         }

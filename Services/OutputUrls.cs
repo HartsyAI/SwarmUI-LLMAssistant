@@ -58,7 +58,22 @@ public static class OutputUrls
     /// <summary>The path of the file to read for a local output URL a request of <paramref name="user"/> names (see <see cref="LocalPath"/> for the two forms read), or null when it is not one they may view.
     /// With no user, no local file is read.</summary>
     public static string ReadablePath(string url, User user)
-        => user is null ? null : LocalPath(url, form => ViewablePath(form, user), File.Exists);
+    {
+        string path = user is null ? null : LocalPath(url, form => ViewablePath(form, user), File.Exists);
+        if (path is null)
+        {
+            return null;
+        }
+        try
+        {
+            // A link in an output folder must not lead into SwarmUI's own data.
+            return PathSandbox.IsBlocked(PathSandbox.RealPath(Path.GetFullPath(path)), PathSandbox.BlockedPaths(Root)) ? null : path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary><see cref="ViewablePath(string, string, string, bool, bool)"/> with this server's output folder and <paramref name="user"/>'s rights.</summary>
     private static string ViewablePath(string url, User user)

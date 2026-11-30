@@ -157,6 +157,12 @@ public static class AssistantEndpoints
         {
             string avatarsDir = Path.Combine(session.User.OutputDirectory, AvatarSubdir);
             Directory.CreateDirectory(avatarsDir);
+            // The folder, or the file about to be written, may be a link: files are deleted and written there.
+            List<string> blocked = Services.PathSandbox.BlockedPaths(session.User.OutputDirectory);
+            if (new[] { avatarsDir, Path.Combine(avatarsDir, safeId + ext) }.Any(p => Services.PathSandbox.IsBlocked(Services.PathSandbox.RealPath(Path.GetFullPath(p)), blocked)))
+            {
+                return new JObject { ["success"] = false, ["error"] = "The avatar folder leads into SwarmUI's data folder." };
+            }
             // Remove any existing avatar files for this id (could be a different extension).
             foreach (string existing in Directory.EnumerateFiles(avatarsDir, $"{safeId}.*"))
             {

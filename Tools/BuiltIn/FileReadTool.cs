@@ -30,7 +30,7 @@ public class FileReadTool : ToolHandler
         {
             maxBytes = 65536;
         }
-        return await ReadAsync(FileWriteTool.GetSandboxRoot(ctx.Session.User), path, maxBytes, PathSandbox.BlockedPaths(), ctx.Ct);
+        return await ReadAsync(FileWriteTool.GetSandboxRoot(ctx.Session.User), path, maxBytes, PathSandbox.BlockedPaths(FileWriteTool.GetSandboxRoot(ctx.Session.User)), ctx.Ct);
     }
 
     /// <summary>Reads at most <paramref name="maxBytes"/> of the file <paramref name="path"/> names inside <paramref name="root"/>.</summary>

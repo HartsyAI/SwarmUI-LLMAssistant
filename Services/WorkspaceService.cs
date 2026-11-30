@@ -143,6 +143,12 @@ public static class WorkspaceService
             error = "The id is 1 to 32 lowercase letters, digits, dashes or underscores.";
             return null;
         }
+        // Another spelling of a local folder, which the check against SwarmUI's data folder below would not recognise.
+        if (path is not null && (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)))
+        {
+            error = "A network or device path cannot be a workspace.";
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(path) || !System.IO.Path.IsPathRooted(path) || !Directory.Exists(path))
         {
             error = "The path must be the full path of a folder that exists.";

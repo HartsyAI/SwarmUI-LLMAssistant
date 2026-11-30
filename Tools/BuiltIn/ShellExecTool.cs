@@ -78,7 +78,7 @@ public class ShellExecTool : ToolHandler
         {
             ["success"] = !killed,
             ["command"] = command,
-            ["workingDirectory"] = PathSandbox.Relative(PathSandbox.RealPath(root), workingDir),
+            ["workingDirectory"] = PathSandbox.Relative(PathSandbox.RealPath(root), PathSandbox.RealPath(workingDir)),
             ["exitCode"] = result.ExitCode,
             ["killed"] = killed,
             ["timedOut"] = result.TimedOut,

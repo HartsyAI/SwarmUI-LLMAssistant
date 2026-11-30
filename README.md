@@ -637,8 +637,8 @@ Twenty tools are built in (the table below). The tools that belong to a feature 
 | `web_search` | DuckDuckGo HTML scrape. Returns `{title, url, snippet}`. | ✅ | `llm_tool_web_search` |
 | `file_read` | Reads a text file in your assistant folder, `Output/…/llm_assistant/` (where `file_write` saves). 64 KB default cap. | ✅ | `llm_tool_file_read` |
 | `file_list` | Lists one folder of your assistant folder. No path lists the top. Up to 200 entries. | ✅ | `llm_tool_file_read` |
-| `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). | ✅ | `llm_tool_file_write` |
-| `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
+| `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). Characters a file address cannot hold are dropped from the name; `changes/` and `.git` folders cannot be written. | ✅ | `llm_tool_file_write` |
+| `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. Redirects are not followed: the model gets the new address. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
 | `shell_exec` | Runs a shell command on the host, starting in your assistant folder. 30 s default timeout, 64 KB output cap. A command can reach whatever SwarmUI's account can. | ❌ | `llm_tool_shell_exec` |
 | `memory_write` | Saves one note to the calling user's private memory (replacing the name, pronouns, bio or current work when those are written again). | ✅ | `llm_tool_memory` |
 | `memory_read` | Reads the calling user's memory notes (optionally the ones matching a `query`). | ✅ | `llm_tool_memory` |
@@ -715,7 +715,7 @@ Click one to open the viewer:
 
 From there: **Copy**, **Download**, **Use as Prompt** (text → the Generate tab's prompt box) or **Use as Init** (image → the Generate tab's init image).
 
-Files written by `file_write` land in `Output/<user>/llm_assistant/<path>`, appear in chat as a clickable link, and load their contents lazily in the viewer. An orphan GC sweeps unreferenced uploads and avatars daily with a 24-hour grace period.
+Files written by `file_write` land in `Output/<user>/llm_assistant/<path>`, appear in chat as a clickable link, and load their contents lazily in the viewer. An orphan GC sweeps unreferenced uploads and avatars daily with a 24-hour grace period. It leaves everything else in `llm_assistant/` alone: files you put there, files the tools wrote and code workspaces stay until you delete them.
 
 ---
 
