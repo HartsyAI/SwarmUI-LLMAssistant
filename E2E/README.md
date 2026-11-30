@@ -57,20 +57,20 @@ Environment: `E2E_SWARM_PORT` (17801), `E2E_MOCK_PORT` (17802), `E2E_SWARM_ROOT`
 **A pull request** runs the quick checks:
 
 - the unit tests (`dotnet test Tests/LLMAssistant.Tests.csproj`);
-- the browser spec files the pull request adds or changes (`E2E/tests/*.spec.ts`), in Chromium, if there are any;
+- the browser spec files the pull request adds or changes (`E2E/tests/*.spec.ts`), in Chromium, if there are any, split test by test over **4 runners**;
 - the **`e2e-smoke`** job: the `@smoke` specs in Chromium, Firefox and WebKit, on a runner of its own.
 
 **A push to `main`** (so every merge), and a run started by hand for any branch (*Actions > E2E > Run workflow*), runs the whole suite:
 
 - the unit tests, once, in shard 1;
-- the browser suite in Chromium split over **3 shards** (`npx playwright test --project=chromium --shard=N/3`, Playwright splits by spec file), each on its own runner with its own throwaway SwarmUI, with a **120-minute limit per shard** (`fail-fast` is off, so one failing shard does not cancel the others);
+- the browser suite in Chromium split test by test over **12 shards** (`npx playwright test --project=chromium --fully-parallel --shard=N/12`), each on its own runner with its own throwaway SwarmUI, with a **45-minute limit per shard** (`fail-fast` is off, so one failing shard does not cancel the others);
 - the `e2e-smoke` job.
 
 So a pull request that breaks a feature whose spec it did not touch shows only after the merge, as a failed run on `main`. After a change to shared test code (`fixtures.ts`, `harness/`, the mock) or to something many features use, start the whole suite by hand on the branch before merging.
 
 Either way one aggregate job named **`e2e`** is the single check name to require: it passes only when the jobs that run needs passed.
 
-The browser jobs upload their Playwright report and server logs as `e2e-report-*` artifacts. Specs inside one shard still run serially against one server (`workers: 1`), so a spec must not depend on another shard's state. No test counts are quoted in the docs: count them with `npx playwright test --list` and `dotnet test`.
+The browser jobs upload their Playwright report and server logs as `e2e-report-*` artifacts. Tests inside one shard still run serially against one server (`workers: 1`), but which tests share a shard changes as tests are added: **a test must not depend on another test**, even one in the same file. No test counts are quoted in the docs: count them with `npx playwright test --list` and `dotnet test`.
 
 ## Scripting the mock
 
