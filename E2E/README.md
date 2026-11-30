@@ -62,8 +62,8 @@ Environment: `E2E_SWARM_PORT` (17801), `E2E_MOCK_PORT` (17802), `E2E_SWARM_ROOT`
 
 **A push to `main`** (so every merge), and a run started by hand for any branch (*Actions > E2E > Run workflow*), runs the whole suite:
 
-- the unit tests, once, in shard 1;
-- the browser suite in Chromium split test by test over **12 shards** (`npx playwright test --project=chromium --fully-parallel --shard=N/12`), each on its own runner with its own throwaway SwarmUI, with a **45-minute limit per shard** (`fail-fast` is off, so one failing shard does not cancel the others);
+- the unit tests, once, on the first of those runners;
+- the browser suite in Chromium, split test by test (`--fully-parallel --shard=N/M`): the slow accessibility checks over **2 runners** and every other spec over **12**, each runner with its own throwaway SwarmUI and a **45-minute limit** (`fail-fast` is off, so one failing runner does not cancel the others);
 - the `e2e-smoke` job.
 
 So a pull request that breaks a feature whose spec it did not touch shows only after the merge, as a failed run on `main`. After a change to shared test code (`fixtures.ts`, `harness/`, the mock) or to something many features use, start the whole suite by hand on the branch before merging.

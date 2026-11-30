@@ -92,17 +92,32 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
 
-  # After a merge to main, or by hand: the whole browser suite, split test by test over twelve runners so a run takes minutes (each has its own
-  # throwaway SwarmUI, so a test never sees another runner's server state). The unit tests run once, in shard 1.
+  # After a merge to main, or by hand: the whole browser suite, split test by test so a run takes minutes (each runner has its own throwaway
+  # SwarmUI, so a test never sees another runner's server state). The accessibility checks are far slower than the rest, so they have two
+  # runners of their own and the other specs share twelve. The unit tests run once, on the first of those.
   e2e-shard:
-    name: e2e shard ${{ matrix.shard }}/12
+    name: e2e ${{ matrix.group }} ${{ matrix.shard }}
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        include:
+          - { group: features, shard: '1/12' }
+          - { group: features, shard: '2/12' }
+          - { group: features, shard: '3/12' }
+          - { group: features, shard: '4/12' }
+          - { group: features, shard: '5/12' }
+          - { group: features, shard: '6/12' }
+          - { group: features, shard: '7/12' }
+          - { group: features, shard: '8/12' }
+          - { group: features, shard: '9/12' }
+          - { group: features, shard: '10/12' }
+          - { group: features, shard: '11/12' }
+          - { group: features, shard: '12/12' }
+          - { group: accessibility, shard: '1/2' }
+          - { group: accessibility, shard: '2/2' }
     steps:
       - name: Check out SwarmUI
         uses: actions/checkout@v4
@@ -130,7 +145,7 @@ jobs:
         run: dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release
 
       - name: Unit tests
-        if: matrix.shard == 1
+        if: matrix.group == 'features' && matrix.shard == '1/12'
         working-directory: SwarmUI
         run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
 
@@ -142,13 +157,19 @@ jobs:
 
       - name: Browser e2e
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
-        run: npx playwright test --project=chromium --fully-parallel --shard=${{ matrix.shard }}/12
+        run: |
+          if [ "${{ matrix.group }}" = "accessibility" ]; then
+            specs="tests/accessibility.spec.ts"
+          else
+            specs=$(ls tests/*.spec.ts | grep -v '^tests/accessibility.spec.ts$' | tr '\n' ' ')
+          fi
+          npx playwright test --project=chromium --fully-parallel --shard=${{ matrix.shard }} $specs
 
       - name: Upload report and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report-${{ matrix.shard }}
+          name: e2e-report-${{ matrix.group }}-${{ strategy.job-index }}
           path: |
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
