@@ -12,12 +12,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Pull requests only: the unit tests, then the browser specs the pull request adds or changes.
+  # Pull requests only: the unit tests (on the first runner), and the browser specs the pull request adds or changes, split test by test over
+  # four runners. With no changed spec the other runners have nothing to do and stop after the checkout.
   e2e-changed:
-    name: unit tests and changed specs
+    name: unit tests and changed specs ${{ matrix.shard }}/4
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out SwarmUI
         uses: actions/checkout@v4
@@ -32,24 +37,6 @@ jobs:
           # The commit tested is the merge with the base branch: its first parent tells what the pull request changes.
           fetch-depth: 2
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Build SwarmUI
-        working-directory: SwarmUI
-        run: dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release
-
-      - name: Unit tests
-        working-directory: SwarmUI
-        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
-
       - name: Find the specs this pull request changes
         id: specs
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant
@@ -58,6 +45,28 @@ jobs:
           files=$(echo "$changed" | sed 's|^E2E/||' | tr '\n' ' ' | xargs)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Changed specs: ${files:-none}"
+
+      - uses: actions/setup-dotnet@v4
+        if: matrix.shard == 1 || steps.specs.outputs.files != ''
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - uses: actions/setup-node@v4
+        if: matrix.shard == 1 || steps.specs.outputs.files != ''
+        with:
+          node-version: 22
+
+      - name: Build SwarmUI
+        if: matrix.shard == 1 || steps.specs.outputs.files != ''
+        working-directory: SwarmUI
+        run: dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release
+
+      - name: Unit tests
+        if: matrix.shard == 1
+        working-directory: SwarmUI
+        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
 
       - name: Install e2e dependencies
         if: steps.specs.outputs.files != ''
@@ -71,29 +80,46 @@ jobs:
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
         env:
           SPECS: ${{ steps.specs.outputs.files }}
-        run: npx playwright test --project=chromium $SPECS
+        run: npx playwright test --project=chromium --fully-parallel --shard=${{ matrix.shard }}/4 --pass-with-no-tests $SPECS
 
       - name: Upload report and logs
         if: always() && steps.specs.outputs.files != ''
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report-changed
+          name: e2e-report-changed-${{ matrix.shard }}
           path: |
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
-  # After a merge to main, or by hand: the whole browser suite. It is split over three runners (Playwright shards it by spec file; each shard has its own throwaway
-  # SwarmUI, so the specs of one shard never see another shard's server state). The unit tests run once, in shard 1.
+  # After a merge to main, or by hand: the whole browser suite, split test by test so a run takes minutes (each runner has its own throwaway
+  # SwarmUI, so a test never sees another runner's server state). The accessibility checks are far slower than the rest, so they have two
+  # runners of their own and the other specs share twelve. The unit tests run once, on the first of those.
   e2e-shard:
-    name: e2e shard ${{ matrix.shard }}/3
+    name: e2e ${{ matrix.group }} ${{ matrix.shard }}
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - { group: features, shard: '1/12' }
+          - { group: features, shard: '2/12' }
+          - { group: features, shard: '3/12' }
+          - { group: features, shard: '4/12' }
+          - { group: features, shard: '5/12' }
+          - { group: features, shard: '6/12' }
+          - { group: features, shard: '7/12' }
+          - { group: features, shard: '8/12' }
+          - { group: features, shard: '9/12' }
+          - { group: features, shard: '10/12' }
+          - { group: features, shard: '11/12' }
+          - { group: features, shard: '12/12' }
+          - { group: accessibility, shard: '1/2' }
+          - { group: accessibility, shard: '2/2' }
     steps:
       - name: Check out SwarmUI
         uses: actions/checkout@v4
@@ -121,7 +147,7 @@ jobs:
         run: dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release
 
       - name: Unit tests
-        if: matrix.shard == 1
+        if: matrix.group == 'features' && matrix.shard == '1/12'
         working-directory: SwarmUI
         run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
 
@@ -133,17 +159,25 @@ jobs:
 
       - name: Browser e2e
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
-        run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/3
+        run: |
+          if [ "${{ matrix.group }}" = "accessibility" ]; then
+            specs="tests/accessibility.spec.ts"
+          else
+            specs=$(ls tests/*.spec.ts | grep -v '^tests/accessibility.spec.ts$' | tr '\n' ' ')
+          fi
+          npx playwright test --project=chromium --fully-parallel --shard=${{ matrix.shard }} $specs
 
       - name: Upload report and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report-${{ matrix.shard }}
+          name: e2e-report-${{ matrix.group }}-${{ strategy.job-index }}
           path: |
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
   # Every run: only the specs tagged @smoke (load, send a message, open settings), in Chromium, Firefox and WebKit. A job of its own, so it
   # runs beside the others instead of lengthening one of them. One Playwright run covers the three browsers, with one throwaway SwarmUI.
@@ -196,6 +230,8 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
   # One check name for the run: passes only when the smoke job passed, and with it the changed-specs job (pull requests) or every shard
   # (main and manual runs). A cancelled one, or a skipped one that this kind of run needs, fails it.
