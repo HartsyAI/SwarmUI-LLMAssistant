@@ -59,7 +59,14 @@ public sealed class FileToolBoundaryTests : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            // Windows keeps symbolic links for the privileged; a junction needs no right and does the same for a folder.
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+            using System.Diagnostics.Process made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, UseShellExecute = false });
+            made.WaitForExit();
+            return made.ExitCode == 0;
         }
     }
 
