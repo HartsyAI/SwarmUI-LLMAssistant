@@ -2,7 +2,6 @@ using System.IO;
 using System.Net.Http;
 using ImageMagick;
 using SwarmUI.Accounts;
-using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Utils;
 
@@ -16,7 +15,10 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// user-facing message on failure.</summary>
 public static class ImageInputResolver
 {
-    private static readonly HttpClient Http = NetworkBackendUtils.MakeHttpClient();
+    private static readonly HttpClient Http = NetworkSafety.MakeClient();
+
+    /// <summary>The most redirects an image address is followed through, each new address checked like the first.</summary>
+    private const int MaxRedirects = 5;
 
     /// <summary>Hard cap on fetched/decoded image size. Matches the chat-upload cap so all
     /// image-ingest paths have the same ceiling.</summary>
@@ -47,6 +49,26 @@ public static class ImageInputResolver
         ResolvedImage resolved = await ResolveSourceAsync(input, user, ct);
         EnsureRasterImage(resolved.Bytes);
         return resolved;
+    }
+
+    /// <summary>Gets an address, following redirects only to addresses that pass the same check as the first.</summary>
+    private static async Task<HttpResponseMessage> GetChecked(Uri uri, CancellationToken ct)
+    {
+        for (int hop = 0; hop <= MaxRedirects; hop++)
+        {
+            if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || NetworkSafety.IsPrivateOrLoopback(uri))
+            {
+                throw new InvalidOperationException("Refusing to fetch from loopback/private/link-local addresses.");
+            }
+            HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)resp.StatusCode is < 300 or >= 400 || resp.Headers.Location is not Uri location)
+            {
+                return resp;
+            }
+            resp.Dispose();
+            uri = new Uri(uri, location);
+        }
+        throw new InvalidOperationException("The image address redirects too many times.");
     }
 
     private static async Task<ResolvedImage> ResolveSourceAsync(string input, User user, CancellationToken ct)
@@ -94,13 +116,9 @@ public static class ImageInputResolver
             {
                 throw new InvalidOperationException("Invalid URL.");
             }
-            if (NetworkSafety.IsPrivateOrLoopback(uri))
-            {
-                throw new InvalidOperationException("Refusing to fetch from loopback/private/link-local addresses.");
-            }
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(FetchTimeout);
-            using HttpResponseMessage resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using HttpResponseMessage resp = await GetChecked(uri, timeout.Token);
             if (!resp.IsSuccessStatusCode)
             {
                 throw new InvalidOperationException($"Fetch failed with HTTP {(int)resp.StatusCode}.");

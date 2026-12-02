@@ -38,6 +38,47 @@ public class FileWriteTool : ToolHandler
         return Path.GetFullPath(Path.Combine(user.OutputDirectory, SandboxSubdir));
     }
 
+    /// <summary>Resolves a path a model gave, relative to the assistant folder <paramref name="root"/>, for the file tools: a leading slash is taken as the folder itself, and nothing outside it is given.</summary>
+    internal static bool TryResolveInSandbox(string root, string path, IReadOnlyList<string> blocked, out string fullPath, out string error)
+    {
+        bool resolved = PathSandbox.TryResolve(root, (path ?? "").Trim().TrimStart('/', '\\'), blocked, out fullPath, out error);
+        error = error?.Replace("the workspace", "the assistant folder");
+        return resolved;
+    }
+
+    /// <summary>The path file_write acts on for what a model asked: the characters core strips from a file address are dropped, so the saved file's link works. Null when it names no file.</summary>
+    internal static string CleanPath(string path)
+    {
+        string clean = Utilities.FilePathForbidden.TrimToNonMatches(path.Replace('\\', '/').Replace("%20", " ")).Trim();
+        return clean.Length == 0 || clean.EndsWith('/') || clean == "." || clean.EndsWith("/.", StringComparison.Ordinal) ? null : clean;
+    }
+
+    /// <summary>Why file_write may not write the file at <paramref name="relative"/> (its resolved place in the assistant folder), or null when it may: a type that is not allowed, the folder the code
+    /// tools' undo records are kept in, or anything of git's, where a hook is a way to run a program.</summary>
+    internal static string RefusedWrite(string relative, HashSet<string> allowed)
+    {
+        string[] parts = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return "path must name a file.";
+        }
+        if (parts[0].Equals(ReservedFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"The '{ReservedFolder}' folder holds the extension's own records and cannot be written to.";
+        }
+        if (parts.Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "Nothing inside a .git folder can be written.";
+        }
+        string ext = Path.GetExtension(relative);
+        return string.IsNullOrEmpty(ext) || allowed.Contains(ext) ? null
+            : $"Disallowed file extension: {ext}. Allowed: {string.Join(", ", allowed.OrderBy(e => e))}. To enable additional extensions, edit the file_write tool's config in LLM Assistant settings.";
+    }
+
+    /// <summary>The folder of the assistant folder that holds the code tools' undo records (see <see cref="ChangeJournalService"/>).</summary>
+    internal const string ReservedFolder = "changes";
+
+    /// <inheritdoc/>
     public override async Task<JObject> Execute(ToolExecutionContext ctx)
     {
         JObject args = ctx.Args;
@@ -59,6 +100,11 @@ public class FileWriteTool : ToolHandler
         {
             return new JObject { ["success"] = false, ["error"] = "content is required" };
         }
+        path = CleanPath(path);
+        if (path is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "path must name a file, not end in a folder." };
+        }
         // Reject generic placeholder names so the LLM is forced to pick a meaningful one.
         // The tool result loops back as a user message, so the LLM sees this and retries.
         if (IsPlaceholderName(path))
@@ -73,40 +119,23 @@ public class FileWriteTool : ToolHandler
         {
             return new JObject { ["success"] = false, ["error"] = "content is too large (max 1MB)" };
         }
-        HashSet<string> allowed = ResolveAllowedExtensions(session, ctx.AssistantId);
-        string ext = Path.GetExtension(path);
-        if (!string.IsNullOrEmpty(ext) && !allowed.Contains(ext))
-        {
-            return new JObject
-            {
-                ["success"] = false,
-                ["error"] = $"Disallowed file extension: {ext}. Allowed: {string.Join(", ", allowed.OrderBy(e => e))}. To enable additional extensions, edit the file_write tool's config in LLM Assistant settings."
-            };
-        }
         try
         {
             string sandboxRoot = GetSandboxRoot(session.User);
             Directory.CreateDirectory(sandboxRoot);
-            // SwarmUI's canonical sandbox check (handles traversal, symlinks, normalization).
-            (string fullPath, string consoleError, string userError) = WebServer.CheckFilePath(sandboxRoot, path);
-            if (fullPath is null)
+            if (!TryResolveInSandbox(sandboxRoot, path, PathSandbox.BlockedPaths(sandboxRoot), out string resolved, out string pathError))
             {
-                if (consoleError is not null) Logs.Warning($"[LLMAssistant] file_write rejected path: {consoleError}");
-                return new JObject { ["success"] = false, ["error"] = userError ?? "Invalid path." };
+                Logs.Warning($"[LLMAssistant] file_write rejected path '{path}': {pathError}");
+                return new JObject { ["success"] = false, ["error"] = pathError };
             }
-            // Defense-in-depth: re-verify the resolved path lives inside the sandbox. WebServer.CheckFilePath
-            // is already the primary line of defense; this second check guards against a regression in that
-            // helper or an unusual symlink/junction case it didn't catch.
-            string sandboxFull = Path.GetFullPath(sandboxRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string targetFull = Path.GetFullPath(fullPath);
-            bool isInside = targetFull.Equals(sandboxFull, StringComparison.Ordinal)
-                || targetFull.StartsWith(sandboxFull + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                || targetFull.StartsWith(sandboxFull + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
-            if (!isInside)
+            string relative = PathSandbox.Relative(PathSandbox.RealPath(sandboxRoot), resolved);
+            // Judged on the file that will really be written, not on the text that asked for it.
+            if (RefusedWrite(relative, ResolveAllowedExtensions(session, ctx.AssistantId)) is string refusal)
             {
-                Logs.Warning($"[LLMAssistant] file_write defense-in-depth check rejected '{targetFull}' (sandbox '{sandboxFull}').");
-                return new JObject { ["success"] = false, ["error"] = "Path escaped sandbox (defense-in-depth check failed)." };
+                return new JObject { ["success"] = false, ["error"] = refusal };
             }
+            // Written, and addressed, under the folder as it is configured: the output folder may itself be a link, which the resolved path has followed.
+            string fullPath = Path.GetFullPath(Path.Combine(sandboxRoot, relative));
             string parentDir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(parentDir))
             {
@@ -118,7 +147,7 @@ public class FileWriteTool : ToolHandler
                 {
                     ["success"] = false,
                     ["error"] = "File already exists. Set overwrite=true to replace it.",
-                    ["path"] = path
+                    ["path"] = relative
                 };
             }
             await File.WriteAllTextAsync(fullPath, content, System.Text.Encoding.UTF8, ct);
@@ -127,7 +156,7 @@ public class FileWriteTool : ToolHandler
             return new JObject
             {
                 ["success"] = true,
-                ["path"] = path,
+                ["path"] = relative,
                 ["fullPath"] = fullPath,
                 ["url"] = url,
                 ["bytesWritten"] = System.Text.Encoding.UTF8.GetByteCount(content)

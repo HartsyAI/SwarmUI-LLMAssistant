@@ -395,7 +395,7 @@ The **Ask / Auto / Plan** control in the composer sets how this chat approves to
 
 **Allow for this chat** covers that one tool until the chat is deleted or the server restarts. A denied call gives the model a refusal result it can act on, so it carries on without the tool. Stop, closing the tab or deleting the chat while a call waits ends the wait. You are asked only about tools you are allowed to use, and a tool you run yourself from the `/` picker is never asked about. Voice turns have nobody to ask, so they always run in Auto.
 
-Each tool declares what it can do, which is what the modes read: `file_read`, `memory_read`, `swarm_docs`, `web_search`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `http_request` sends a request; `shell_exec` runs a command. A tool that does not say counts as a change.
+Each tool declares what it can do, which is what the modes read: `file_read`, `file_list`, `memory_read`, `swarm_docs`, `web_search`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `http_request` sends a request; `shell_exec` runs a command. A tool that does not say counts as a change.
 
 ### Hooks
 
@@ -635,10 +635,11 @@ Twenty tools are built in (the table below). The tools that belong to a feature 
 | `fuse_image_descriptions` | Captions several images with role-specific prompts (style / subject / setting / reference) and merges them into one prompt. | ✅ | `llm_tool_vision` |
 | `batch_caption_folder` | Captions every image in a folder and writes `.txt` sidecars, for LoRA dataset prep. Sandboxed to your Output dir. | ❌ | `llm_tool_vision` |
 | `web_search` | DuckDuckGo HTML scrape. Returns `{title, url, snippet}`. | ✅ | `llm_tool_web_search` |
-| `file_read` | Reads a text file inside SwarmUI's `Data` directory. 64 KB default cap. | ✅ | `llm_tool_file_read` |
-| `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). | ✅ | `llm_tool_file_write` |
-| `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
-| `shell_exec` | Runs a shell command on the host. Sandboxed working dir, 30 s default timeout, 64 KB output cap. | ❌ | `llm_tool_shell_exec` |
+| `file_read` | Reads a text file in your assistant folder, `Output/…/llm_assistant/` (where `file_write` saves). 64 KB default cap. | ✅ | `llm_tool_file_read` |
+| `file_list` | Lists one folder of your assistant folder. No path lists the top. Up to 200 entries. | ✅ | `llm_tool_file_read` |
+| `file_write` | Writes a text file into `Output/…/llm_assistant/`. Extension allowlist (`md, json, txt, yaml, yml, csv, log` plus your own additions). Characters a file address cannot hold are dropped from the name; `changes/` and `.git` folders cannot be written. | ✅ | `llm_tool_file_write` |
+| `http_request` | GET/POST/PUT/DELETE/HEAD/PATCH. Blocks loopback, RFC1918, link-local, and cloud metadata addresses. Redirects are not followed: the model gets the new address. 256 KB default response cap. | ✅ | `llm_tool_http_request` |
+| `shell_exec` | Runs a shell command on the host, starting in your assistant folder. 30 s default timeout, 64 KB output cap. A command can reach whatever SwarmUI's account can. | ❌ | `llm_tool_shell_exec` |
 | `memory_write` | Saves one note to the calling user's private memory (replacing the name, pronouns, bio or current work when those are written again). | ✅ | `llm_tool_memory` |
 | `memory_read` | Reads the calling user's memory notes (optionally the ones matching a `query`). | ✅ | `llm_tool_memory` |
 | `swarm_docs` | Lists and reads SwarmUI's bundled docs. Sandboxed strictly to `docs/`. | ✅ | `llm_tool_swarm_docs` |
@@ -663,6 +664,7 @@ Four read-only tools let the chat model look at what the user has before it gene
 
 ### Guardrails
 
+- **SwarmUI's data folder is out of reach of the tools' paths.** The data folder (settings, backends and their API keys, users), and the settings and backends files where they are kept elsewhere, are refused whatever folder a path starts in, by the file tools, the folder given to `batch_caption_folder`, the code tools (a workspace that holds SwarmUI itself leaves its data folder out, and the data folder cannot be added as a workspace) and links that lead there. What a model learns from it comes from core's API for your session (the image model, preset and wildcard listings). **To give the assistant a file, put it in `Output/<you>/llm_assistant/`.** Two things this cannot cover: `shell_exec` and `code_bash` run real commands, which reach whatever SwarmUI's account can (both are off by default and granted to nobody), and a skill's own files are read from the extension's skill folders.
 - **Permissions are keyed on the *handler*, not the tool id**, so defining a custom tool `{ id: "harmless", handlerId: "shell_exec" }` can't bypass the `shell_exec` gate.
 - **60-second execution timeout** per tool call by default, plus each tool's own limits. A few tools set their own: `generate_image` 10 minutes, `shell_exec` and `code_bash` their command limit plus 10 seconds, `search_knowledge` 90 seconds, `session_wait` its wait limit plus 30 seconds, and an MCP tool its server's time limit plus 5 seconds.
 - **Rate limits**: a per-user, per-tool sliding hour window. Defaults: `http_request` 60/h, `web_search` 30/h, `shell_exec` 20/h, `generate_image` 100/h, `batch_caption_folder` 5/h. Override per tool in its editor; `0` means unlimited.
@@ -713,7 +715,7 @@ Click one to open the viewer:
 
 From there: **Copy**, **Download**, **Use as Prompt** (text → the Generate tab's prompt box) or **Use as Init** (image → the Generate tab's init image).
 
-Files written by `file_write` land in `Output/<user>/llm_assistant/<path>`, appear in chat as a clickable link, and load their contents lazily in the viewer. An orphan GC sweeps unreferenced uploads and avatars daily with a 24-hour grace period.
+Files written by `file_write` land in `Output/<user>/llm_assistant/<path>`, appear in chat as a clickable link, and load their contents lazily in the viewer. An orphan GC sweeps unreferenced uploads and avatars daily with a 24-hour grace period. It leaves everything else in `llm_assistant/` alone: files you put there, files the tools wrote and code workspaces stay until you delete them.
 
 ---
 
@@ -904,7 +906,7 @@ These permissions are all under the **LLMAssistant** group in `Server > Users`. 
 | `llm_tool_create_image_preset` | POWERUSERS *(untested)* | `create_image_preset` |
 | `llm_tool_vision` | POWERUSERS | `caption_image`, `fuse_image_descriptions`, `batch_caption_folder` |
 | `llm_tool_web_search` | POWERUSERS *(untested)* | `web_search` |
-| `llm_tool_file_read` | POWERUSERS *(risky)* | `file_read` |
+| `llm_tool_file_read` | POWERUSERS *(risky)* | `file_read`, `file_list` |
 | `llm_tool_file_write` | POWERUSERS *(risky)* | `file_write` |
 | `llm_tool_http_request` | POWERUSERS *(risky)* | `http_request` |
 | `llm_tool_shell_exec` | **NOBODY** *(powerful)* | `shell_exec` |

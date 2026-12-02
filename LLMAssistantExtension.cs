@@ -177,6 +177,7 @@ public class LLMAssistantExtension : Extension
         ToolRegistryService.RegisterHandler(new BatchCaptionFolderTool());
         ToolRegistryService.RegisterHandler(new WebSearchTool());
         ToolRegistryService.RegisterHandler(new FileReadTool());
+        ToolRegistryService.RegisterHandler(new FileListTool());
         ToolRegistryService.RegisterHandler(new FileWriteTool());
         ToolRegistryService.RegisterHandler(new HttpRequestTool());
         ToolRegistryService.RegisterHandler(new ShellExecTool());

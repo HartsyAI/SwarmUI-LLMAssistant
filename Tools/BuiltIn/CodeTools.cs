@@ -65,10 +65,12 @@ public abstract class CodeToolBase : ToolHandler
         return Array.IndexOf(head, (byte)0, 0, read) >= 0;
     }
 
-    /// <summary>Every file under <paramref name="start"/> (a folder), skipping <see cref="SkippedFolders"/> and anything reached through a link, as full paths in a stable order.
-    /// At most <paramref name="maxVisited"/> files are looked at.</summary>
-    protected static IEnumerable<string> WalkFiles(string start, int maxVisited, CancellationToken ct)
+    /// <summary>Every file under <paramref name="start"/> (a folder), skipping <see cref="SkippedFolders"/>, anything reached through a link and SwarmUI's own data (<see cref="PathSandbox.BlockedPaths"/>, or
+    /// <paramref name="blocked"/>), as full paths in a stable order. At most <paramref name="maxVisited"/> files are looked at.</summary>
+    protected internal static IEnumerable<string> WalkFiles(string start, int maxVisited, CancellationToken ct, IReadOnlyList<string> blocked = null)
     {
+        // A workspace may hold SwarmUI itself, so a walk that starts above its data must not go down into it.
+        blocked ??= PathSandbox.BlockedPaths();
         Stack<string> pending = new();
         pending.Push(start);
         int visited = 0;
@@ -94,7 +96,7 @@ public abstract class CodeToolBase : ToolHandler
                     yield break;
                 }
                 // A link to a file may lead outside the workspace, and a search reads what it finds; only real files are searched.
-                if (new FileInfo(file).LinkTarget is not null)
+                if (new FileInfo(file).LinkTarget is not null || PathSandbox.IsBlocked(file, blocked))
                 {
                     continue;
                 }
@@ -102,7 +104,7 @@ public abstract class CodeToolBase : ToolHandler
             }
             foreach (string subfolder in subfolders)
             {
-                if (!SkippedFolders.Contains(Path.GetFileName(subfolder)) && new DirectoryInfo(subfolder).LinkTarget is null)
+                if (!SkippedFolders.Contains(Path.GetFileName(subfolder)) && new DirectoryInfo(subfolder).LinkTarget is null && !PathSandbox.IsBlocked(subfolder, blocked))
                 {
                     pending.Push(subfolder);
                 }

@@ -1,64 +1,54 @@
 using System.IO;
 using Newtonsoft.Json.Linq;
-using SwarmUI.Accounts;
-using SwarmUI.Core;
-using SwarmUI.Utils;
+using Hartsy.Extensions.LLMAssistant.Services;
 
 namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 
-/// <summary>Built-in tool: read a text file from the SwarmUI Data directory, falling back to the
-/// calling user's <see cref="FileWriteTool"/> output sandbox so a file_write'd file can be read back
-/// (sandboxed via <see cref="WebServer.CheckFilePath"/>).</summary>
+/// <summary>Built-in tool: read a text file from the calling user's assistant folder (<see cref="FileWriteTool.GetSandboxRoot"/>, where file_write saves). Nothing outside that folder can be read.</summary>
 public class FileReadTool : ToolHandler
 {
+    /// <inheritdoc/>
     public override string HandlerId => ToolConstants.FileRead;
 
     /// <inheritdoc/>
     public override ToolRisk Risk => ToolRisk.Read;
 
+    /// <inheritdoc/>
     public override async Task<JObject> Execute(ToolExecutionContext ctx)
     {
-        JObject args = ctx.Args;
-        CancellationToken ct = ctx.Ct;
-        string path = args["path"]?.ToString();
+        if (ctx.Session?.User is null)
+        {
+            return Fail("file_read requires an authenticated user.");
+        }
+        string path = ctx.Args["path"]?.ToString();
         if (string.IsNullOrWhiteSpace(path))
         {
-            return new JObject { ["success"] = false, ["error"] = "path is required" };
+            return Fail("path is required");
         }
-        int maxBytes = args["maxBytes"]?.Value<int>() ?? 65536;
+        int maxBytes = ctx.Args["maxBytes"]?.Value<int>() ?? 65536;
         if (maxBytes <= 0 || maxBytes > 1024 * 1024)
         {
             maxBytes = 65536;
         }
+        return await ReadAsync(FileWriteTool.GetSandboxRoot(ctx.Session.User), path, maxBytes, PathSandbox.BlockedPaths(FileWriteTool.GetSandboxRoot(ctx.Session.User)), ctx.Ct);
+    }
+
+    /// <summary>Reads at most <paramref name="maxBytes"/> of the file <paramref name="path"/> names inside <paramref name="root"/>.</summary>
+    internal static async Task<JObject> ReadAsync(string root, string path, int maxBytes, IReadOnlyList<string> blocked, CancellationToken ct)
+    {
         try
         {
-            string dataRoot = Path.GetFullPath("Data");
-            // SwarmUI's canonical sandbox check (handles traversal, symlinks, normalization).
-            (string fullPath, string consoleError, string userError) = WebServer.CheckFilePath(dataRoot, path);
-            if (fullPath is not null && !File.Exists(fullPath))
+            if (!FileWriteTool.TryResolveInSandbox(root, path, blocked, out string fullPath, out string error))
             {
-                // Not under Data/ (or not written there): fall back to the per-user output sandbox
-                // file_write actually writes into, so a file_write'd file can be read back at all.
-                fullPath = null;
+                return Fail(error);
             }
-            if (fullPath is null && ctx.Session?.User is not null)
+            if (Directory.Exists(fullPath))
             {
-                string sandboxRoot = FileWriteTool.GetSandboxRoot(ctx.Session.User);
-                (string fallbackPath, string fbConsoleError, string fbUserError) = WebServer.CheckFilePath(sandboxRoot, path);
-                if (fallbackPath is not null && File.Exists(fallbackPath))
-                {
-                    fullPath = fallbackPath;
-                }
-                else
-                {
-                    consoleError ??= fbConsoleError;
-                    userError ??= fbUserError;
-                }
+                return Fail($"That is a folder, not a file. List it with file_list: {path}");
             }
-            if (fullPath is null)
+            if (!File.Exists(fullPath))
             {
-                if (consoleError is not null) Logs.Warning($"[LLMAssistant] file_read rejected path: {consoleError}");
-                return new JObject { ["success"] = false, ["error"] = userError ?? $"File not found: {path}" };
+                return Fail($"File not found: {path}");
             }
             FileInfo info = new(fullPath);
             int bytesToRead = (int)Math.Min(maxBytes, info.Length);
@@ -76,7 +66,6 @@ public class FileReadTool : ToolHandler
                     totalRead += read;
                 }
             }
-            string content = System.Text.Encoding.UTF8.GetString(buffer);
             return new JObject
             {
                 ["success"] = true,
@@ -84,12 +73,15 @@ public class FileReadTool : ToolHandler
                 ["size"] = info.Length,
                 ["bytesRead"] = bytesToRead,
                 ["truncated"] = info.Length > bytesToRead,
-                ["content"] = content
+                ["content"] = System.Text.Encoding.UTF8.GetString(buffer)
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new JObject { ["success"] = false, ["error"] = ex.Message };
+            return Fail(ex.Message);
         }
     }
+
+    /// <summary>A failed result.</summary>
+    private static JObject Fail(string error) => new() { ["success"] = false, ["error"] = error };
 }

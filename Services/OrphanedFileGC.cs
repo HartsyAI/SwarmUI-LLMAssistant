@@ -9,10 +9,10 @@ using SwarmUI.Utils;
 namespace Hartsy.Extensions.LLMAssistant.Services;
 
 /// <summary>Background sweeper (started from <see cref="LLMAssistantExtension.OnInit"/>, runs
-/// roughly once a day) that deletes files under each user's file_write sandbox, avatar, and
-/// upload folders which are no longer referenced by any of that user's saved threads and are
-/// older than the grace period. Only ever touches paths inside those known roots; every
-/// deletion is logged.</summary>
+/// roughly once a day) that deletes files under each user's avatar and chat upload folders, and the stored
+/// text of attached documents, which are no longer referenced by any of that user's saved threads and are
+/// older than the grace period. Only ever touches paths inside those known roots, never through a link, and
+/// never the rest of the assistant folder, whose files are the user's own; every deletion is logged.</summary>
 public static class OrphanedFileGC
 {
     /// <summary>Default sweep interval — overridable via the <see cref="IntervalSettingKey"/>
@@ -124,26 +124,36 @@ public static class OrphanedFileGC
         }
     }
 
-    /// <summary>Sweeps one user. Returns the number of files deleted across both the file_write
-    /// sandbox and the assistant-avatars folder.</summary>
+    /// <summary>Sweeps one user. Returns the number of files deleted.</summary>
     private static int SweepUser(User user)
     {
         int deleted = 0;
         HashSet<string> referenced = CollectReferencedPaths(user);
         DateTime cutoff = DateTime.UtcNow - FileGracePeriod;
-        // file_write sandbox
-        string fileWriteRoot = FileWriteTool.GetSandboxRoot(user);
-        deleted += SweepRoot(user, fileWriteRoot, referenced, cutoff);
         // Assistant avatars
         string avatarRoot = Path.GetFullPath(Path.Combine(user.OutputDirectory, WebAPI.AssistantEndpoints.AvatarSubdir));
-        deleted += SweepRoot(user, avatarRoot, referenced, cutoff);
+        deleted += SweepOutputRoot(user, avatarRoot, referenced, cutoff);
         // Chat-attached image uploads (per-thread subfolders).
         string uploadsRoot = MediaStorageService.GetAllUploadsRoot(user);
-        deleted += SweepRoot(user, uploadsRoot, referenced, cutoff);
+        deleted += SweepOutputRoot(user, uploadsRoot, referenced, cutoff);
         // Text of attached documents that no chat refers to (never sent, or the message was deleted).
         deleted += SweepRoot(user, ChatDocumentStore.RootFor(user), referenced, cutoff);
         return deleted;
     }
+
+    /// <summary><see cref="SweepRoot"/> for a folder in the user's output, where a link can stand in the folder's own place: such a folder is left alone, as its files are somewhere else's.</summary>
+    private static int SweepOutputRoot(User user, string root, HashSet<string> referenced, DateTime cutoff)
+    {
+        if (Directory.Exists(root) && !PathSandbox.HasNoLinkBelow(user.OutputDirectory, root))
+        {
+            Logs.Warning($"[LLMAssistant] OrphanedFileGC skipped {root}: it is reached through a link (user={user.UserID}).");
+            return 0;
+        }
+        return SweepRoot(user, root, referenced, cutoff);
+    }
+
+    /// <summary>Everything below a swept folder except links, which are neither followed nor deleted.</summary>
+    private static readonly EnumerationOptions NoLinks = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
 
     /// <summary>Sweeps one root directory. Files older than the cutoff that aren't in the
     /// referenced set are deleted; empty subdirs are pruned afterward.</summary>
@@ -154,7 +164,7 @@ public static class OrphanedFileGC
             return 0;
         }
         int deleted = 0;
-        foreach (string filePath in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        foreach (string filePath in Directory.EnumerateFiles(root, "*", NoLinks))
         {
             FileInfo info;
             try { info = new FileInfo(filePath); }
@@ -179,7 +189,7 @@ public static class OrphanedFileGC
                 Logs.Warning($"[LLMAssistant] OrphanedFileGC could not delete {filePath}: {ex.Message}");
             }
         }
-        foreach (string dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
+        foreach (string dir in Directory.EnumerateDirectories(root, "*", NoLinks).OrderByDescending(d => d.Length))
         {
             try
             {

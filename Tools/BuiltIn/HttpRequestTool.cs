@@ -3,15 +3,13 @@ using System.Net.Http;
 using System.Text;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
-using SwarmUI.Backends;
 using Hartsy.Extensions.LLMAssistant.Services;
 using SwarmUI.Utils;
 
 namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 
-/// <summary>Built-in tool: make an HTTP request to a URL (GET/POST/etc).
-/// Uses SwarmUI's native <see cref="NetworkBackendUtils.MakeHttpClient"/> helper so it inherits
-/// SwarmUI's connection handler, user-agent, and timeouts. Blocks private/loopback addresses for safety.</summary>
+/// <summary>Built-in tool: make an HTTP request to a URL (GET/POST/etc). Blocks private/loopback addresses for safety, and follows no redirect (see <see cref="NetworkSafety.MakeClient"/>):
+/// the model gets the new address and may ask for it, which checks it like any other.</summary>
 public class HttpRequestTool : ToolHandler
 {
     public override string HandlerId => ToolConstants.HttpRequest;
@@ -19,7 +17,7 @@ public class HttpRequestTool : ToolHandler
     /// <inheritdoc/>
     public override ToolRisk Risk => ToolRisk.Network;
 
-    private static readonly HttpClient Http = NetworkBackendUtils.MakeHttpClient();
+    private static readonly HttpClient Http = NetworkSafety.MakeClient();
 
     public override async Task<JObject> Execute(ToolExecutionContext ctx)
     {
@@ -144,7 +142,7 @@ public class HttpRequestTool : ToolHandler
                 bodyText = Encoding.UTF8.GetString(buffer, 0, totalRead);
             }
 
-            return new JObject
+            JObject result = new()
             {
                 ["success"] = true,
                 ["url"] = uri.ToString(),
@@ -157,6 +155,11 @@ public class HttpRequestTool : ToolHandler
                 ["truncated"] = truncated,
                 ["body"] = bodyText
             };
+            if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is not null)
+            {
+                result["note"] = "Redirects are not followed. To go on, request the address in the Location header.";
+            }
+            return result;
         }
         catch (TaskCanceledException)
         {

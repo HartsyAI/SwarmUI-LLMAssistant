@@ -40,15 +40,20 @@ public class ShellExecTool : ToolHandler
         if (maxOutput <= 0) maxOutput = 65536;
         if (maxOutput > 1024 * 1024) maxOutput = 1024 * 1024;
 
-        // Working directory: defaults to SwarmUI Data; any supplied path is resolved relative to Data and must stay inside it (sandbox).
-        string dataRoot = Path.GetFullPath("Data");
-        string workingDir = dataRoot;
+        if (ctx.Session?.User is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "shell_exec requires an authenticated user." };
+        }
+        // Working directory: the user's assistant folder; a supplied path is resolved relative to it and must stay inside it. That only says where the command starts: a shell reaches whatever SwarmUI's account can.
+        string root = FileWriteTool.GetSandboxRoot(ctx.Session.User);
+        Directory.CreateDirectory(root);
+        string workingDir = root;
         string requestedCwd = args["workingDirectory"]?.ToString();
         if (!string.IsNullOrWhiteSpace(requestedCwd))
         {
-            if (!PathSandbox.TryResolve(dataRoot, requestedCwd, out string resolved, out string error))
+            if (!PathSandbox.TryResolve(root, requestedCwd, out string resolved, out string error))
             {
-                return new JObject { ["success"] = false, ["error"] = $"workingDirectory is outside the SwarmUI Data directory (sandbox violation). {error}" };
+                return new JObject { ["success"] = false, ["error"] = $"workingDirectory is outside the assistant folder (sandbox violation). {error}" };
             }
             if (!Directory.Exists(resolved))
             {
@@ -73,7 +78,7 @@ public class ShellExecTool : ToolHandler
         {
             ["success"] = !killed,
             ["command"] = command,
-            ["workingDirectory"] = Path.GetRelativePath(dataRoot, workingDir),
+            ["workingDirectory"] = PathSandbox.Relative(PathSandbox.RealPath(root), PathSandbox.RealPath(workingDir)),
             ["exitCode"] = result.ExitCode,
             ["killed"] = killed,
             ["timedOut"] = result.TimedOut,

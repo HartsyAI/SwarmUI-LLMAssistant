@@ -130,7 +130,7 @@ public static class MigrationService
             JObject settings = SettingsService.GetSettings();
             JObject tools = settings["tools"] as JObject ?? new JObject();
             JObject defaultTools = ToolRegistryService.BuildDefaultTools();
-            bool changed = false;
+            bool changed = RefreshOldWording(tools, defaultTools);
             foreach (KeyValuePair<string, JToken> kvp in defaultTools)
             {
                 if (!tools.ContainsKey(kvp.Key))
@@ -150,6 +150,31 @@ public static class MigrationService
         {
             Logs.Error($"[LLMAssistant] Built-in tool backfill failed: {ex.Message}");
         }
+    }
+
+    /// <summary>Wording of built-in tools as earlier versions saved it, which sends a model to SwarmUI's data folder: the tool, the parameter (empty for the tool's description) and the old text.</summary>
+    private static readonly (string Tool, string Parameter, string Old)[] OldWording =
+    [
+        (ToolConstants.FileRead, "", "Read a text file from the user's SwarmUI data directory, or from the file_write sandbox (so a file you wrote with file_write can be read back). Sandboxed - cannot access files outside those two locations."),
+        (ToolConstants.FileRead, "", "Read a text file from the user's SwarmUI data directory. Sandboxed - cannot access files outside the SwarmUI Data folder."),
+        (ToolConstants.FileRead, "path", "Relative path within SwarmUI's Data directory."),
+        (ToolConstants.ShellExec, "workingDirectory", "Optional working directory (relative to the SwarmUI Data folder; must stay inside it)."),
+    ];
+
+    /// <summary>Gives today's wording to a saved built-in tool whose text is still exactly an <see cref="OldWording"/> one; text someone has changed is left. Returns whether anything changed.</summary>
+    internal static bool RefreshOldWording(JObject tools, JObject defaultTools)
+    {
+        bool changed = false;
+        foreach ((string tool, string parameter, string old) in OldWording)
+        {
+            string at = parameter.Length == 0 ? "description" : $"parameters.properties.{parameter}.description";
+            if (tools[tool]?.SelectToken(at) is JValue saved && saved.ToString() == old && defaultTools[tool]?.SelectToken(at) is JValue today)
+            {
+                saved.Value = today.Value;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     /// <summary>Migrates existing instructions + custom instructions into the assistants model.</summary>

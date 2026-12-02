@@ -24,6 +24,7 @@ public static class ToolExecutorService
         [ToolConstants.BatchCaptionFolder] = LLMAssistantAPI.PermToolVision,
         [ToolConstants.WebSearch] = LLMAssistantAPI.PermToolWebSearch,
         [ToolConstants.FileRead] = LLMAssistantAPI.PermToolFileRead,
+        [ToolConstants.FileList] = LLMAssistantAPI.PermToolFileRead,
         [ToolConstants.FileWrite] = LLMAssistantAPI.PermToolFileWrite,
         [ToolConstants.HttpRequest] = LLMAssistantAPI.PermToolHttpRequest,
         [ToolConstants.ShellExec] = LLMAssistantAPI.PermToolShellExec,

@@ -1,11 +1,13 @@
 using System.IO;
+using System.Text.RegularExpressions;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.Services;
 
 /// <summary>Keeps a path inside a root folder. One check, used by everything that takes a path from a model: it refuses a path that climbs out
 /// with <c>..</c>, an absolute path that is not inside the root, names the host reserves (Windows device names, alternate data streams,
 /// UNC shares), and, unlike a purely textual check, follows symbolic links and junctions, so a link inside the root that points outside it
-/// cannot be used to reach what lies beyond.</summary>
+/// cannot be used to reach what lies beyond. Whatever the root, it never gives a path in SwarmUI's own data (see <see cref="BlockedPaths"/>).</summary>
 public static class PathSandbox
 {
     /// <summary>Windows device names, which open a device rather than a file whatever their extension.</summary>
@@ -14,12 +16,88 @@ public static class PathSandbox
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
+    /// <summary>What a refusal of one of <see cref="BlockedPaths"/> says.</summary>
+    private const string BlockedError = "SwarmUI's data folder is not available to tools.";
+
+    /// <summary>The shape of a Windows short (8.3) name such as <c>BACKEN~1.FDS</c>, another spelling of a longer name.</summary>
+    private static readonly Regex ShortName = new(@"^(?=[^.]{1,8}(\.|$))[^.]*~\d+(\.[^.]{0,3})?$", RegexOptions.Compiled);
+
     /// <summary>How path text compares on this host: names are not case-sensitive on Windows.</summary>
     private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>Resolves <paramref name="requested"/> (relative to <paramref name="root"/>, or absolute and inside it; empty means the root itself) to a full
-    /// path inside the root. Returns false with the reason in <paramref name="error"/> (written for the model, never naming host paths) when it cannot.</summary>
+    /// path inside the root. Returns false with the reason in <paramref name="error"/> (written for the model, never naming host paths) when it cannot, or when the path is one of <see cref="BlockedPaths"/>.</summary>
     public static bool TryResolve(string root, string requested, out string fullPath, out string error)
+        => TryResolve(root, requested, BlockedPaths(root), out fullPath, out error);
+
+    /// <summary><see cref="TryResolve(string, string, out string, out string)"/> with the refused paths given: real paths, or none for the extension's own folders.</summary>
+    internal static bool TryResolve(string root, string requested, IReadOnlyList<string> blocked, out string fullPath, out string error)
+    {
+        try
+        {
+            if (!ResolveInside(root, requested, out fullPath, out error))
+            {
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            fullPath = null;
+            error = "The path cannot be followed.";
+            return false;
+        }
+        if (IsBlocked(fullPath, blocked))
+        {
+            fullPath = null;
+            error = BlockedError;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>SwarmUI's own data, which no tool path may reach whatever folder it starts from: the data folder (settings, backends and their keys, users), and the settings and backends files
+    /// where those are kept elsewhere. What a model may know of it comes from core's API, for the calling user's session. Give the <paramref name="root"/> a path is resolved in, so that a folder of the users'
+    /// output is not refused where the output folder is itself kept in the data folder (see <see cref="Allowing"/>).</summary>
+    public static List<string> BlockedPaths(string root = null)
+    {
+        List<string> blocked = [];
+        string backends = Program.Backends?.SaveFilePath;
+        // The last is the copy of the backends file the extension's own backend migration keeps, keys and all.
+        foreach (string path in new[] { Program.DataDir, Program.SettingsFilePath, backends, backends is null ? null : $"{backends}.before-anthropic-migration.bak" })
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                blocked.Add(RealPath(Path.GetFullPath(path)));
+            }
+        }
+        string output = Program.ServerSettings?.Paths?.OutputPath;
+        return root is null || string.IsNullOrWhiteSpace(output) ? blocked : Allowing(blocked, RealPath(Path.GetFullPath(root)), RealPath(Path.GetFullPath(output)));
+    }
+
+    /// <summary><paramref name="blocked"/> without what holds the output folder, when <paramref name="root"/> is inside that folder (all real paths): the users' output stays theirs wherever it is kept, and
+    /// nothing beside it opens, since a path never leaves its root.</summary>
+    internal static List<string> Allowing(List<string> blocked, string root, string output)
+        => IsBlocked(root, [output]) ? [.. blocked.Where(entry => !IsBlocked(output, [entry]))] : blocked;
+
+    /// <summary>Whether <paramref name="fullPath"/> (a real path) is one of <paramref name="blocked"/> or under one. Case is ignored on every host: some file systems ignore it, and refusing a look-alike costs nothing.</summary>
+    public static bool IsBlocked(string fullPath, IReadOnlyList<string> blocked)
+    {
+        string path = TrimEnd(Path.GetFullPath(fullPath));
+        foreach (string entry in blocked)
+        {
+            string no = TrimEnd(Path.GetFullPath(entry));
+            // A drive's root keeps its separator.
+            string under = Path.EndsInDirectorySeparator(no) ? no : no + Path.DirectorySeparatorChar;
+            if (path.Equals(no, StringComparison.OrdinalIgnoreCase) || path.StartsWith(under, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The checks that keep a requested path inside the root.</summary>
+    private static bool ResolveInside(string root, string requested, out string fullPath, out string error)
     {
         fullPath = null;
         error = null;
@@ -80,6 +158,12 @@ public static class PathSandbox
             error = "The path is outside the workspace.";
             return false;
         }
+        // A short name would spell a folder or file in a way the checks on names do not see.
+        if (OperatingSystem.IsWindows() && UsesShortName(rootFull, candidate))
+        {
+            error = "Short (8.3) names are not allowed. Use the full name.";
+            return false;
+        }
         fullPath = RealPath(candidate);
         return Verify(rootFull, ref fullPath, out error);
     }
@@ -115,42 +199,128 @@ public static class PathSandbox
         return true;
     }
 
-    /// <summary>The path with every symbolic link and junction on the way to it replaced by what it points at. A part that does not exist yet
+    /// <summary>Whether <paramref name="folder"/>, a folder of the extension's own under <paramref name="root"/> (itself wherever it is kept), is reached through no link below the root. For what is deleted or written
+    /// by a fixed name rather than by a path someone gave: a link standing in the folder's place would send that somewhere else.</summary>
+    public static bool HasNoLinkBelow(string root, string folder)
+    {
+        try
+        {
+            string real = TrimEnd(Path.Combine(RealPath(Path.GetFullPath(root)), Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(folder))));
+            return IsInside(root, folder) && RealPath(Path.GetFullPath(folder)).Equals(real, Comparison);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The most links followed for one path before it is taken to go round in a circle.</summary>
+    private const int MaxLinks = 40;
+
+    /// <summary>The path with every symbolic link and junction on the way to it replaced by what it points at, links met inside a link's target included. A part that does not exist yet
     /// (a file about to be written) is kept as it is.</summary>
+    /// <exception cref="IOException">The links go round, or one leads somewhere that cannot be told.</exception>
     internal static string RealPath(string fullPath)
     {
-        string root = Path.GetPathRoot(fullPath) ?? "";
-        string current = root;
-        string[] segments = fullPath[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        for (int i = 0; i < segments.Length; i++)
+        string current = Path.GetPathRoot(fullPath) ?? "";
+        LinkedList<string> pending = new(Segments(fullPath[current.Length..]));
+        int followed = 0;
+        while (pending.First is not null)
         {
-            if (segments[i].Length == 0)
+            string segment = pending.First.Value;
+            pending.RemoveFirst();
+            if (segment == ".")
             {
                 continue;
             }
-            current = Path.Combine(current, segments[i]);
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            FileSystemInfo target = null;
-            try
+            // Only a link's target holds these, and they apply to where the links before them really led.
+            if (segment == "..")
             {
-                // Read before the existence check: a link whose target is missing does not "exist", but writing through it would create the target.
-                target = info.ResolveLinkTarget(returnFinalTarget: true);
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
             }
-            catch (IOException)
+            string next = Path.Combine(current, segment);
+            // Read whether or not the target exists: a link whose target is missing does not "exist", but writing through it would create the target.
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            string target = info.LinkTarget;
+            if (target is null)
             {
-                // A link that cannot be read is kept as its own path, which the caller then finds is not where it was asked to be.
+                current = next;
+                continue;
             }
-            if (target is not null)
+            if (++followed > MaxLinks)
             {
-                current = target.FullName;
+                throw new IOException("The path goes through too many links.");
             }
-            if (!Directory.Exists(current) && !File.Exists(current))
+            target = PlainTarget(target);
+            if (Path.IsPathFullyQualified(target))
             {
-                // Nothing here yet, so nothing below it can be a link either.
-                return Path.Combine([current, .. segments[(i + 1)..].Where(s => s.Length > 0)]);
+                current = Path.GetPathRoot(target);
+                target = target[current.Length..];
+            }
+            else if (Path.IsPathRooted(target))
+            {
+                // From the top of the drive the link is on.
+                current = Path.GetPathRoot(current);
+                target = target.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            foreach (string part in Enumerable.Reverse(Segments(target)))
+            {
+                pending.AddFirst(part);
             }
         }
         return TrimEnd(current);
+    }
+
+    /// <summary>The names a path is made of.</summary>
+    private static string[] Segments(string path) => path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A link's target without the prefix Windows may store before it.</summary>
+    private static string PlainTarget(string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return target;
+        }
+        foreach (string prefix in new[] { @"\??\", @"\\?\" })
+        {
+            if (target.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                string rest = target[prefix.Length..];
+                if (rest.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+                {
+                    return @"\\" + rest[4..];
+                }
+                target = rest;
+                break;
+            }
+        }
+        // A volume named by its id, or a device, says nothing about which folder it is. The prefix is usually gone by the time the target is read, which leaves these looking like a relative path.
+        foreach (string unknown in new[] { "Volume{", @"GLOBALROOT\" })
+        {
+            if (target.StartsWith(unknown, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("The path goes through a link that cannot be followed.");
+            }
+        }
+        return target;
+    }
+
+    /// <summary>Whether a name under <paramref name="root"/> on the way to <paramref name="candidate"/> is a Windows short name standing for another: it has that shape, it opens something, and no entry is listed under it.</summary>
+    private static bool UsesShortName(string root, string candidate)
+    {
+        string current = root;
+        foreach (string segment in Segments(Path.GetRelativePath(root, candidate)))
+        {
+            string next = Path.Combine(current, segment);
+            if (ShortName.IsMatch(segment) && (File.Exists(next) || Directory.Exists(next))
+                && !Directory.EnumerateFileSystemEntries(current).Any(entry => Path.GetFileName(entry).Equals(segment, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            current = next;
+        }
+        return false;
     }
 
     /// <summary>Whether one path segment is an acceptable file or folder name.</summary>

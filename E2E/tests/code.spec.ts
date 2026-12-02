@@ -301,8 +301,6 @@ test('a reset of the shared settings keeps the folders an admin allowed', async 
 });
 
 test('shell_exec still works, now through the shared process runner', async ({ llm }) => {
-    // shell_exec starts in SwarmUI's Data folder, which the harness's private root does not have.
-    fs.mkdirSync(path.join(os.tmpdir(), `llma-e2e-swarm-root-${process.env.E2E_SWARM_PORT || 17801}`, 'Data'), { recursive: true });
     await enableCodeTools(llm, ['shell_exec']);
     await reopen(llm);
     let sleeper = process.platform === 'win32' ? 'ping -n 30 127.0.0.1' : 'sleep 30';

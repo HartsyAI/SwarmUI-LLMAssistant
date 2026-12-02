@@ -114,6 +114,8 @@ public static class ToolConstants
     public const string WebSearch = "web_search";
     /// <summary>ID of the built-in sandboxed file-read tool.</summary>
     public const string FileRead = "file_read";
+    /// <summary>ID of the built-in tool that lists the folders the file-read tool can reach.</summary>
+    public const string FileList = "file_list";
     /// <summary>ID of the built-in sandboxed file-write tool.</summary>
     public const string FileWrite = "file_write";
     /// <summary>ID of the built-in outbound HTTP request tool.</summary>
@@ -169,5 +171,5 @@ public static class ToolConstants
     public const string SearchKnowledge = "search_knowledge";
 
     /// <summary>All built-in tool IDs.
-    public static readonly string[] BuiltInIds = [GenerateImage, CreateImagePreset, CaptionImage, FuseImageDescriptions, BatchCaptionFolder, WebSearch, FileRead, FileWrite, HttpRequest, ShellExec, MemoryWrite, MemoryRead, SwarmDocs, ListImageModels, ListLoras, ListWildcards, ListPresets, SetLedProfile, SetVolume, MuteMic];
+    public static readonly string[] BuiltInIds = [GenerateImage, CreateImagePreset, CaptionImage, FuseImageDescriptions, BatchCaptionFolder, WebSearch, FileRead, FileList, FileWrite, HttpRequest, ShellExec, MemoryWrite, MemoryRead, SwarmDocs, ListImageModels, ListLoras, ListWildcards, ListPresets, SetLedProfile, SetVolume, MuteMic];
 }
