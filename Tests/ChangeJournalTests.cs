@@ -163,6 +163,18 @@ public sealed class ChangeJournalTests : IDisposable
         Assert.False(File.Exists(Full(".git/hooks/pre-commit")));
     }
 
+    [Theory]
+    [InlineData("\"text\"")]
+    [InlineData("{}")]
+    [InlineData("{\"path\":7}")]
+    public void AJournalOfAnotherShapeIsStartedAgainNotAnError(string entry)
+    {
+        Directory.CreateDirectory(_journalFolder);
+        File.WriteAllText(Path.Combine(_journalFolder, "journal.json"), $"{{\"workspace\":\"{_workspace.Id}\",\"total\":0,\"files\":{{\"x\":{entry}}}}}");
+        Assert.Empty(Changes(withDiff: true));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, _workspace, onlyPath: null, force: true).Reverted);
+    }
+
     // ---- the journal --------------------------------------------------------------------------------------
 
     [Fact]

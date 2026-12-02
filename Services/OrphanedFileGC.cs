@@ -132,13 +132,24 @@ public static class OrphanedFileGC
         DateTime cutoff = DateTime.UtcNow - FileGracePeriod;
         // Assistant avatars
         string avatarRoot = Path.GetFullPath(Path.Combine(user.OutputDirectory, WebAPI.AssistantEndpoints.AvatarSubdir));
-        deleted += SweepRoot(user, avatarRoot, referenced, cutoff);
+        deleted += SweepOutputRoot(user, avatarRoot, referenced, cutoff);
         // Chat-attached image uploads (per-thread subfolders).
         string uploadsRoot = MediaStorageService.GetAllUploadsRoot(user);
-        deleted += SweepRoot(user, uploadsRoot, referenced, cutoff);
+        deleted += SweepOutputRoot(user, uploadsRoot, referenced, cutoff);
         // Text of attached documents that no chat refers to (never sent, or the message was deleted).
         deleted += SweepRoot(user, ChatDocumentStore.RootFor(user), referenced, cutoff);
         return deleted;
+    }
+
+    /// <summary><see cref="SweepRoot"/> for a folder in the user's output, where a link can stand in the folder's own place: such a folder is left alone, as its files are somewhere else's.</summary>
+    private static int SweepOutputRoot(User user, string root, HashSet<string> referenced, DateTime cutoff)
+    {
+        if (Directory.Exists(root) && !PathSandbox.HasNoLinkBelow(user.OutputDirectory, root))
+        {
+            Logs.Warning($"[LLMAssistant] OrphanedFileGC skipped {root}: it is reached through a link (user={user.UserID}).");
+            return 0;
+        }
+        return SweepRoot(user, root, referenced, cutoff);
     }
 
     /// <summary>Everything below a swept folder except links, which are neither followed nor deleted.</summary>

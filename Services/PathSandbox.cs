@@ -199,6 +199,21 @@ public static class PathSandbox
         return true;
     }
 
+    /// <summary>Whether <paramref name="folder"/>, a folder of the extension's own under <paramref name="root"/> (itself wherever it is kept), is reached through no link below the root. For what is deleted or written
+    /// by a fixed name rather than by a path someone gave: a link standing in the folder's place would send that somewhere else.</summary>
+    public static bool HasNoLinkBelow(string root, string folder)
+    {
+        try
+        {
+            string real = TrimEnd(Path.Combine(RealPath(Path.GetFullPath(root)), Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(folder))));
+            return IsInside(root, folder) && RealPath(Path.GetFullPath(folder)).Equals(real, Comparison);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The most links followed for one path before it is taken to go round in a circle.</summary>
     private const int MaxLinks = 40;
 
@@ -276,8 +291,16 @@ public static class PathSandbox
                 {
                     return @"\\" + rest[4..];
                 }
-                // A volume named by its id says nothing about which folder it is.
-                return rest.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase) ? throw new IOException("The path goes through a link that cannot be followed.") : rest;
+                target = rest;
+                break;
+            }
+        }
+        // A volume named by its id, or a device, says nothing about which folder it is. The prefix is usually gone by the time the target is read, which leaves these looking like a relative path.
+        foreach (string unknown in new[] { "Volume{", @"GLOBALROOT\" })
+        {
+            if (target.StartsWith(unknown, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("The path goes through a link that cannot be followed.");
             }
         }
         return target;

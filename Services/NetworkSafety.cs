@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -10,13 +11,45 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// (and accidentally miss IPv6 unique-local or cloud-metadata addresses).</summary>
 public static class NetworkSafety
 {
-    /// <summary>A client for addresses a model or a request names. It follows no redirect by itself, since the address redirected to has not been checked: a caller that wants it checks it and asks again.</summary>
+    /// <summary>A client for addresses a model or a request names. It follows no redirect by itself, since the address redirected to has not been checked: a caller that wants it checks it and asks again.
+    /// The address a name gives is checked again as the connection is made (see <see cref="ConnectChecked"/>).</summary>
     public static HttpClient MakeClient()
     {
-        HttpClient client = new(new SocketsHttpHandler() { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
+        HttpClient client = new(MakeHandler());
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"SwarmUI/{Utilities.Version}");
         client.Timeout = TimeSpan.FromMinutes(10);
         return client;
+    }
+
+    /// <summary>The handler of <see cref="MakeClient"/>.</summary>
+    internal static SocketsHttpHandler MakeHandler()
+        => new() { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(10), ConnectCallback = ConnectChecked };
+
+    /// <summary>Whether a connection may be made to a host that has these addresses: it has some, and none is private (see <see cref="IsPrivateIp"/>).</summary>
+    internal static bool MayConnect(IPAddress[] addresses) => addresses.Length > 0 && !addresses.Any(IsPrivateIp);
+
+    /// <summary>Opens a connection for <see cref="MakeClient"/> to the very addresses it has checked. <see cref="IsPrivateOrLoopback"/> looks a name up before the request, and without this the
+    /// connection would look it up again: a name that answers with a public address first and a private one after would get through. A connection to a proxy is not checked, as the proxy finds the address itself.</summary>
+    private static async ValueTask<Stream> ConnectChecked(SocketsHttpConnectionContext context, CancellationToken ct)
+    {
+        string host = context.DnsEndPoint.Host;
+        IPAddress[] addresses = IPAddress.TryParse(host, out IPAddress literal) ? [literal] : await Dns.GetHostAddressesAsync(host, ct);
+        bool direct = context.InitialRequestMessage.RequestUri is not Uri asked || host.Equals(asked.IdnHost, StringComparison.OrdinalIgnoreCase) || host.Equals(asked.DnsSafeHost, StringComparison.OrdinalIgnoreCase);
+        if (direct && !MayConnect(addresses))
+        {
+            throw new HttpRequestException("Refusing to connect to a loopback/private/link-local address.");
+        }
+        Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     /// <summary>True if the given URI resolves to a loopback, private, link-local, or otherwise

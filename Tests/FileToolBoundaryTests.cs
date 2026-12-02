@@ -186,6 +186,68 @@ public sealed class FileToolBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void AJunctionToAVolumeNamedByItsIdIsNotFollowed()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        // The data folder spelled from its volume's id rather than a drive letter, which Windows gives back without the prefix that marks it.
+        string drive = Path.GetPathRoot(Path.GetFullPath(_data));
+        using System.Diagnostics.Process asked = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mountvol.exe", $"{drive} /L") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
+        string volume = asked.StandardOutput.ReadToEnd().Trim();
+        asked.WaitForExit();
+        if (!volume.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        string junction = Path.Combine(_base, "Output", "byvolume");
+        using System.Diagnostics.Process made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{volume}{Path.GetFullPath(_data)[drive.Length..]}\"") { CreateNoWindow = true, UseShellExecute = false });
+        made.WaitForExit();
+        if (made.ExitCode != 0)
+        {
+            return;
+        }
+        Assert.Equal("SECRET-KEY", File.ReadAllText(Path.Combine(junction, "Backends.fds")));
+        Assert.Throws<IOException>(() => PathSandbox.RealPath(Path.Combine(junction, "Backends.fds")));
+        Assert.False(PathSandbox.TryResolve(Path.Combine(_base, "Output"), "byvolume/Backends.fds", _blocked, out string full, out _), full);
+    }
+
+    [Fact]
+    public async Task AnAddressIsCheckedAgainWhenTheConnectionIsMade()
+    {
+        // A name that passed the first look can give another address by the time it is connected to; "localhost" stands for one here.
+        using System.Net.Http.HttpClient client = new(NetworkSafety.MakeHandler());
+        System.Net.Http.HttpRequestException refused = await Assert.ThrowsAsync<System.Net.Http.HttpRequestException>(() => client.GetAsync("http://localhost:9/"));
+        Assert.Contains("private", refused.ToString());
+        Assert.False(NetworkSafety.MayConnect([System.Net.IPAddress.Parse("93.184.216.34"), System.Net.IPAddress.Loopback]));
+        Assert.True(NetworkSafety.MayConnect([System.Net.IPAddress.Parse("93.184.216.34")]));
+        Assert.False(NetworkSafety.MayConnect([]));
+    }
+
+    [Fact]
+    public void AFolderOfTheExtensionsOwnIsNotUsedThroughALink()
+    {
+        string output = Path.Combine(_base, "Output", "someone");
+        // The cleanup's avatar folder and a chat's undo records, each replaced by a link to somewhere else.
+        string avatars = Path.Combine(output, "llm_assistant_avatars");
+        string records = Path.Combine(_own, "changes");
+        Assert.True(PathSandbox.HasNoLinkBelow(output, _own));
+        Assert.True(PathSandbox.HasNoLinkBelow(output, Path.Combine(records, "Wildcards")));
+        Assert.False(PathSandbox.HasNoLinkBelow(output, _data));
+        if (!TryLink(avatars, _data) || !TryLink(records, _data))
+        {
+            return;
+        }
+        Assert.False(PathSandbox.HasNoLinkBelow(output, avatars));
+        Assert.False(PathSandbox.HasNoLinkBelow(output, Path.Combine(records, "Wildcards")));
+        // A link to the user's own files is no better: they are not the cleanup's to delete.
+        Directory.Delete(avatars);
+        Assert.True(TryLink(avatars, _own));
+        Assert.False(PathSandbox.HasNoLinkBelow(output, avatars));
+    }
+
+    [Fact]
     public void ADriveRootAsTheDataFolderBlocksWhatIsUnderIt()
     {
         string drive = Path.GetPathRoot(_base);

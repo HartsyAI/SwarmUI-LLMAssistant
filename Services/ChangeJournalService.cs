@@ -32,14 +32,16 @@ public static class ChangeJournalService
     /// <summary>The name of the journal file inside a chat's folder.</summary>
     private const string JournalFile = "journal.json";
 
-    /// <summary>Where a chat's journal is kept, or null when the id is not one that is safe as a folder name.</summary>
+    /// <summary>Where a chat's journal is kept, or null when the id is not one that is safe as a folder name or the folder is reached through a link.</summary>
     public static string FolderFor(User user, string threadId)
     {
         if (user is null || string.IsNullOrEmpty(threadId) || !Regex.IsMatch(threadId, "^[A-Za-z0-9_-]{1,64}$"))
         {
             return null;
         }
-        return Path.GetFullPath(Path.Combine(user.OutputDirectory, FileWriteTool.SandboxSubdir, FileWriteTool.ReservedFolder, threadId));
+        string folder = Path.GetFullPath(Path.Combine(user.OutputDirectory, FileWriteTool.SandboxSubdir, FileWriteTool.ReservedFolder, threadId));
+        // Records are written and whole folders deleted here by name: a link standing in for any folder on the way would send that elsewhere.
+        return PathSandbox.HasNoLinkBelow(user.OutputDirectory, folder) ? folder : null;
     }
 
     /// <summary>The recorder for a chat's workspace, or null when nothing can be recorded (no chat, so a call made outside one).</summary>
@@ -89,7 +91,8 @@ public static class ChangeJournalService
             try
             {
                 JObject journal = JObject.Parse(File.ReadAllText(path));
-                if (journal["workspace"]?.ToString() == workspace.Id && journal["files"] is JObject)
+                // Every entry is read as an object that names its path; a journal of another shape is not one of ours.
+                if (journal["workspace"]?.ToString() == workspace.Id && journal["files"] is JObject files && files.Properties().All(p => p.Value is JObject entry && entry["path"]?.Type == JTokenType.String))
                 {
                     return journal;
                 }
