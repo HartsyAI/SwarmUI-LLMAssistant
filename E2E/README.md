@@ -57,12 +57,12 @@ Environment: `E2E_SWARM_PORT` (17801), `E2E_MOCK_PORT` (17802), `E2E_SWARM_ROOT`
 **A pull request** runs the quick checks:
 
 - the unit tests (`dotnet test Tests/LLMAssistant.Tests.csproj`);
-- the browser spec files the pull request adds or changes (`E2E/tests/*.spec.ts`), in Chromium, if there are any, split test by test over **4 runners**;
+- the browser spec files the pull request adds or changes (`E2E/tests/*.spec.ts`), in Chromium, if there are any, split test by test over **4 runners** (the unit tests run on the first), with a **60-minute limit** each;
 - the **`e2e-smoke`** job: the `@smoke` specs in Chromium, Firefox and WebKit, on a runner of its own.
 
 **A push to `main`** (so every merge), and a run started by hand for any branch (*Actions > E2E > Run workflow*), runs the whole suite:
 
-- the unit tests, once, on the first of those runners;
+- the unit tests, once, on the first of the twelve runners below (`e2e features 1/12`);
 - the browser suite in Chromium, split test by test (`--fully-parallel --shard=N/M`): the slow accessibility checks over **2 runners** and every other spec over **12**, each runner with its own throwaway SwarmUI and a **45-minute limit** (`fail-fast` is off, so one failing runner does not cancel the others);
 - the `e2e-smoke` job.
 

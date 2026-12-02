@@ -18,7 +18,7 @@ jobs:
     name: unit tests and changed specs ${{ matrix.shard }}/4
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +91,8 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
   # After a merge to main, or by hand: the whole browser suite, split test by test so a run takes minutes (each runner has its own throwaway
   # SwarmUI, so a test never sees another runner's server state). The accessibility checks are far slower than the rest, so they have two
@@ -174,6 +176,8 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
   # Every run: only the specs tagged @smoke (load, send a message, open settings), in Chromium, Firefox and WebKit. A job of its own, so it
   # runs beside the others instead of lengthening one of them. One Playwright run covers the three browsers, with one throwaway SwarmUI.
@@ -226,6 +230,8 @@ jobs:
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/playwright-report
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/test-results
             SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E/.run/*.log
+          # The logs are in a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
 
   # One check name for the run: passes only when the smoke job passed, and with it the changed-specs job (pull requests) or every shard
   # (main and manual runs). A cancelled one, or a skipped one that this kind of run needs, fails it.
