@@ -34,6 +34,8 @@ export type TurnResult = {
     toolResults: any[];
     approvals: (Approval & { decision: string })[];
     seconds: number;
+    /** Seconds from sending to the first streamed text (reasoning included), or null when none came. */
+    firstChunkSeconds: number | null;
     stoppedForRounds: boolean;
 };
 
@@ -50,9 +52,29 @@ export type TurnOptions = {
     requests?: number;
     /** A summary the turn may write first: it is a request of its own, and its tokens are not in the turn's usage. */
     summary?: { tokens: number };
+    /** The chat's Thinking switch: true or false, or 'auto' to send none (the model's default). False when left out. */
+    thinking?: boolean | 'auto';
+    /** Attachments the page uploaded first (<c>{ url, mediaType }</c>), with the message id they were uploaded under. */
+    media?: { url: string; mediaType: string }[];
+    userMessageId?: string;
 };
 
 export const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
+
+/** The reasoning of a streamed reply: the text of its think blocks, joined. */
+export const thinkingOf = (text: string) => [...text.matchAll(/<think>([\s\S]*?)(<\/think>|$)/g)].map(m => m[1]).join('\n').trim();
+
+/** Time to the first streamed text, and the generation rate after it: the reported completion tokens over the time from the first text to
+ * the end. With tool rounds that time includes the tools and the later prompts, so it is a floor of the decode rate. */
+export function speed(result: TurnResult): string {
+    let completion = result.done?.usage?.completionTokens ?? 0;
+    if (result.firstChunkSeconds === null) {
+        return 'no text streamed';
+    }
+    let streaming = result.seconds - result.firstChunkSeconds;
+    let rate = completion > 0 && streaming > 0 ? `${(completion / streaming).toFixed(1)} tokens/s after the first text` : 'no rate (no completion count)';
+    return `first text after ${result.firstChunkSeconds.toFixed(1)}s, ${rate}`;
+}
 
 export class Live {
     constructor(readonly client: SwarmClient, readonly guard: GuardResult, private readonly info: TestInfo) { }
@@ -149,14 +171,21 @@ export class Live {
         let maxTokens = options.maxTokens ?? config.maxReplyTokens;
         let summary = options.summary ? { requests: 1, tokens: options.summary.tokens } : { requests: 0, tokens: 0 };
         let held = this.reserve((options.requests ?? 1) + summary.requests, (options.estimate ?? roughTokens(message) + PROMPT_ALLOWANCE.plain + maxTokens) + summary.tokens);
-        let result: TurnResult = { frames: [], text: '', visible: '', chunks: 0, done: null, errors: [], toolCalls: [], toolResults: [], approvals: [], seconds: 0, stoppedForRounds: false };
+        let result: TurnResult = { frames: [], text: '', visible: '', chunks: 0, done: null, errors: [], toolCalls: [], toolResults: [], approvals: [], seconds: 0, firstChunkSeconds: null, stoppedForRounds: false };
+        let thinking = options.thinking ?? false;
         let started = Date.now();
         try {
             await this.client.stream('LLMAssistantSendMessageWS',
-                { threadId, message, model: config.chatModel, approvalMode: 'ask', maxTokens, enableThinking: false, ...(options.forceToolId ? { forceToolId: options.forceToolId } : {}) },
+                {
+                    threadId, message, model: config.chatModel, approvalMode: 'ask', maxTokens,
+                    ...(thinking === 'auto' ? {} : { enableThinking: thinking }),
+                    ...(options.forceToolId ? { forceToolId: options.forceToolId } : {}),
+                    ...(options.media ? { media: options.media, userMessageId: options.userMessageId } : {})
+                },
                 async frame => {
                     result.frames.push(frame);
                     if (typeof frame.chunk === 'string') {
+                        result.firstChunkSeconds ??= (Date.now() - started) / 1000;
                         result.text += frame.chunk;
                         result.chunks++;
                         await options.onChunk?.(result.chunks);
@@ -212,7 +241,7 @@ export class Live {
         expect.soft(result.done?.usage?.promptTokens ?? 0, 'usage: prompt tokens').toBeGreaterThan(0);
         expect.soft(result.done?.usage?.completionTokens ?? 0, 'usage: completion tokens').toBeGreaterThan(0);
         let usage = result.done?.usage;
-        this.note(`${result.seconds.toFixed(1)}s, ${result.chunks} chunks, usage ${usage ? JSON.stringify(usage) : 'not reported'}.`);
+        this.note(`${result.seconds.toFixed(1)}s, ${result.chunks} chunks, ${speed(result)}, usage ${usage ? JSON.stringify(usage) : 'not reported'}.`);
     }
 
     async modelInfo(): Promise<any> {

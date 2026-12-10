@@ -43,6 +43,7 @@ One scenario: add its file name, as in `npm run test:live -- 40-stop`. The repor
 | `70-rewrite` | A prompt rewrite with no model named (what automatic rewriting does) and with the chat model named |
 | `80-knowledge` | Knowledge search matches by meaning (only with an embedding model) |
 | `90-image` | An image made through the assistant in Ask mode, with automatic rewriting on for the chat; the file is not a flat frame |
+| `95-coding-agent` | The chat model as a coding assistant, one test per step: listed, loaded by a streamed reply, thinking apart from the answer, a task of two or more tool calls (the code tools when they are on, else `swarm_docs`), a ~20k-token pasted file, an image question, Stop, a clean new chat, unload. Each step notes its time to the first text and tokens per second. The Qwen4 runbook is [docs/QWEN4-E2E.md](../../docs/QWEN4-E2E.md) |
 
 A scenario whose needs are not met is **skipped with the reason**: nothing configured, a tool your assistant is not given, no free memory, a cap reached.
 
