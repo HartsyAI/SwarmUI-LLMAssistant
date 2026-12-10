@@ -31,7 +31,11 @@ test('1. the model is listed', async ({ live }) => {
     expect(info, `${config.chatModel} is in the model list`).not.toBeNull();
     let meta = info.metadata ?? {};
     live.note(`Provider ${info.provider}, family ${info.family ?? 'not listed'}, context ${info.context_length ?? 'not listed'}, quantization ${info.quantization ?? 'not listed'}, `
-        + `vision ${meta.vision ?? 'no'}, loaded ${info.is_loaded === true}${meta.placement ? ` (${meta.placement})` : ''}, devices ${meta.devices ?? 'not listed'}.`);
+        + `vision ${meta.vision ?? 'no'}, loaded ${info.is_loaded === true}${meta.placement ? ` (${meta.placement})` : ''}, devices ${meta.devices ?? 'not listed'}, `
+        + `engine ${meta.engine ?? 'not listed'}.`);
+    if (config.expectEngine) {
+        expect(String(meta.engine ?? ''), `the engine is the pinned build (LLMA_LIVE_EXPECT_ENGINE=${config.expectEngine})`).toContain(config.expectEngine);
+    }
 });
 
 test('2. a plain reply streams, and the model is then loaded', async ({ live }) => {

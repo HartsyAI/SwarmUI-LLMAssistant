@@ -373,9 +373,17 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             Logs.Warning($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} is set to CUDA, but CUDA failed the engine's check on this machine, so replies may fail. Set its Device to Auto in Server > Backends.");
         }
         Engine = new InferenceEngine(DeviceKind, options);
+        Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} on '{DeviceKind}'.");
         Status = BackendStatus.RUNNING; // Lazy: load on first request.
         return Task.CompletedTask;
     }
+
+    /// <summary>The engine this extension was built with and loaded: the informational version of <c>HartsyInference.Engine.dll</c>, which a
+    /// package build stamps with its commit (<c>2.0.0-alpha.476+e78b22b2…</c>). Logged at start and listed with each model as <c>engine</c>.</summary>
+    internal static readonly string EngineVersion = typeof(InferenceEngine).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+        ?? typeof(InferenceEngine).Assembly.GetName().Version?.ToString() ?? "unknown";
 
     /// <summary>Maps the VRAM Mode setting to an engine policy; null (Auto or an unrecognized value) leaves the engine on its own default.</summary>
     private static VramPolicy ParseVramMode(string mode)
@@ -1179,7 +1187,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
                     // Known only for a model the engine's placement planner loaded (a GGUF on CUDA); anything else reports
                     // not loaded rather than a badge that could silently lie after an out-of-band free.
                     IsLoaded = placed.ContainsKey(FullPath(file)),
-                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices }
+                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
                 };
                 // Header-only and cached per file (see ReadGgufModelFacts), so a listing does not reread every GGUF on each call.
                 GgufModelFacts facts = ReadGgufModelFacts(file);
@@ -1205,7 +1213,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
                     Family = MossVlConfig.ModelType,
                     Quantization = folderModel.Quantization,
                     IsLoaded = placed.ContainsKey(FullPath(folderModel.FullPath)),
-                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices }
+                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
                 };
                 AddPlacementAndCapabilities(info, folderModel.FullPath, placed);
                 models.Add(info);
