@@ -156,6 +156,8 @@ Free Memory (including Swarm's idle VRAM clear), switching models or editing the
 
 | Setting | Default | Notes |
 |---|---|---|
+| **Sampling From** (`SamplingSource`) | `backend` | **These settings and the chat's** samples with **Repetition Penalty**, **Top K** and **Min P** below and the chat's Temperature and Top P. **The model's recommendation** sends none of them, so the engine uses what the model's authors recommend for the thinking mode in use (Qwen4-35B-A3B: temperature 1.0, Top P 0.95, Top K 20 when thinking; 0.7, 0.8, 20 when not; no repetition penalty), and its plain defaults for a model with no recommendation. Temperature 0 stays greedy either way. |
+| **Reasoning Effort** (`ReasoningEffort`) | `default` | How hard a thinking model reasons: **Low**, **High** or **Max** (Qwen4 and DeepSeek V4; other models ignore it). A level asks for thinking when the chat's **Thinking** is Auto; Thinking Off still turns it off. **Model default** sends none, and the engine then renders Qwen4 with thinking off unless the chat turns it on. |
 | **Repetition Penalty** (`RepetitionPenalty`) | `1.1` | Makes tokens the model already used less likely, so small models don't loop. `1.0` turns it off. It applies at temperature 0 too, where it keeps a long reasoning trace from looping. The chat has no override for it, so this is the only place to set it. |
 | **Top K** (`TopK`) | `40` | Each step, keeps only the K most likely tokens. `0` turns it off. Values from 1 to 64 let **Graph Decode** run normal chats. |
 | **Min P** (`MinP`) | `0` | Drops tokens below this fraction of the top token's probability. `0` turns it off; `0.05` is a common choice. |

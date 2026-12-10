@@ -96,6 +96,14 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         [ConfigComment("How many passes a looped model (such as NVIDIA Nemotron Dory) runs when the chat does not set Loops.\nMore passes are slower but more accurate. Other models ignore this.")]
         [SettingsOptions(Impl = typeof(LoopOptions))]
         public int RecurrentLoops = 0;
+
+        [ConfigComment("Where the sampling settings come from. Backend uses Top K, Min P and Repetition Penalty here and the chat's Temperature and Top P.\nModel uses what the model's authors recommend for the thinking mode in use (Qwen4); a model with none gets the engine's plain defaults. Temperature 0 stays greedy.")]
+        [ManualSettingsOptions(Impl = null, Vals = ["backend", "model"], ManualNames = ["These settings and the chat's", "The model's recommendation"])]
+        public string SamplingSource = "backend";
+
+        [ConfigComment("How hard a thinking model reasons, unless the chat turns thinking off. Default leaves the model's own.\nQwen4 and DeepSeek V4 take Low, High and Max, and a level asks for thinking when the chat's Thinking is Auto. Other models ignore it.")]
+        [ManualSettingsOptions(Impl = null, Vals = ["default", "low", "high", "max"], ManualNames = ["Model default", "Low", "High", "Max"])]
+        public string ReasoningEffort = "default";
     }
 
     /// <summary>The Default Loops dropdown: the model's own default, then 1 up to the most passes a looped model runs.</summary>
@@ -775,8 +783,14 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             messages.Add(ToTextMessage(m, content, images, splitReasoning, video));
         }
         List<ToolDefinition> tools = null;
+        int imageCount = messages.Sum(m => m.Images?.Count ?? 0);
+        bool dropTools = input.Tools is { Count: > 0 } && DropsToolsForImages(imageCount > 0 ? ReadGgufModelFacts(path).Family : null, imageCount);
+        if (dropTools)
+        {
+            Logs.Warning($"[LLMAssistant] '{input.Model}' takes no tools on its image route, so this image question is answered without its {input.Tools.Count} tool(s).");
+        }
         // Tools are offered whenever the request names them; the engine picks the dialect from the model.
-        if (input.Tools is { Count: > 0 })
+        if (input.Tools is { Count: > 0 } && !dropTools)
         {
             tools = [.. input.Tools.Select(t => new ToolDefinition
             {
@@ -787,7 +801,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             })];
         }
         // The user comes from the server-side session, never from the request body.
-        return BuildRequestCore(input, messages, tools, deviceKey, Settings, input.RequestSession?.User?.UserID);
+        TextRequest request = BuildRequestCore(input, messages, tools, deviceKey, Settings, input.RequestSession?.User?.UserID);
+        // A forced tool names one of the offered tools, which this request no longer carries.
+        return dropTools ? request with { ForceToolId = null } : request;
     }
 
     /// <summary>The pure tail of <see cref="BuildRequestAsync"/>: turns the already-resolved messages/tools
@@ -826,6 +842,11 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             && !VramModeHoldsLeastBetweenRequests(settings.VramMode)
             ? PrefixCacheKeyFor(userId, input.ConversationId, input.Model)
             : null;
+        bool greedy = input.Temperature <= 0;
+        // Model sampling leaves every knob unset, so the engine fills each from the model's recommendation for the thinking mode the request
+        // renders in (TextSamplingDefaults), else its plain defaults. Greedy keeps its 0, which the engine reads as greedy whatever the model.
+        bool modelSampling = UsesModelSampling(settings.SamplingSource);
+        int? effort = ReasoningEffortFor(settings.ReasoningEffort);
         return new()
         {
             Messages = messages,
@@ -834,18 +855,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             // here double-injects it into the chat template. Confirmed live: this produced garbage/off-topic
             // output from real GGUF vision models under the WS chat path (verified 2026-07-25 testing against
             // llava-v1.5-7b/Qwen2.5-VL-7B).
-            Temperature = Math.Max(0, input.Temperature),
-            TopP = input.TopP > 0 ? input.TopP : ExtendedLLMInput.DefaultTopP,
-            TopK = settings.TopK > 0 ? settings.TopK : null,
-            MinP = settings.MinP > 0 ? settings.MinP : null,
-            RepetitionPenalty = settings.RepetitionPenalty > 0 ? settings.RepetitionPenalty : null,
+            Temperature = modelSampling && !greedy ? null : Math.Max(0, input.Temperature),
+            TopP = modelSampling ? null : input.TopP > 0 ? input.TopP : ExtendedLLMInput.DefaultTopP,
+            TopK = !modelSampling && settings.TopK > 0 ? settings.TopK : null,
+            MinP = !modelSampling && settings.MinP > 0 ? settings.MinP : null,
+            RepetitionPenalty = !modelSampling && settings.RepetitionPenalty > 0 ? settings.RepetitionPenalty : null,
             MaxTokens = input.MaxTokens > 0 ? input.MaxTokens : ExtendedLLMInput.DefaultMaxTokens,
             Seed = input.Seed,
-            Greedy = input.Temperature <= 0,
+            Greedy = greedy,
             // Voice callers send false (Qwen3 thinking adds hundreds of tokens before the first spoken word); null
             // (every caller before this field existed, and still every caller except the new messages/enableThinking
-            // WS request fields) leaves the template's own default alone -- unchanged behavior.
-            EnableThinking = input.EnableThinking,
+            // WS request fields) leaves the template's own default alone -- unchanged behavior. A reasoning effort set
+            // on the backend asks for thinking when the chat leaves it unset, so the sampler reads the same mode the
+            // prompt renders in; an explicit off drops the effort.
+            EnableThinking = input.EnableThinking ?? (effort is null ? null : true),
+            ReasoningEffort = input.EnableThinking == false ? null : effort,
             // A request's own loop count wins; else the backend's default; else null leaves the checkpoint's default to the engine.
             Loops = input.Loops is > 0 ? input.Loops : BackendDefaultLoops(settings.RecurrentLoops),
             Device = deviceKey,
@@ -888,6 +912,25 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         string value = precision?.Trim().ToLowerInvariant();
         return value is "q8_0" or "q6_k" or "q5_k" or "q4_k" or "q4_0" ? value : null;
     }
+
+    /// <summary>Whether the SamplingSource setting asks for the model's recommended sampling; anything but <c>model</c> keeps these settings.</summary>
+    internal static bool UsesModelSampling(string source) => string.Equals(source?.Trim(), "model", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The engine's reasoning effort for the ReasoningEffort setting (<c>low</c>, <c>high</c>, <c>max</c>, read by the engine's own
+    /// parser); blank, <c>default</c> or unrecognized is null, which leaves the model's own default rather than failing every request on a typo.</summary>
+    internal static int? ReasoningEffortFor(string effort)
+    {
+        string value = effort?.Trim().ToLowerInvariant();
+        return value is "low" or "high" or "max" ? HartsyInference.LLM.ChatTemplates.EncodeOptions.ParseReasoningEffort(value) : null;
+    }
+
+    /// <summary>The architectures whose image route takes no tools: the engine refuses a request that carries an image and tools by name
+    /// (Qwen4: <c>TextService.Qwen4VisionMessages</c>), so a turn whose question carries an image is sent without them.</summary>
+    internal static readonly IReadOnlySet<string> ImageTurnTakesNoTools = new HashSet<string>(StringComparer.Ordinal) { "qwen4exp" };
+
+    /// <summary>Whether a request for a model of <paramref name="family"/> whose last user turn carries <paramref name="imageCount"/> still images
+    /// must leave its tools out (<see cref="ImageTurnTakesNoTools"/>).</summary>
+    internal static bool DropsToolsForImages(string family, int imageCount) => imageCount > 0 && family is not null && ImageTurnTakesNoTools.Contains(family);
 
     /// <summary>The first attached video as the engine's <see cref="VideoClip"/> (encoded bytes plus a container hint), or null when the
     /// message has none. A local upload arrives as <c>Type="file"</c> (a path, see <see cref="MediaResolver"/>) and is read here; inline
