@@ -196,7 +196,22 @@ reasoning; **Off** answers at once. Settings > Generation: Max Tokens 4096 is sh
 better start. The model reports a 1,048,576-token context from its header, so the chat never summarizes on its own: set Context
 Window (`parameters.contextWindow`) to what the cards hold for the conversation.
 
+## What a real run showed (RTX A40 pod, engine 09695c72c pinned, 2026-12-10)
+
+All nine steps passed on one 48 GB A40 (the model fitted one card: "Fits cuda: needs 24.8 GB of 44.1 GB free"; the box's split
+with offload was not exercised). Load about 20 s from local disk; short turns: first text after 1.1 to 1.8 s, 45 to 50 tokens/s
+over 600 to 700-token replies; the 19,034-token turn: first text after 120 s (about 160 prompt tokens/s), and its second turn
+re-prefilled all 19,063 tokens (0 reused, 118 s), so Reuse Chat Memory does nothing for Qwen4 yet. Tool rounds re-prefill too
+(step 4: three rounds, 80 s to the first text).
+
 ## Known limits (engine side)
+
+- The engine keeps no conversation prefix for `qwen4exp` (`PrefixCacheScope.TryKey` refuses every slot with an SSM pipeline), so
+  every turn and every tool round prefills the whole conversation.
+- The host-RAM guard before a load counts the model file's own page cache as used where SwarmUI runs in a memory-limited cgroup:
+  after one load and unload in a 50 GB container, the reload was refused ("9.2 GB free, need ~42.2 GB") until the file's cache
+  was dropped. Check `cat /sys/fs/cgroup/memory.max` on the box; a reload refused this way clears after
+  `python3 -c 'import os; fd=os.open("<the .gguf>", os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)'`.
 
 - With Thinking unset (Auto) and no Reasoning Effort, the engine renders Qwen4 with thinking **off**; the model's own template and
   reference encoder default to thinking on (`high`).
