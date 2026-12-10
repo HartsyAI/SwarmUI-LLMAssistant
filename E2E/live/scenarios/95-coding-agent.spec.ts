@@ -165,6 +165,14 @@ test('5. a long pasted file (about 20k tokens) is answered, with timing', async 
     live.note(`${message.length} characters sent, ${prompt} prompt tokens${prefill}. Answer: "${result.visible.slice(0, 80)}". ${timingNote(result)}`);
     expect(prompt, 'the prompt is about 20k tokens').toBeGreaterThan(15_000);
     expect(result.visible, 'the value from the middle of the file').toContain(String(NEEDLE));
+    // A second turn of the same conversation: with the backend's Reuse Chat Memory on, only what is new should be prefilled (cachedTokens).
+    let follow = await live.chatTurn(threadId, 'Which class holds that constant? Reply with the class name only.',
+        { maxTokens: 64, estimate: prompt + PROMPT_ALLOWANCE.plain + 128, timeoutMs: config.turnTimeoutMs * 2 });
+    live.expectFinished(follow);
+    let usage = follow.done?.usage ?? {};
+    live.note(`Second turn: ${usage.promptTokens ?? '?'} prompt tokens, ${usage.cachedTokens ?? 'no'} of them reused, first text after ${follow.firstChunkSeconds?.toFixed(1)}s `
+        + `(the first turn's: ${result.firstChunkSeconds?.toFixed(1)}s). Answer: "${follow.visible.slice(0, 60)}".`);
+    expect(follow.visible, 'the class').toContain('RetryPolicy');
 });
 
 /** A 64 x 64 PNG, red on the left half and blue on the right. */
