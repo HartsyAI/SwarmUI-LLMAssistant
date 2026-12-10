@@ -123,8 +123,9 @@ test('4. a coding task takes two or more tool calls, each result fed back', asyn
         if (code) {
             // The file goes as it came: the chat's change record deletes what the assistant created.
             let reverted = await live.client.call('LLMAssistantRevertWorkspaceChange', { threadId, path: file }).catch((error: Error) => ({ error: error.message }));
-            if (reverted?.success !== true && !String(reverted?.error ?? '').includes('nothing to put back')) {
-                live.note(`The file ${file} may remain in the chat's workspace: ${reverted?.error ?? JSON.stringify(reverted)}.`);
+            live.note(`Revert of ${file}: ${JSON.stringify(reverted).slice(0, 200)}.`);
+            if (!String(reverted?.error ?? '').includes('nothing to put back')) {
+                expect.soft(reverted?.success, `the file was put back (else ${file} may remain in the chat's workspace)`).toBe(true);
             }
         }
     }
