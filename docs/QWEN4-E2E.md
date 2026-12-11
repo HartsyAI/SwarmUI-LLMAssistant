@@ -213,7 +213,16 @@ over 600 to 700-token replies; the 19,034-token turn: first text after 120 s (ab
 re-prefilled all 19,063 tokens (0 reused, 118 s), so Reuse Chat Memory does nothing for Qwen4 yet. Tool rounds re-prefill too
 (step 4: three rounds, 80 s to the first text).
 
+With the engine of #1786 (c785f2c15, A40, 2026-12-11) all ten steps passed with `LLMA_LIVE_EXPECT_PREFIX_REUSE=1`: the 23,458-token
+turn took 23.5 s to its first text, its follow-up 0.46 s (23,462 of 23,492 tokens reused), and a follow-up with a tool round 1.14 s
+(47,049 of 47,344 reused over its two rounds).
+
 ## Known limits (engine side)
+
+- A forced tool (the chat's tool picker) is written into the system turn, so that turn reuses nothing and replaces the conversation
+  the engine held.
+- After an unload the SwarmUI process still holds 7 to 9 GB, which with the load guard's 1.15× headroom refused a reload in a 50 GB
+  container until SwarmUI was restarted.
 
 - Before HartsyInference #1786 the engine kept no conversation prefix for `qwen4exp` (`PrefixCacheScope.TryKey` refused every slot with an
   SSM pipeline), so every turn and every tool round prefilled the whole conversation. From #1786 it keeps the state of one conversation
