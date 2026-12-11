@@ -57,7 +57,8 @@ One test per step, each with its time, its rate and the usage it reported, in `E
 | 2 | A plain reply streams; the model is then listed as loaded, with where the engine put it (`Split cuda:0 + cuda:1` and so on) |
 | 3 | With Thinking on, the reasoning streams inside a think block and the answer after it, uncut |
 | 4 | A coding task takes two or more tool calls with each result fed back: with the code tools on, `code_write` then `code_read` on a file of its own in the chat's workspace (reverted after); otherwise `swarm_docs` list then read |
-| 5 | About 20,000 tokens of pasted C# with one fact in the middle, the prompt size and the time to the first text; then a second turn in the same chat, with how many prompt tokens were reused |
+| 5 | About 20,000 tokens of pasted C# with one fact in the middle; the prompt size and the time to the first text |
+| 5b | The same paste in a chat with tools on, then a follow-up turn and a third turn with a forced `swarm_docs` round: turns 2 and 3 must reach their first output within 10% of turn 1's time (or 5 s). Skipped, naming the engine, when neither is faster, unless `LLMA_LIVE_EXPECT_PREFIX_REUSE=1` |
 | 6 | An image question (red and blue halves) in a chat with tools on; skipped when the model is not listed with `vision` |
 | 7 | Stop 20 chunks into a long reply: the turn ends as stopped within 15 s and the partial reply is saved |
 | 8 | A new chat right after answers 17 + 25 with nothing of the earlier chats |
@@ -136,7 +137,7 @@ GPU=<the 4090's number from step 0>
 curl -s -X POST "$URL/API/EditBackend" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"backend_id\":$ID,\"title\":\"Qwen4 local (e2e)\",\"raw_inp\":{\"settings\":{
   \"Device\":\"cuda\",\"GPUDeviceId\":$GPU,\"VramMode\":\"Performance\",\"Placement\":\"auto\",\"LowVramQuant\":false,
   \"AlwaysFreeMemory\":false,\"EvictBelowGb\":0,\"ReuseConversationPrefix\":true,
-  \"SamplingSource\":\"model\",\"ReasoningEffort\":\"default\",\"GraphDecode\":false,\"SpeculativeDecode\":false}}}"
+  \"SamplingSource\":\"model\",\"ReasoningEffort\":\"default\",\"ChatTitles\":\"first-message\",\"GraphDecode\":false,\"SpeculativeDecode\":false}}}"
 ```
 
 That writes one new backend into `Data/Backends.fds`, type `llmassistant-hartsy-local`, with:
@@ -150,6 +151,7 @@ That writes one new backend into `Data/Backends.fds`, type `llmassistant-hartsy-
 | `SamplingSource` | `model` | Qwen4's own sampling per thinking mode |
 | `ReasoningEffort` | `default` | the check sets Thinking per step; `high` makes Auto think too |
 | `ReuseConversationPrefix` | `true` | later turns of a chat prefill only what is new |
+| `ChatTitles` | `first-message` | the default: a new chat is named from its first message, so no title request evicts the conversation the engine holds |
 
 `python3` only parses JSON with its standard library; `jq -r .session_id` does the same.
 
@@ -168,6 +170,7 @@ grep -h "runs HartsyInference.Engine" "$SWARM/Logs/"* 2>/dev/null | tail -1     
 ```bash
 cd "$EXT/E2E" && npm ci --no-audit --no-fund          # node_modules stays inside the checkout
 export LLMA_LIVE_BASE_URL=$URL LLMA_LIVE_MODEL=Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf LLMA_LIVE_EXPECT_ENGINE=$SHORT
+export LLMA_LIVE_EXPECT_PREFIX_REUSE=1          # with an engine that keeps a conversation's state (HartsyInference #1786 and later)
 export LLMA_LIVE_MAX_TOKENS=300000 LLMA_LIVE_MAX_REQUESTS=40 LLMA_LIVE_TURN_TIMEOUT_S=900 LLMA_LIVE_IDLE_TIMEOUT_S=300
 npx playwright test --config=live/playwright.config.ts 95-coding-agent 2>&1 | tee /mnt/model-storage/scratch/qwen4-e2e/run.log
 cp ../.run/live/report.md /mnt/model-storage/scratch/qwen4-e2e/report.md
@@ -196,6 +199,12 @@ reasoning; **Off** answers at once. Settings > Generation: Max Tokens 4096 is sh
 better start. The model reports a 1,048,576-token context from its header, so the chat never summarizes on its own: set Context
 Window (`parameters.contextWindow`) to what the cards hold for the conversation.
 
+To keep follow-up turns fast, a chat's prompt must start the same way every turn and nothing else may use the model in between. The
+extension keeps a chat's instruction fixed (its notes block and date are pinned until the notes change), replays tool results exactly
+as the model read them, and names a new chat from its first message. Requests it still sends to the same model between turns: memory
+extraction (Settings > Memory, off by default; point it at another model to keep it off the chat's), compaction (only near the
+context window), the caption and fuse tools (only when the model calls them), and any other chat or session using the same model.
+
 ## What a real run showed (RTX A40 pod, engine 09695c72c pinned, 2026-12-10)
 
 All nine steps passed on one 48 GB A40 (the model fitted one card: "Fits cuda: needs 24.8 GB of 44.1 GB free"; the box's split
@@ -206,8 +215,10 @@ re-prefilled all 19,063 tokens (0 reused, 118 s), so Reuse Chat Memory does noth
 
 ## Known limits (engine side)
 
-- The engine keeps no conversation prefix for `qwen4exp` (`PrefixCacheScope.TryKey` refuses every slot with an SSM pipeline), so
-  every turn and every tool round prefills the whole conversation.
+- Before HartsyInference #1786 the engine kept no conversation prefix for `qwen4exp` (`PrefixCacheScope.TryKey` refused every slot with an
+  SSM pipeline), so every turn and every tool round prefilled the whole conversation. From #1786 it keeps the state of one conversation
+  per loaded model: any other request to the same model in between (another chat, a title, memory extraction, a caption tool) evicts it,
+  and the chat's next turn prefills everything again.
 - The host-RAM guard before a load counts the model file's own page cache as used where SwarmUI runs in a memory-limited cgroup:
   after one load and unload in a 50 GB container, the reload was refused ("9.2 GB free, need ~42.2 GB") until the file's cache
   was dropped. Check `cat /sys/fs/cgroup/memory.max` on the box; a reload refused this way clears after

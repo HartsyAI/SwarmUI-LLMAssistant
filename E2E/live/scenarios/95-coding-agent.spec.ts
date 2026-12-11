@@ -166,14 +166,47 @@ test('5. a long pasted file (about 20k tokens) is answered, with timing', async 
     live.note(`${message.length} characters sent, ${prompt} prompt tokens${prefill}. Answer: "${result.visible.slice(0, 80)}". ${timingNote(result)}`);
     expect(prompt, 'the prompt is about 20k tokens').toBeGreaterThan(15_000);
     expect(result.visible, 'the value from the middle of the file').toContain(String(NEEDLE));
-    // A second turn of the same conversation: with the backend's Reuse Chat Memory on, only what is new should be prefilled (cachedTokens).
-    let follow = await live.chatTurn(threadId, 'Which class holds that constant? Reply with the class name only.',
-        { maxTokens: 64, estimate: prompt + PROMPT_ALLOWANCE.plain + 128, timeoutMs: config.turnTimeoutMs * 2 });
-    live.expectFinished(follow);
-    let usage = follow.done?.usage ?? {};
-    live.note(`Second turn: ${usage.promptTokens ?? '?'} prompt tokens, ${usage.cachedTokens ?? 'no'} of them reused, first text after ${follow.firstChunkSeconds?.toFixed(1)}s `
-        + `(the first turn's: ${result.firstChunkSeconds?.toFixed(1)}s). Answer: "${follow.visible.slice(0, 60)}".`);
-    expect(follow.visible, 'the class').toContain('RetryPolicy');
+});
+
+/** A follow-up turn reuses the conversation when its time to the first output is at most this share of the first turn's (or {@link REUSE_FLOOR_S}, whichever is
+ * larger). Measured on the box with the engine that keeps a conversation's state (#1786): a ~31k-token chat took about 75 s to its first text, its follow-up 0.38 s. */
+const REUSE_SHARE = 0.1;
+const REUSE_FLOOR_S = 5;
+
+test('5b. follow-up turns of the long chat, one with a tool round, reuse its prefix', async ({ live }) => {
+    await live.whenIdle();
+    let threadId = await live.createChat('prefix reuse', { tools: true });
+    let offered = await live.offeredTools(threadId);
+    live.refuseUnaskedMcp(offered);
+    if (!offered.includes('swarm_docs')) {
+        live.skip('swarm_docs is not offered to this chat, and turn 3 needs a tool round (Settings > Tools).');
+    }
+    let engine = (await live.modelInfo())?.metadata?.engine ?? 'not listed';
+    let code = pastedCode(LONG_PROMPT_CHARS);
+    let first = await live.chatTurn(threadId, `Here is part of a C# codebase.\n\n\`\`\`csharp\n${code}\n\`\`\`\n\nWhat is the value of RetryPolicy.MaxBackoffMilliseconds? Reply with the number only, and call no tool.`,
+        { maxTokens: 64, requests: MAX_ROUNDS, estimate: roughTokens(code) + PROMPT_ALLOWANCE.tools + 128, timeoutMs: config.turnTimeoutMs * 2 });
+    live.expectFinished(first);
+    let second = await live.chatTurn(threadId, 'Which class holds that constant? Reply with the class name only, and call no tool.',
+        { maxTokens: 64, requests: MAX_ROUNDS, estimate: roughTokens(code) + PROMPT_ALLOWANCE.tools + 256, timeoutMs: config.turnTimeoutMs * 2 });
+    live.expectFinished(second);
+    let third = await live.chatTurn(threadId, 'Call the swarm_docs tool with action "list", then tell me in one sentence how many documents there are.',
+        { maxTokens: 512, forceToolId: 'swarm_docs', requests: MAX_ROUNDS, estimate: MAX_ROUNDS * (roughTokens(code) + PROMPT_ALLOWANCE.tools + 512), timeoutMs: config.turnTimeoutMs * 2 });
+    live.expectFinished(third);
+    let line = (name: string, r: TurnResult) => `${name}: ${r.done?.usage?.promptTokens ?? '?'} prompt tokens (${r.done?.usage?.cachedTokens ?? 0} reused), `
+        + `${r.done?.usage?.rounds ?? 1} round(s), first output after ${r.firstChunkSeconds?.toFixed(2)}s, whole turn ${r.seconds.toFixed(1)}s`;
+    live.note(`Engine ${engine}. ${line('Turn 1', first)}. ${line('Turn 2', second)}. ${line('Turn 3', third)}.`);
+    expect(first.visible, 'turn 1 answers from the middle of the file').toContain(String(NEEDLE));
+    expect(second.visible, 'turn 2 names the class').toContain('RetryPolicy');
+    expect(third.toolCalls.map(c => c.name), 'turn 3 made its tool round').toContain('swarm_docs');
+    let bound = Math.max(REUSE_FLOOR_S, REUSE_SHARE * (first.firstChunkSeconds ?? 0));
+    let reused = (r: TurnResult) => (r.firstChunkSeconds ?? Infinity) <= bound;
+    if (!config.expectPrefixReuse && !reused(second) && !reused(third)) {
+        live.skip(`Engine ${engine} reused nothing (turn 2 ${second.firstChunkSeconds?.toFixed(1)}s, turn 3 ${third.firstChunkSeconds?.toFixed(1)}s to the first output, against `
+            + `${first.firstChunkSeconds?.toFixed(1)}s for turn 1): it keeps no conversation state for this model. With an engine that does (HartsyInference #1786 and later), `
+            + 'set LLMA_LIVE_EXPECT_PREFIX_REUSE=1 so this fails instead.');
+    }
+    expect(second.firstChunkSeconds, `turn 2 reaches its first output within ${bound.toFixed(1)}s (${REUSE_SHARE * 100}% of turn 1's, or ${REUSE_FLOOR_S}s)`).toBeLessThanOrEqual(bound);
+    expect(third.firstChunkSeconds, `turn 3 reaches its first output within ${bound.toFixed(1)}s`).toBeLessThanOrEqual(bound);
 });
 
 /** A 64 x 64 PNG, red on the left half and blue on the right. */

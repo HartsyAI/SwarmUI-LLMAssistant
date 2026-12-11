@@ -34,7 +34,7 @@ export type TurnResult = {
     toolResults: any[];
     approvals: (Approval & { decision: string })[];
     seconds: number;
-    /** Seconds from sending to the first streamed text (reasoning included), or null when none came. */
+    /** Seconds from sending to the first streamed output (text, reasoning or a tool call), or null when none came. */
     firstChunkSeconds: number | null;
     stoppedForRounds: boolean;
 };
@@ -191,6 +191,8 @@ export class Live {
                         await options.onChunk?.(result.chunks);
                     }
                     if (frame.tool_call) {
+                        // A turn that opens with a call has its first output here.
+                        result.firstChunkSeconds ??= (Date.now() - started) / 1000;
                         result.toolCalls.push(frame.tool_call);
                     }
                     if (frame.tool_result) {

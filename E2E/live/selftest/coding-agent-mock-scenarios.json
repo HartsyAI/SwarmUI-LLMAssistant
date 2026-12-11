@@ -7,6 +7,9 @@
       { "text": "Its first heading is the document's title." } ] },
   { "match": "RetryPolicy.MaxBackoffMilliseconds", "rounds": [ { "text": "7319" } ] },
   { "match": "Which class holds that constant", "rounds": [ { "text": "RetryPolicy" } ] },
+  { "match": "tell me in one sentence how many documents there are", "rounds": [
+      { "toolCalls": [ { "name": "swarm_docs", "arguments": { "action": "list" } } ] },
+      { "text": "There are several documents." } ] },
   { "match": "What two colours does this image show", "rounds": [ { "text": "Red is on the left and blue is on the right." } ] },
   { "match": "twenty small, documented utility functions", "rounds": [ { "text": "def one():\n    return 1\n\ndef two():\n    return 2\n\ndef three():\n    return 3\n\ndef four():\n    return 4\n\ndef five():\n    return 5\n\ndef six():\n    return 6\n\ndef seven():\n    return 7\n\ndef eight():\n    return 8\n\ndef nine():\n    return 9\n\ndef ten():\n    return 10\n", "chunkDelayMs": 400 } ] },
   { "match": "What is 17 + 25", "rounds": [ { "text": "42" } ] }
