@@ -104,7 +104,17 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         [ConfigComment("How hard a thinking model reasons, unless the chat turns thinking off. Default leaves the model's own.\nQwen4 and DeepSeek V4 take Low, High and Max, and a level asks for thinking when the chat's Thinking is Auto. Other models ignore it.")]
         [ManualSettingsOptions(Impl = null, Vals = ["default", "low", "high", "max"], ManualNames = ["Model default", "Low", "High", "Max"])]
         public string ReasoningEffort = "default";
+
+        [ConfigComment("How a new chat gets its title. First message names it from the start of what you wrote, with no model call.\nModel asks the model for a short title after the first reply; on this engine that makes the chat's next reply process the whole chat again.")]
+        [ManualSettingsOptions(Impl = null, Vals = ["first-message", "model"], ManualNames = ["From the first message", "Asked of the model"])]
+        public string ChatTitles = "first-message";
     }
+
+    /// <inheritdoc/>
+    public override bool TitlesFromModel => TitlesFromModelFor(Settings?.ChatTitles);
+
+    /// <summary>Whether the ChatTitles setting asks the model for titles; anything but <c>model</c> names a chat from its first message.</summary>
+    internal static bool TitlesFromModelFor(string setting) => string.Equals(setting?.Trim(), "model", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The Default Loops dropdown: the model's own default, then 1 up to the most passes a looped model runs.</summary>
     public class LoopOptions : SettingsOptionsAttribute.AbstractImpl

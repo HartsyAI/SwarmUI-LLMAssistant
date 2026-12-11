@@ -1031,7 +1031,10 @@ public static class ChatEndpoints
             {
                 return;
             }
-            string title = await GenerateChatTitle(userText, replyText, await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session), session);
+            string titleModel = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
+            ILLMProvider provider = await LLMDispatcher.GetProvider(new ExtendedLLMInput { Model = titleModel, RequestSession = session });
+            // A provider that keeps one conversation's state per model (the local engine) names the chat from the message itself: a title request would cost the chat's next turn a full prefill.
+            string title = provider.TitlesFromModel ? await GenerateChatTitle(userText, replyText, titleModel, session) : TitleFromMessage(userText);
             bool written = false;
             if (!string.IsNullOrWhiteSpace(title))
             {
@@ -1059,6 +1062,55 @@ public static class ChatEndpoints
             Logs.Debug($"[LLMAssistant] Auto-title generation failed for chat {threadId}: {ex.Message}");
         }
     }
+
+    /// <summary>A chat title from the user's first message with no model call: its first line of prose (code fences and attachment notes skipped), cut at a word
+    /// boundary to at most <see cref="MessageTitleMaxWords"/> words and <see cref="MessageTitleMaxChars"/> characters, without trailing punctuation. Null when the
+    /// message has no such line, which leaves the chat's fallback title.</summary>
+    internal static string TitleFromMessage(string userText)
+    {
+        if (string.IsNullOrWhiteSpace(userText))
+        {
+            return null;
+        }
+        bool inFence = false;
+        foreach (string raw in userText.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal))
+            {
+                inFence = !inFence;
+                continue;
+            }
+            if (inFence || line.Length == 0 || line.StartsWith("[Attached ", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string[] words = line.TrimStart('#', '>', '-', '*', ' ').Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            StringBuilder title = new();
+            foreach (string word in words.Take(MessageTitleMaxWords))
+            {
+                if (title.Length + word.Length + 1 > MessageTitleMaxChars)
+                {
+                    break;
+                }
+                title.Append(title.Length > 0 ? " " : "").Append(word);
+            }
+            string cleaned = title.ToString().TrimEnd('.', ',', ';', ':', '!', '?', ' ');
+            if (cleaned.Length == 0 && words.Length > 0)
+            {
+                // One word longer than the cap.
+                cleaned = words[0][..Math.Min(words[0].Length, MessageTitleMaxChars)];
+            }
+            return cleaned.Length > 0 ? cleaned : null;
+        }
+        return null;
+    }
+
+    /// <summary>The most words <see cref="TitleFromMessage"/> keeps.</summary>
+    public const int MessageTitleMaxWords = 8;
+
+    /// <summary>The most characters <see cref="TitleFromMessage"/> keeps.</summary>
+    public const int MessageTitleMaxChars = 60;
 
     /// <summary>The token cap for a generated chat title: a title is 3-6 words, so this is deliberately far below the
     /// chat's <see cref="ExtendedLLMInput.DefaultMaxTokens"/>.</summary>
