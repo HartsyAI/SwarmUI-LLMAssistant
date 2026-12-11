@@ -189,8 +189,9 @@ test('5b. follow-up turns of the long chat, one with a tool round, reuse its pre
     let second = await live.chatTurn(threadId, 'Which class holds that constant? Reply with the class name only, and call no tool.',
         { maxTokens: 64, requests: MAX_ROUNDS, estimate: roughTokens(code) + PROMPT_ALLOWANCE.tools + 256, timeoutMs: config.turnTimeoutMs * 2 });
     live.expectFinished(second);
+    // Not forced: the engine writes a forced tool into the system turn, which changes the start of the prompt (and so this turn would reuse nothing by design).
     let third = await live.chatTurn(threadId, 'Call the swarm_docs tool with action "list", then tell me in one sentence how many documents there are.',
-        { maxTokens: 512, forceToolId: 'swarm_docs', requests: MAX_ROUNDS, estimate: MAX_ROUNDS * (roughTokens(code) + PROMPT_ALLOWANCE.tools + 512), timeoutMs: config.turnTimeoutMs * 2 });
+        { maxTokens: 512, requests: MAX_ROUNDS, estimate: MAX_ROUNDS * (roughTokens(code) + PROMPT_ALLOWANCE.tools + 512), timeoutMs: config.turnTimeoutMs * 2 });
     live.expectFinished(third);
     let line = (name: string, r: TurnResult) => `${name}: ${r.done?.usage?.promptTokens ?? '?'} prompt tokens (${r.done?.usage?.cachedTokens ?? 0} reused), `
         + `${r.done?.usage?.rounds ?? 1} round(s), first output after ${r.firstChunkSeconds?.toFixed(2)}s, whole turn ${r.seconds.toFixed(1)}s`;
