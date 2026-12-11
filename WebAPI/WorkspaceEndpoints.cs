@@ -168,16 +168,28 @@ public static class WorkspaceEndpoints
             return Task.FromResult(failure);
         }
         ChangeJournalService.RevertResult result = ChangeJournalService.Revert(session.User, threadId, workspace, string.IsNullOrEmpty(path) ? null : path, force);
+        return Task.FromResult(RevertReply(result));
+    }
+
+    /// <summary>The reply of <see cref="LLMAssistantRevertWorkspaceChange"/>. <c>error</c> is present only when the call failed: SwarmUI's API layer answers any reply that
+    /// has an <c>error</c> key, even a null one, as a failure, which turned every successful revert into an error for the page.</summary>
+    internal static JObject RevertReply(ChangeJournalService.RevertResult result)
+    {
         bool nothing = result.Reverted.Count == 0 && result.Conflicts.Count == 0 && result.Failed.Count == 0;
-        return Task.FromResult(new JObject
+        JObject reply = new()
         {
             // A revert where some files went back and one did not is still a result to show (the failures are listed), not a failure of the call.
             ["success"] = !nothing && (result.Failed.Count == 0 || result.Reverted.Count > 0),
-            ["error"] = nothing ? "There is nothing to put back." : result.Failed.Count > 0 && result.Reverted.Count == 0 ? result.Failed[0].Error : null,
             ["reverted"] = new JArray(result.Reverted),
             ["conflicts"] = new JArray(result.Conflicts),
             ["failed"] = new JArray(result.Failed.Select(f => new JObject { ["path"] = f.Path, ["error"] = f.Error })),
-        });
+        };
+        string error = nothing ? "There is nothing to put back." : result.Failed.Count > 0 && result.Reverted.Count == 0 ? result.Failed[0].Error : null;
+        if (error is not null)
+        {
+            reply["error"] = error;
+        }
+        return reply;
     }
 
     /// <summary>A file change as the routes return it.</summary>

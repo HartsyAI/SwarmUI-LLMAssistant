@@ -205,13 +205,7 @@ public class ExtendedLLMInput
         });
         foreach (JObject call in calls)
         {
-            string resultText = call["result"] is { Type: not JTokenType.Null } result
-                ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
-                : "{\"success\":false,\"error\":\"no result recorded\"}";
-            if (resultText.Length > ToolConstants.MaxReplayedToolResultChars)
-            {
-                resultText = resultText[..ToolConstants.MaxReplayedToolResultChars] + "...[truncated]";
-            }
+            string resultText = ReplayedResultText(call);
             input.Messages.Add(new LLMMessage()
             {
                 Role = LLMRoles.Tool,
@@ -220,6 +214,25 @@ public class ExtendedLLMInput
                 Name = call["name"]?.ToString() ?? "",
             });
         }
+    }
+
+    /// <summary>The text a saved call's result goes back to the model as. A call saved with the exact text the model was shown
+    /// (<see cref="Services.ToolTurnRunner.ToolResultTextKey"/>) replays it unchanged, so the conversation the engine already holds stays a byte-identical
+    /// prefix and a later turn prefills only what is new; the context window's limit is kept by compaction, which summarizes the oldest messages, not by
+    /// trimming results the model already read. A call saved before that (or run by hand) is re-serialized and cut to
+    /// <see cref="ToolConstants.MaxReplayedToolResultChars"/>, as before; one with no result gets a stand-in.</summary>
+    internal static string ReplayedResultText(JObject call)
+    {
+        if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
+        {
+            return exact.ToString();
+        }
+        string resultText = call["result"] is { Type: not JTokenType.Null } result
+            ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
+            : "{\"success\":false,\"error\":\"no result recorded\"}";
+        return resultText.Length > ToolConstants.MaxReplayedToolResultChars
+            ? resultText[..ToolConstants.MaxReplayedToolResultChars] + "...[truncated]"
+            : resultText;
     }
 
     /// <summary>A copy of this input for one more model round: the same settings and conversation, the given messages appended, and the given forced tool.</summary>

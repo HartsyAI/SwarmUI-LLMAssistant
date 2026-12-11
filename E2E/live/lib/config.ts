@@ -26,6 +26,10 @@ export const config = {
     chatModel: text('LLMA_LIVE_MODEL'),
     imageModel: text('LLMA_LIVE_IMAGE_MODEL'),
     embedModel: text('LLMA_LIVE_EMBED_MODEL'),
+    /** Text the engine version the local backend lists must contain (a version, or an engine commit), for a run pinned to one build. */
+    expectEngine: text('LLMA_LIVE_EXPECT_ENGINE'),
+    /** Whether the engine is known to keep a conversation's state, so follow-up turns that are not much faster fail rather than skip. */
+    expectPrefixReuse: text('LLMA_LIVE_EXPECT_PREFIX_REUSE') === '1',
     /** Backend ids the user vouches are local, for the backend types whose address alone cannot prove it. */
     trustedBackends: text('LLMA_LIVE_TRUSTED_BACKENDS').split(',').map(id => id.trim()).filter(id => id.length > 0),
     maxRequests: num('LLMA_LIVE_MAX_REQUESTS', 40),

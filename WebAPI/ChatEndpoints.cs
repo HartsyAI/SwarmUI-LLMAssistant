@@ -1031,7 +1031,10 @@ public static class ChatEndpoints
             {
                 return;
             }
-            string title = await GenerateChatTitle(userText, replyText, await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session), session);
+            string titleModel = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
+            ILLMProvider provider = await LLMDispatcher.GetProvider(new ExtendedLLMInput { Model = titleModel, RequestSession = session });
+            // A provider that keeps one conversation's state per model (the local engine) names the chat from the message itself: a title request would cost the chat's next turn a full prefill.
+            string title = provider.TitlesFromModel ? await GenerateChatTitle(userText, replyText, titleModel, session) : TitleFromMessage(userText);
             bool written = false;
             if (!string.IsNullOrWhiteSpace(title))
             {
@@ -1059,6 +1062,55 @@ public static class ChatEndpoints
             Logs.Debug($"[LLMAssistant] Auto-title generation failed for chat {threadId}: {ex.Message}");
         }
     }
+
+    /// <summary>A chat title from the user's first message with no model call: its first line of prose (code fences and attachment notes skipped), cut at a word
+    /// boundary to at most <see cref="MessageTitleMaxWords"/> words and <see cref="MessageTitleMaxChars"/> characters, without trailing punctuation. Null when the
+    /// message has no such line, which leaves the chat's fallback title.</summary>
+    internal static string TitleFromMessage(string userText)
+    {
+        if (string.IsNullOrWhiteSpace(userText))
+        {
+            return null;
+        }
+        bool inFence = false;
+        foreach (string raw in userText.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal))
+            {
+                inFence = !inFence;
+                continue;
+            }
+            if (inFence || line.Length == 0 || line.StartsWith("[Attached ", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string[] words = line.TrimStart('#', '>', '-', '*', ' ').Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            StringBuilder title = new();
+            foreach (string word in words.Take(MessageTitleMaxWords))
+            {
+                if (title.Length + word.Length + 1 > MessageTitleMaxChars)
+                {
+                    break;
+                }
+                title.Append(title.Length > 0 ? " " : "").Append(word);
+            }
+            string cleaned = title.ToString().TrimEnd('.', ',', ';', ':', '!', '?', ' ');
+            if (cleaned.Length == 0 && words.Length > 0)
+            {
+                // One word longer than the cap.
+                cleaned = words[0][..Math.Min(words[0].Length, MessageTitleMaxChars)];
+            }
+            return cleaned.Length > 0 ? cleaned : null;
+        }
+        return null;
+    }
+
+    /// <summary>The most words <see cref="TitleFromMessage"/> keeps.</summary>
+    public const int MessageTitleMaxWords = 8;
+
+    /// <summary>The most characters <see cref="TitleFromMessage"/> keeps.</summary>
+    public const int MessageTitleMaxChars = 60;
 
     /// <summary>The token cap for a generated chat title: a title is 3-6 words, so this is deliberately far below the
     /// chat's <see cref="ExtendedLLMInput.DefaultMaxTokens"/>.</summary>
@@ -1537,8 +1589,73 @@ public static class ChatEndpoints
     internal static async Task<string> ResolveInstructionForTurnAsync(string instructionId, string assistantId, JObject settings, Session session, JObject thread, bool dryRun, CancellationToken ct, LLMModelInfo modelInfo = null, Lazy<Task<MemoryRecallRequest>> sharedRecall = null)
     {
         string text = ResolveInstructionTemplate(instructionId, assistantId, settings, session.User, modelInfo);
+        JObject assistant = AssistantService.GetAssistant(assistantId, settings, session.User);
+        string stamp = MemoryService.NotesStamp(session.User);
+        if (PinnedPromptVariables(thread, stamp) is { } pinned)
+        {
+            // The chat already chose its notes and date and the notes have not changed: the same instruction text, so the engine's held prompt stays a prefix.
+            Dictionary<string, string> kept = MemoryService.BuildPromptVariables(session.User, assistant);
+            foreach (KeyValuePair<string, string> entry in pinned)
+            {
+                kept[entry.Key] = entry.Value;
+            }
+            return InstructionService.SubstituteVariables(text, kept);
+        }
         MemoryRecallRequest recall = await RecallIfUsedAsync(text, sharedRecall, () => MemoryService.PrepareRecallAsync(session, thread, dryRun, ct));
-        return SubstituteInstruction(text, assistantId, settings, session.User, recall);
+        Dictionary<string, string> vars = MemoryService.BuildPromptVariables(session.User, assistant, recall);
+        if (!dryRun)
+        {
+            PinPromptVariables(session.User, thread, stamp, vars);
+        }
+        return InstructionService.SubstituteVariables(text, vars);
+    }
+
+    /// <summary>Where a chat keeps the parts of its instruction that would otherwise change from turn to turn: the notes block chosen for its first reply, the
+    /// date it started, and the stamp of the notes they were chosen from.</summary>
+    internal const string PromptPinsKey = "promptPins";
+
+    /// <summary>The variables a chat pinned for its instruction (<c>userProfile</c>, <c>currentDate</c>), or null when it has none yet or the user's notes changed since
+    /// (<paramref name="notesStamp"/>, <see cref="MemoryService.NotesStamp"/>). Any change to the instruction makes the engine prefill the whole conversation again, so
+    /// a chat keeps one notes block and one date until the notes themselves change, rather than choosing the notes for each message and the date for each day.</summary>
+    internal static Dictionary<string, string> PinnedPromptVariables(JObject thread, string notesStamp)
+    {
+        if (thread?[PromptPinsKey] is not JObject pins || pins["stamp"]?.ToString() != notesStamp)
+        {
+            return null;
+        }
+        return new Dictionary<string, string>
+        {
+            ["userProfile"] = pins["userProfile"]?.ToString() ?? "",
+            ["currentDate"] = pins["currentDate"]?.ToString() ?? "",
+        };
+    }
+
+    /// <summary>Saves the notes block and date this reply's instruction was built with as the chat's pins (<see cref="PinnedPromptVariables"/>).</summary>
+    private static void PinPromptVariables(User user, JObject thread, string notesStamp, Dictionary<string, string> vars)
+    {
+        string threadId = thread?["id"]?.ToString();
+        if (user is null || string.IsNullOrEmpty(threadId))
+        {
+            return;
+        }
+        JObject pins = new()
+        {
+            ["stamp"] = notesStamp,
+            ["userProfile"] = vars.GetValueOrDefault("userProfile") ?? "",
+            ["currentDate"] = vars.GetValueOrDefault("currentDate") ?? "",
+        };
+        try
+        {
+            ThreadStorageService.Mutate(user, threadId, t =>
+            {
+                t[PromptPinsKey] = pins;
+                return true;
+            });
+        }
+        catch (Exception ex)
+        {
+            Logs.Debug($"[LLMAssistant] Could not keep chat {threadId}'s instruction parts: {ex.Message}");
+        }
     }
 
     /// <summary>The recall for an instruction: null (nothing is looked up, embedded or marked used) unless the text uses <c>{{userProfile}}</c>; otherwise the shared one when callers share a

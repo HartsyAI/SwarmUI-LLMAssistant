@@ -46,6 +46,33 @@ public class ToolHistoryTests
     }
 
     [Fact]
+    public void ACallSavedWithItsExactText_ReplaysThoseBytes_EvenLongOnes()
+    {
+        // What the model read: a date and a number form that a parse and re-serialize would change, and more than the old replay cap.
+        string exact = "{\"at\":\"2026-12-10T21:03:30Z\",\"ratio\":1.50,\"text\":\"" + new string('x', ToolConstants.MaxReplayedToolResultChars + 500) + "\"}";
+        JObject call = SavedCall("c1", "web_search", new JObject(), JObject.Parse(exact));
+        call[Hartsy.Extensions.LLMAssistant.Services.ToolTurnRunner.ToolResultTextKey] = exact;
+
+        ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory([Assistant("", call)]);
+
+        Assert.Equal(exact, input.Messages.Single(m => m.Role == "tool").Content);
+    }
+
+    [Fact]
+    public void ReplayIsTheSameOnEveryLaterTurn()
+    {
+        JObject call = SavedCall("c1", "get_time", new JObject(), new JObject { ["now"] = "14:05" });
+        call[Hartsy.Extensions.LLMAssistant.Services.ToolTurnRunner.ToolResultTextKey] = "{\"now\": \"14:05\"}";
+        List<ChatMessageData> history = [new() { Role = "user", Content = "time?" }, Assistant("It is 14:05.", call), new() { Role = "user", Content = "thanks" }];
+
+        string first = string.Join("\n", ExtendedLLMInput.CreateFromHistory(history).Messages.Select(m => $"{m.Role}:{m.Content}"));
+        string second = string.Join("\n", ExtendedLLMInput.CreateFromHistory([.. history, Assistant("You're welcome."), new() { Role = "user", Content = "bye" }]).Messages.Select(m => $"{m.Role}:{m.Content}"));
+
+        Assert.StartsWith(first, second, StringComparison.Ordinal);
+        Assert.Contains("tool:{\"now\": \"14:05\"}", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LongResultIsCutWithAMarker()
     {
         string big = new('x', ToolConstants.MaxReplayedToolResultChars + 500);

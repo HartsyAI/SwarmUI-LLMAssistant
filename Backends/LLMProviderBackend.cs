@@ -30,6 +30,9 @@ public abstract class LLMProviderBackend : AbstractLLMBackend, ILLMProvider
     public virtual string DefaultModelId => null;
 
     /// <inheritdoc/>
+    public virtual bool TitlesFromModel => true;
+
+    /// <inheritdoc/>
     public virtual Task<List<LLMModelInfo>> ListModelsFor(Session session, CancellationToken ct = default) => ListModels(ct);
 
     /// <inheritdoc/>

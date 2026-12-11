@@ -23,7 +23,7 @@ class LLMBackendCards {
                 sections: [
                     { key: 'basics', title: 'Basics', guide: 'local-engine-basics', fields: ['Device', 'GPUDeviceId', 'VramMode'] },
                     { key: 'memory', title: 'Memory', guide: 'local-engine-memory', fields: ['Placement', 'LowVramQuant', 'WeightPrecision', 'AlwaysFreeMemory', 'EvictBelowGb', 'ReuseConversationPrefix'] },
-                    { key: 'advanced', title: 'Advanced', guide: 'local-engine-advanced', fields: ['RepetitionPenalty', 'TopK', 'MinP', 'GraphDecode', 'SpeculativeDecode', 'RecurrentLoops', 'VideoFps', 'VideoMaxFrames'] }
+                    { key: 'advanced', title: 'Advanced', guide: 'local-engine-advanced', fields: ['SamplingSource', 'ReasoningEffort', 'ChatTitles', 'RepetitionPenalty', 'TopK', 'MinP', 'GraphDecode', 'SpeculativeDecode', 'RecurrentLoops', 'VideoFps', 'VideoMaxFrames'] }
                 ],
                 fields: {
                     Device: { label: 'Device', default: 'auto' },
@@ -35,6 +35,9 @@ class LLMBackendCards {
                     AlwaysFreeMemory: { label: 'Unload After Each Reply', default: 'false' },
                     EvictBelowGb: { label: 'Free RAM Floor (GB)', default: '0', min: 0, max: 1024, step: 1 },
                     ReuseConversationPrefix: { label: 'Reuse Chat Memory', default: 'true' },
+                    SamplingSource: { label: 'Sampling From', default: 'backend' },
+                    ReasoningEffort: { label: 'Reasoning Effort', default: 'default' },
+                    ChatTitles: { label: 'Chat Titles', default: 'first-message' },
                     RepetitionPenalty: { label: 'Repetition Penalty', default: '1.1', min: 0, max: 2, step: 0.05 },
                     TopK: { label: 'Top K', default: '40', min: 0, max: 200, step: 1 },
                     MinP: { label: 'Min P', default: '0', min: 0, max: 1, step: 0.01 },
