@@ -38,10 +38,18 @@ template text only (a few KB), not the multi-GB checkpoint.
 |---|---|
 | `muse-spark-open.jinja` | `tests/HartsyInference.LLM.Tests/Fixtures/templates/muse-spark-open.jinja` in HartsyAI/HartsyInference at `36400d86` (the template llama.cpp's converter writes into the released Muse Spark GGUFs; the engine renders it byte-identical to transformers). Used by `ReasoningHistoryTests`. |
 
+## Read from the GGUF's header over a ranged download, 2026-12-10:
+
+| Fixture | Source |
+|---|---|
+| `qwen4-35b-a3b.jinja` | `tokenizer.chat_template` of `recompute-20261205/gguf/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf` in `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF` (the first 32 MiB of the file, which hold its metadata). It is the same text as that repo's `bf16/tokenizer-compat/chat_template.jinja`. Used by `ReasoningHistoryTests` and `Qwen4RequestTests`. |
+
 ## Reasoning history (`TakesReasoningContent`, `ReasoningHistoryTests`)
 
 - **True** (reads `reasoning_content` and has no `</think>` of its own, so a stored
   `<think>` block would reach it as answer text): `muse-spark-open`, `gemma-4-e2b-it`.
+- **True** although it writes `</think>` itself: `qwen4-35b-a3b` reads `reasoning_content` and never splits the
+  content, so a stored `<think>` block would reach it as answer text.
 - **False**, because the template splits `<think>` out of the content itself:
   `qwen3-4b`, `qwen3.5-0.8b`, `glm-4.5`.
 - **False**, because the template never reads `reasoning_content`: the two DeepSeek R1

@@ -666,6 +666,32 @@ public static class MemoryService
         return (MemoryRecall.RenderStyle(chosen), [.. chosen.Select(n => n.Id)]);
     }
 
+    /// <summary>A short stamp of what the notes block can be built from: every note's id, kind and text, and whether recall is paused. A chat keeps the notes block it
+    /// chose until this changes (see <c>ChatEndpoints.PinnedPromptVariables</c>). Empty for no user.</summary>
+    public static string NotesStamp(User user)
+    {
+        if (user is null)
+        {
+            return "";
+        }
+        if (MemoryControls.ForUser(user).RecallPaused)
+        {
+            return "paused";
+        }
+        return NotesStamp(StoreFor(user).Load());
+    }
+
+    /// <summary>The stamp of <paramref name="set"/>'s notes, in id order so the order they are stored in does not matter.</summary>
+    internal static string NotesStamp(MemoryNoteSet set)
+    {
+        StringBuilder text = new();
+        foreach (MemoryNote note in set.Notes.OrderBy(n => n.Id, StringComparer.Ordinal))
+        {
+            text.Append(note.Id).Append('\u001f').Append(note.Kind).Append('\u001f').Append(note.Text).Append('\u001e');
+        }
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())), 0, 16).ToLowerInvariant();
+    }
+
     /// <summary>The variables an instruction's <c>{{...}}</c> placeholders are filled from.<c>{{userProfile}}</c> is the notes block (the name kept for the assistants and saved
     /// prompts that use it). Called when assembling a system prompt; <paramref name="recall"/> is null when the instruction does not use the notes or no turn is being answered.</summary>
     public static Dictionary<string, string> BuildPromptVariables(User user, JObject assistant, MemoryRecallRequest recall = null)

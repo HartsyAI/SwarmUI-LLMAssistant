@@ -45,6 +45,24 @@ public class ToolTurnRunnerTests
     };
 
     [Fact]
+    public async Task ASavedCallKeepsTheExactResultTextTheModelRead_AndALaterTurnReplaysIt()
+    {
+        ScriptedChatProvider provider = new(
+            [Call("c1", "get_time"), Stop(StopReason.ToolCall)],
+            [Text("It is 14:05."), Stop(StopReason.Stop)]);
+        List<JObject> saved = [];
+        // A date string: parsed into a JObject and written back, Newtonsoft would rewrite it.
+        ToolTurnContext ctx = Context(provider, (_, _) => Task.FromResult(new JObject { ["at"] = "2026-12-10T21:03:30Z", ["ratio"] = 1.5 }), saved);
+        await ToolTurnRunner.RunAsync(Input(GetTime()), ctx, new RecordingChatSink());
+
+        string shown = provider.Inputs[1].Messages.Single(m => m.Role == LLMRoles.Tool).Content;
+        Assert.Equal(shown, saved[0]["toolCalls"]![0]![ToolTurnRunner.ToolResultTextKey]!.ToString());
+        ChatMessageData replayedTurn = new() { Role = "assistant", Content = saved[0]["content"]!.ToString(), ToolCalls = [.. saved[0]["toolCalls"]!.OfType<JObject>()], Rounds = [.. saved[0]["rounds"]!.OfType<JObject>()] };
+        ExtendedLLMInput later = ExtendedLLMInput.CreateFromHistory([new() { Role = "user", Content = "time?" }, replayedTurn]);
+        Assert.Equal(shown, later.Messages.Single(m => m.Role == LLMRoles.Tool).Content);
+    }
+
+    [Fact]
     public async Task ToolTurnStreamsCallResultRoundAndTextInOrder()
     {
         ScriptedChatProvider provider = new(

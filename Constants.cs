@@ -94,6 +94,12 @@ public static class ToolConstants
     /// <summary>Longest tool result replayed to the model from saved history; a longer one is cut with a marker.</summary>
     public const int MaxReplayedToolResultChars = 4000;
 
+    /// <summary>Longest exact result text (<see cref="Services.ToolTurnRunner.ToolResultTextKey"/>) replayed to the model from saved
+    /// history. Bigger than <see cref="MaxReplayedToolResultChars"/> because the text is what the model already read and replaying it
+    /// verbatim keeps the engine's held conversation a reusable prefix; the cap only bounds the worst case (a huge code_read or shell
+    /// output replayed on every later turn), which truncation cuts with the same marker.</summary>
+    public const int MaxReplayedResultTextChars = 32_000;
+
     /// <summary>Handler type: built-in C# ToolHandler implementation.</summary>
     public const string HandlerBuiltIn = "builtin";
 
