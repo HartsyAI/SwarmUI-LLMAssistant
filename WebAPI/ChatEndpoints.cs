@@ -951,7 +951,7 @@ public static class ChatEndpoints
         MemoryExtractionSlot memorySlot = null;
         try
         {
-            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, rawInput, frame => SendWsFrame(socket, frame), cts.Token);
+            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, rawInput, frame => SendWsFrame(socket, frame), cts.Token, approvalMode: approvalMode);
             if (prepared is null)
             {
                 // Stopped during setup, before a single token was ever requested: nothing to persist.
@@ -1207,6 +1207,8 @@ public static class ChatEndpoints
             : [];
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
+        // The code-mode turn note (approval mode, unchecked changes) is the same for every lane, so it is added to the shared history once (see CodeModePromptService).
+        CodeModePromptService.AddTurnNote(baseHistory, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, approvalMode));
         SemaphoreSlim sendLock = new(1, 1);
         // Parse lane descriptors: each is { model, device?, assistantMessageId? }.
         List<(string Model, string Device, int BackendId, string AssistantMessageId)> lanes = [];
@@ -1248,6 +1250,8 @@ public static class ChatEndpoints
                 string systemPrompt = await ResolveInstructionForTurnAsync(instructionId, assistantId, settings, session, thread, false, cts.Token, modelInfo, sharedRecall);
                 // Each lane gets the chat-model style of its own model (the same call as a single-model turn makes in TurnSetupService).
                 systemPrompt = (await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, L.Model, modelInfo, enabledTools.Count > 0)).Prompt;
+                // The code-mode preamble, sized to this lane's own model.
+                systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
                 ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(baseHistory, systemPrompt, L.Model, session.User);

@@ -86,7 +86,9 @@ public static class SettingsService
             [FeatureKeys.GenerateInstruction] = InstructionIds.InstructionGen,
             [FeatureKeys.CompanionMode] = InstructionIds.Companion
         },
-        ["companion"] = BuildDefaultCompanionSettings()
+        ["companion"] = BuildDefaultCompanionSettings(),
+        // Code mode's prompt and workspace templates; read from the shared layer only (see CodeModePromptService).
+        [CodeModePromptService.SettingsKey] = CodeModePromptService.DefaultSettings()
     });
 
     /// <summary>Fresh deep clone per call — callers may mutate freely.</summary>

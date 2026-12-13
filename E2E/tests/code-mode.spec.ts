@@ -302,3 +302,123 @@ test('the file tree can be used from the keyboard', async ({ llm }) => {
     await file.press(' ');
     await expect(llm.locator('.llma-code-file')).toContainText('keys');
 });
+
+// ---- what a code chat is told (CodeModePromptService) ----
+
+/** The text of a message's content, which is a string or a list of parts. */
+function textOf(content: any): string {
+    if (Array.isArray(content)) {
+        return content.map(part => part?.text ?? '').join('');
+    }
+    return String(content ?? '');
+}
+
+/** The system prompt and the newest user message of the newest request with tools (a chat turn, not a title) whose messages mention `text`. */
+async function sentWith(text: string) {
+    let requests = (await mockRequests()).filter(r => (r.tools ?? []).length > 0 && JSON.stringify(r.messages ?? []).includes(text));
+    let messages: any[] = requests[requests.length - 1].messages;
+    let users = messages.filter(m => m.role === 'user');
+    return { system: textOf(messages.find(m => m.role === 'system')?.content), lastUser: textOf(users[users.length - 1]?.content) };
+}
+
+test('a chat in Code mode is told how to work and what its approval mode allows, and the saved chat keeps only what the user wrote', async ({ llm }) => {
+    await setScenarios([turn('hello agent', [], 'Hi.'), turn('second turn', [], 'Again.'), turn('plain chat', [], 'Plain.')]);
+    await goCode(llm);
+    await setMode(llm, 'ask');
+    await send(llm, 'hello agent');
+    await expect(lastAssistant(llm)).toContainText('Hi.');
+    let first = await sentWith('hello agent');
+    expect(first.system).toContain('# Working as a coding agent');
+    expect(first.system).toContain('Workspace: default.');
+    expect(first.system).toContain('code_bash runs commands with');
+    // The mock is a remote endpoint: the workspace's host path is not sent to it.
+    expect(first.system).not.toContain('llm_assistant');
+    expect(first.lastUser).toMatch(/^hello agent\n\n\[Code workspace note, not written by the user\. Approval mode is Ask/);
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let saved = (await api(llm, 'LLMAssistantGetThread', { threadId })).thread;
+    expect(JSON.stringify(saved)).not.toContain('Code workspace note');
+
+    // Another mode changes the note, never the system prompt, so a reused prompt prefix stays valid.
+    await setMode(llm, 'auto');
+    await send(llm, 'second turn');
+    await expect(lastAssistant(llm)).toContainText('Again.');
+    let second = await sentWith('second turn');
+    expect(second.system).toBe(first.system);
+    expect(second.lastUser).toContain('Approval mode is Auto');
+    // Only the newest user message carries the note.
+    let sentMessages = (await mockRequests()).filter(r => JSON.stringify(r.messages ?? []).includes('second turn')).at(-1).messages;
+    expect(sentMessages.filter((m: any) => textOf(m.content).includes('Code workspace note'))).toHaveLength(1);
+
+    // A chat in Chat mode is told none of it.
+    await llm.locator('#llma-new-thread-btn').click();
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    await send(llm, 'plain chat');
+    await expect(lastAssistant(llm)).toContainText('Plain.');
+    let plain = (await mockRequests()).filter(r => JSON.stringify(r.messages ?? []).includes('plain chat')).at(-1);
+    expect(JSON.stringify(plain.messages)).not.toContain('Working as a coding agent');
+    expect(JSON.stringify(plain.messages)).not.toContain('Code workspace note');
+});
+
+test('after a reply changes files and runs no command, the next turn reminds the model to check them', async ({ llm }) => {
+    await setScenarios([
+        turn('make a file', [{ name: 'code_write', arguments: { path: 'made.js', content: 'let a = 1;\n' } }], 'Made.'),
+        turn('carry on', [], 'Carrying on.'),
+        turn('and then', [], 'Then.')
+    ]);
+    await goCode(llm);
+    await setMode(llm, 'auto');
+    await send(llm, 'make a file');
+    await expect(lastAssistant(llm)).toContainText('Made.');
+    await send(llm, 'carry on');
+    await expect(lastAssistant(llm)).toContainText('Carrying on.');
+    expect((await sentWith('carry on')).lastUser).toContain('Your last changes were not checked');
+    // The reply before this one changed nothing, so there is nothing to remind about.
+    await send(llm, 'and then');
+    await expect(lastAssistant(llm)).toContainText('Then.');
+    expect((await sentWith('and then')).lastUser).not.toContain('not checked');
+});
+
+test('a new workspace can start with SwarmUI agent instructions, which the next turn follows', async ({ llm }) => {
+    await setScenarios([turn('before', [], 'Before.'), turn('after', [], 'After.')]);
+    await goCode(llm);
+    await setMode(llm, 'auto');
+    await send(llm, 'before');
+    await expect(lastAssistant(llm)).toContainText('Before.');
+    expect((await sentWith('before')).system).toContain('has no AGENTS.md');
+
+    let answer = (dialog: any) => (dialog.type() === 'prompt' ? dialog.accept('starter') : dialog.accept());
+    llm.on('dialog', answer);
+    await llm.locator('#llma-workspace-select').selectOption('__new__');
+    await expect(llm.locator('#llma-workspace-select')).toHaveValue('user:starter');
+    llm.off('dialog', answer);
+    await expect(llm.locator('.llma-code-entry[data-path="AGENTS.md"]')).toBeVisible();
+    await expect(llm.locator('.llma-code-add-instructions')).toHaveText('Add local agent instructions');
+
+    await send(llm, 'after');
+    await expect(lastAssistant(llm)).toContainText('After.');
+    let after = await sentWith('after');
+    expect(after.system).toContain('# Project instructions (AGENTS.md in the workspace)');
+    expect(after.system).toContain('# Agent instructions: SwarmUI work');
+    expect(after.system).not.toContain('has no AGENTS.md');
+});
+
+test('the Add AGENTS.md button writes starter instructions, then a local file beside the project\'s own, and never replaces one', async ({ llm }) => {
+    await setScenarios([turn('start here', [], 'Started.')]);
+    await goCode(llm);
+    await send(llm, 'start here');
+    await expect(lastAssistant(llm)).toContainText('Started.');
+    let button = llm.locator('.llma-code-add-instructions');
+    await expect(button).toHaveText('Add AGENTS.md');
+    await button.click();
+    await expect(llm.locator('.llma-code-viewer .llma-code-viewer-name')).toHaveText('AGENTS.md');
+    await expect(llm.locator('.llma-code-file')).toContainText('Agent instructions: SwarmUI work');
+
+    await expect(button).toHaveText('Add local agent instructions');
+    await button.click();
+    await expect(llm.locator('.llma-code-viewer .llma-code-viewer-name')).toHaveText('.llma/AGENTS.local.md');
+    await button.click();
+    await expect(llm.locator('.llma-toast')).toContainText('already has');
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let refused = await api(llm, 'LLMAssistantAddWorkspaceInstructions', { threadId, template: 'nope' });
+    expect(refused.success).toBe(false);
+});
