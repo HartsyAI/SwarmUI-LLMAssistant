@@ -101,6 +101,10 @@ public class LLMModelInfo
         {
             obj["size_bytes"] = SizeBytes;
         }
+        if (SupportsTools is bool supportsTools)
+        {
+            obj["supports_tools"] = supportsTools;
+        }
         if (ContextLength >= 0)
         {
             obj["context_length"] = ContextLength;

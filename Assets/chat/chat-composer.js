@@ -258,6 +258,36 @@
         if (radio) {
             radio.checked = true;
         }
+        llmaUpdateToolApprovalAvailability();
+    }
+
+    /** A model whose backend says it cannot call tools cannot use Auto or Plan with tools offered: those choices are greyed out with
+     * a tooltip, the chat drops to Ask, and a banner says why. The server applies the same rule to every turn (see ApprovalPolicy.ForModel). */
+    function llmaUpdateToolApprovalAvailability() {
+        const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
+        const noTools = model?.supports_tools === false;
+        for (const mode of ['auto', 'plan']) {
+            const input = document.getElementById(`llma-approval-${mode}`);
+            const label = document.querySelector(`label[for="llma-approval-${mode}"]`);
+            if (input) {
+                input.disabled = noTools;
+            }
+            if (label) {
+                if (!label.dataset.baseTitle) {
+                    label.dataset.baseTitle = label.title;
+                }
+                label.classList.toggle('llma-approval-unavailable', noTools);
+                label.title = noTools ? translate('This model cannot call tools, so only Ask is available for it') : label.dataset.baseTitle;
+            }
+        }
+        const banner = document.getElementById('llma-tools-banner');
+        if (banner) {
+            banner.hidden = !noTools;
+            banner.textContent = noTools ? translate('{model} cannot call tools. Auto and Plan are not available for it, so this chat runs in Ask.').replace('{model}', model.name || model.id) : '';
+        }
+        if (noTools && LLMAState.approvalMode !== 'ask') {
+            llmaSetApprovalMode('ask', false);
+        }
     }
 
     /** Edit a message in place and send it again as a new branch. */
@@ -411,6 +441,7 @@
     window.llmaUpdateThinkingToggleBtn = llmaUpdateThinkingToggleBtn;
     window.llmaSetApprovalMode   = llmaSetApprovalMode;
     window.llmaUpdateApprovalControl = llmaUpdateApprovalControl;
+    window.llmaUpdateToolApprovalAvailability = llmaUpdateToolApprovalAvailability;
     window.llmaUpdateCharCount   = llmaUpdateCharCount;
     window.llmaCopyMessage       = llmaCopyMessage;
     window.llmaDeleteMessage     = llmaDeleteMessage;

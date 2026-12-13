@@ -18,7 +18,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="ContextWindow">The model's window in tokens, or 0 when it is not known.</param>
 /// <param name="Addendum">What the chat-model prompt style added to the system prompt (see <see cref="LlmAddendumService"/>), or null.</param>
 /// <param name="ToolsUnsupportedModel">The model that answers when the turn offers tools to it and its backend says it has no tool calling of its own, else null (see <see cref="TurnSetupService.ToolsUnsupportedBy"/>).</param>
-public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null);
+/// <param name="ApprovalMode">The approval mode this reply really runs under: the requested one, made stricter for a model that cannot call tools (see <see cref="ApprovalPolicy.ForModel"/>). Every caller passes this on, never the requested mode.</param>
+public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto);
 
 /// <summary>Builds the request for one reply in a chat: the instructions, the tools, the history and the parameters. One builder for a reply on a chat socket and for a
 /// session working in the background, so the two never differ in what a model is told or offered (skills, code tools, project instructions, summaries).</summary>
@@ -91,7 +92,8 @@ public static class TurnSetupService
         // Attached documents go in as quoted data, fitted to this model's window.
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, ContextWindowService.Resolve(modelInfo, settings));
         // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
-        CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), unattended));
+        string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
+        CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
@@ -99,7 +101,7 @@ public static class TurnSetupService
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
-        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools));
+        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode);
     }
 
     /// <summary>The id of <paramref name="model"/> when <paramref name="enabledTools"/> offers it a tool and its backend says it has no tool calling of its own; null otherwise, and when the backend cannot say.</summary>

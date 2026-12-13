@@ -963,7 +963,7 @@ public static class ChatEndpoints
             {
                 await SendWsFrame(socket, new JObject { ["toolsUnsupported"] = prepared.ToolsUnsupportedModel });
             }
-            await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: approvalMode);
+            await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: prepared.ApprovalMode);
         }
         catch
         {
@@ -1274,7 +1274,7 @@ public static class ChatEndpoints
                     clientAssistantMessageId: L.AssistantMessageId,
                     lane: lane, sendLock: sendLock, parentMessageId: parentUserId,
                     compareGroupId: parentUserId, deviceLabel: L.Device, setActiveLeaf: lane == 0,
-                    ct: cts.Token, approvalMode: approvalMode);
+                    ct: cts.Token, approvalMode: ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {

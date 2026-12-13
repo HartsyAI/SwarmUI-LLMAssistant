@@ -195,6 +195,7 @@
                             <button type="button" class="basic-button translate" id="llma-plan-keep">Keep planning</button>
                         </div>
                     </div>
+                    <div class="llma-tools-banner alert alert-warning py-1 px-2 small mb-2" id="llma-tools-banner" role="status" hidden></div>
                     <div class="llma-input-wrap">
                         <textarea class="llma-input translate" id="llma-input" placeholder="Type a message, or / for tools…" aria-label="Message" aria-describedby="llma-input-hint" rows="1"></textarea>
                         <div class="llma-input-actions">
@@ -246,9 +247,9 @@
                                     <input type="radio" class="btn-check" name="llma-approval" id="llma-approval-ask" value="ask" autocomplete="off">
                                     <label class="btn btn-outline-primary translate" for="llma-approval-ask" title="Ask before any tool that changes something">Ask</label>
                                     <input type="radio" class="btn-check" name="llma-approval" id="llma-approval-auto" value="auto" autocomplete="off" checked>
-                                    <label class="btn btn-outline-primary translate" for="llma-approval-auto" title="Run tools without asking">Auto</label>
+                                    <label class="btn btn-outline-primary translate llma-approval-option" for="llma-approval-auto" title="Run tools without asking">Auto</label>
                                     <input type="radio" class="btn-check" name="llma-approval" id="llma-approval-plan" value="plan" autocomplete="off">
-                                    <label class="btn btn-outline-primary translate" for="llma-approval-plan" title="Plan only: read-only tools run, nothing is changed">Plan</label>
+                                    <label class="btn btn-outline-primary translate llma-approval-option" for="llma-approval-plan" title="Plan only: read-only tools run, nothing is changed">Plan</label>
                                 </div>
                                 <!-- The workspace this chat works in (code mode only; code-mode.js fills it). -->
                                 <select class="form-select form-select-sm llma-workspace-select" id="llma-workspace-select" aria-label="Workspace" style="display:none;"></select>

@@ -223,9 +223,13 @@ public static class HeadlessTurnService
         {
             warnings.Add("The request is larger than the model's window.");
         }
-        if (prepared.EnabledTools.Count > 0 && approvalMode != ApprovalModes.Auto)
+        if (prepared.ApprovalMode != approvalMode)
         {
-            warnings.Add($"Approval mode is {approvalMode}: a tool call that changes something would be refused, because nobody can approve it.");
+            warnings.Add($"Approval mode is {prepared.ApprovalMode} instead of {approvalMode}: the model cannot call tools, so Auto and Plan are not available with tools offered.");
+        }
+        if (prepared.EnabledTools.Count > 0 && prepared.ApprovalMode != ApprovalModes.Auto)
+        {
+            warnings.Add($"Approval mode is {prepared.ApprovalMode}: a tool call that changes something would be refused, because nobody can approve it.");
         }
         return new JObject
         {
@@ -235,7 +239,7 @@ public static class HeadlessTurnService
             ["modelFound"] = info is not null,
             ["assistantId"] = prepared.AssistantId,
             ["threadId"] = string.IsNullOrEmpty(realThread["id"]?.ToString()) ? null : realThread["id"],
-            ["approvalMode"] = approvalMode,
+            ["approvalMode"] = prepared.ApprovalMode,
             ["tools"] = new JArray(prepared.EnabledTools.Select(t => t["id"]?.ToString())),
             ["historyMessages"] = conversation.Count,
             ["systemPromptChars"] = input.SystemPrompt?.Length ?? 0,
@@ -263,7 +267,7 @@ public static class HeadlessTurnService
                 return Fail("The reply was stopped before it began.", threadId);
             }
             CollectingSink sink = new();
-            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = approvalMode };
+            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = prepared.ApprovalMode };
             ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(prepared.Input, context, sink, linked.Token);
             if (outcome.StopReason == "error")
             {
