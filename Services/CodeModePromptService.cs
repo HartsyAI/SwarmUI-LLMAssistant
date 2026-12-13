@@ -208,6 +208,29 @@ public static class CodeModePromptService
 
     /// <summary>Adds <paramref name="note"/> after the text of the newest user message in <paramref name="history"/>. The history is the copy built
     /// for one request, so the saved chat is never changed. Nothing happens when there is no user message.</summary>
+    /// <summary>A copy of <paramref name="history"/> whose newest user message carries <paramref name="note"/>, as <see cref="AddTurnNote"/> would add it. The messages
+    /// themselves are not changed: the copy replaces only that one message, so each compare lane can carry the note of its own model's effective mode.</summary>
+    public static List<ChatMessageData> WithTurnNote(IReadOnlyList<ChatMessageData> history, string note)
+    {
+        List<ChatMessageData> copy = [.. history];
+        if (string.IsNullOrEmpty(note))
+        {
+            return copy;
+        }
+        for (int i = copy.Count - 1; i >= 0; i--)
+        {
+            if (copy[i].Role == Roles.User)
+            {
+                ChatMessageData message = copy[i].Copy();
+                string content = message.Content ?? "";
+                message.Content = content.Length == 0 ? note : $"{content}\n\n{note}";
+                copy[i] = message;
+                return copy;
+            }
+        }
+        return copy;
+    }
+
     public static void AddTurnNote(List<ChatMessageData> history, string note)
     {
         if (history is null || string.IsNullOrEmpty(note))
