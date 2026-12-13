@@ -26,7 +26,8 @@ public sealed record ModelContextProfile(bool AutoCompact, double CompactThresho
 /// in the shared settings; the chat's own override under <see cref="ThreadKey"/>. A value that is out of range is ignored, so a bad entry falls back to the layer below.</summary>
 public static class ContextProfileService
 {
-    /// <summary>The shared-settings key of the admin's per-model map: <c>{ "&lt;model id&gt;": { autoCompact, compactThreshold, keepRecentMessages, summaryMaxTokens } }</c>.</summary>
+    /// <summary>The settings key of the per-model map: <c>{ "&lt;model id&gt;": { autoCompact, compactThreshold, keepRecentMessages, summaryMaxTokens, ... } }</c>. An admin's entries sit in the shared settings;
+    /// a user's own entries, in their personal settings, apply to that user's chats (the profile reads the merged settings).</summary>
     public const string ModelsKey = "modelContext";
 
     /// <summary>The thread key of a chat's own override, with the same fields as a model's entry.</summary>
