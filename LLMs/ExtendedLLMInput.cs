@@ -281,4 +281,7 @@ public class ChatMessageData
     /// <summary>The message's rounds in order, each <c>{text, toolCallIds}</c>, so a replay keeps each round's prose and calls
     /// together; null when the message was saved without them.</summary>
     public List<JObject> Rounds { get; set; }
+
+    /// <summary>A shallow copy: changing the copy's text or fields leaves this message as it is (the lists are shared).</summary>
+    public ChatMessageData Copy() => (ChatMessageData)MemberwiseClone();
 }
