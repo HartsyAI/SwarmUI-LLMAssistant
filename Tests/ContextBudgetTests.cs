@@ -115,6 +115,17 @@ public class ContextBudgetTests
         }
     }
 
+    [Fact]
+    public void ADuplicatedSliceCountsOnceWithItsLargerClaimAndItsOwnFloor()
+    {
+        BudgetResult result = ContextBudget.Allocate(1000, [
+            new SliceRequest(BudgetSlice.Documents, 300, 0),
+            new SliceRequest(BudgetSlice.Documents, 100, 80),
+        ]);
+        Assert.Single(result.Slices);
+        Assert.Equal(300, Granted(result, BudgetSlice.Documents));
+    }
+
     private static long Granted(BudgetResult result, BudgetSlice slice) => result.Slices.Single(s => s.Slice == slice).Granted;
 
     private static bool Trimmed(BudgetResult result, BudgetSlice slice) => result.Slices.Single(s => s.Slice == slice).Trimmed;

@@ -55,9 +55,11 @@ public static class ContextBudget
     public static BudgetResult Allocate(long window, IEnumerable<SliceRequest> requests)
     {
         // Priority order is the enum order. A slice named twice counts once, with its larger claim.
+        // The larger claim is taken whole, so its floor stays with its wanted size.
         List<SliceRequest> ordered = requests
             .GroupBy(r => r.Slice)
-            .Select(g => new SliceRequest(g.Key, g.Max(r => Math.Max(0, r.Wanted)), g.Max(r => Math.Max(0, r.Floor))))
+            .Select(g => g.OrderByDescending(r => Math.Max(0, r.Wanted)).ThenByDescending(r => Math.Max(0, r.Floor)).First())
+            .Select(r => new SliceRequest(r.Slice, Math.Max(0, r.Wanted), Math.Max(0, r.Floor)))
             .OrderBy(r => r.Slice)
             .ToList();
         List<SliceResult> results = ordered.Select(r => new SliceResult(r.Slice, r.Wanted, Math.Min(r.Floor, r.Wanted))).ToList();
