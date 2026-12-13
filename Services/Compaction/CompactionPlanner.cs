@@ -69,8 +69,6 @@ public static class CompactionPlanner
     /// <summary>The label a summary message opens with; the model reads it as a note about the earlier conversation.</summary>
     public const string SummaryHeading = "[Summary of the earlier conversation, which was shortened to save space]";
 
-    /// <summary>Whether the conversation is compacted on its own (<c>parameters.autoCompact</c>, on unless set to false).</summary>
-    public static bool AutoEnabled(JObject settings) => (settings?["parameters"] as JObject)?.Value<bool?>("autoCompact") ?? true;
 
     /// <summary>The share of the window that triggers compaction (<c>parameters.compactThreshold</c>), or <see cref="DefaultThreshold"/> when unset or out of range.</summary>
     public static double Threshold(JObject settings)

@@ -301,10 +301,8 @@ public class CompactionPlannerTests
     [Fact]
     public void SettingsDefaultToAutoAtEightyPercent()
     {
-        Assert.True(CompactionPlanner.AutoEnabled(new JObject()));
         Assert.Equal(0.8, CompactionPlanner.Threshold(new JObject()));
         JObject settings = new() { ["parameters"] = new JObject { ["autoCompact"] = false, ["compactThreshold"] = 0.6 } };
-        Assert.False(CompactionPlanner.AutoEnabled(settings));
         Assert.Equal(0.6, CompactionPlanner.Threshold(settings));
         Assert.Equal(0.8, CompactionPlanner.Threshold(new JObject { ["parameters"] = new JObject { ["compactThreshold"] = 7 } }));
     }
