@@ -266,9 +266,11 @@
     /** Whether this chat offers the model any tools: the assistant's tools while tool calling is on, the code tools in a code chat, or a skill. This is the
      * client's view of the server's rule (see TurnSetupService), so the choices are only greyed where the server would really run Ask. */
     function llmaToolsOfferedHere() {
+        // Code tools come with a code chat unless the chat itself pins tool calling off, whatever the assistant's switch says (see CodeModeService.BringsCodeTools).
+        const pinnedOff = typeof LLMAState.activeThreadToolsEnabled === 'boolean' && !LLMAState.activeThreadToolsEnabled;
+        if (!pinnedOff && typeof llmaCodeMode !== 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode) return true;
         if (typeof llmaEffectiveToolsEnabled !== 'function' || !llmaEffectiveToolsEnabled()) return false;
         if (typeof llmaPickerTools === 'function' && llmaPickerTools().length > 0) return true;
-        if (typeof llmaCodeMode !== 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode) return true;
         return typeof llmaPromptAssets !== 'undefined' && llmaPromptAssets.pickerItems().some(i => i.kind === 'skill');
     }
 
