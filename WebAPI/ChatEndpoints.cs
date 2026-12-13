@@ -1436,7 +1436,7 @@ public static class ChatEndpoints
         int instructionTokens = ContextWindowService.EstimateTokens(systemPrompt);
         int fixedTokens = instructionTokens + toolTokens;
         return Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
-            && plan.ToSummarize.Sum(CompactionPlanner.EstimateReplayedMessage) >= profile.SummaryMaxTokens);
+            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars)) >= profile.SummaryMaxTokens);
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window

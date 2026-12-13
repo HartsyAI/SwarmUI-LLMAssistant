@@ -188,8 +188,8 @@ public static class CompactionPlanner
         => (Math.Min(messages.Sum(ChatDocuments.ReferencedCost), Math.Max(0, documentBudget)) + 3) / 4;
 
     /// <summary>An estimate of the tokens of one saved message as a later request carries it: its text and its calls, with each call's result cut as the replay cuts it
-    /// (<see cref="ToolConstants.MaxReplayedToolResultChars"/>). This is what summarizing the message takes out of a request.</summary>
-    public static int EstimateReplayedMessage(JObject message)
+    /// (<paramref name="toolReplayChars"/>, the profile's cap; the default when not given). This is what summarizing the message takes out of a request.</summary>
+    public static int EstimateReplayedMessage(JObject message, int toolReplayChars = ToolConstants.MaxReplayedToolResultChars)
     {
         long chars = message["content"]?.ToString().Length ?? 0;
         foreach (JObject call in (message["toolCalls"] as JArray)?.OfType<JObject>() ?? [])
@@ -198,7 +198,7 @@ public static class CompactionPlanner
             if (call["result"] is { Type: not JTokenType.Null } result)
             {
                 int length = result.Type == JTokenType.String ? result.ToString().Length : result.ToString(Newtonsoft.Json.Formatting.None).Length;
-                chars += Math.Min(length, ToolConstants.MaxReplayedToolResultChars);
+                chars += Math.Min(length, toolReplayChars);
             }
         }
         return (int)((chars + 3) / 4);
