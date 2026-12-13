@@ -88,6 +88,7 @@ class LLMACodeMode {
             return;
         }
         this.mode = mode;
+        if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         if (mode == 'code' && LLMAState.approvalMode == 'auto') {
             // A coding session starts careful: changes and commands ask first. The user can pick Auto or Plan.
             llmaSetApprovalMode('ask', persist);

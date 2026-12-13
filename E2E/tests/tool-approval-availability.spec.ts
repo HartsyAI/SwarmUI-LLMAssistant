@@ -42,3 +42,16 @@ test('the server makes the same call: a turn for a model that cannot call tools 
     let capable = await api(llm, 'LLMAssistantRunTurn', { message: 'hello', model: 'mock-model', approvalMode: 'auto', dryRun: true });
     expect(capable).toMatchObject({ success: true, approvalMode: 'auto' });
 });
+
+test('a chat with tool calling turned off offers no tools, so Auto and Plan stay open even on a model that cannot call tools', async ({ llm }) => {
+    await llm.locator('#llma-model-select').selectOption('mock-model-b');
+    await expect(llm.locator('#llma-approval-auto')).toBeDisabled();
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(llm.locator('#llma-approval-auto')).toBeEnabled();
+    await expect(llm.locator('#llma-approval-plan')).toBeEnabled();
+    await expect(llm.locator('#llma-tools-banner')).toBeHidden();
+    // Turning tool calling back on offers the tools again, so the choices are greyed again.
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(llm.locator('#llma-approval-auto')).toBeDisabled();
+    await expect(llm.locator('#llma-tools-banner')).toBeVisible();
+});

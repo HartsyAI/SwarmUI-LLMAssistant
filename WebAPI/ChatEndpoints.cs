@@ -1207,8 +1207,7 @@ public static class ChatEndpoints
             : [];
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
-        // The code-mode turn note (approval mode, unchecked changes) is the same for every lane, so it is added to the shared history once (see CodeModePromptService).
-        CodeModePromptService.AddTurnNote(baseHistory, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, approvalMode));
+        // The code-mode turn note (approval mode, unchecked changes) is made for each lane, with the mode that lane really runs in (see RunLane).
         SemaphoreSlim sendLock = new(1, 1);
         // Parse lane descriptors: each is { model, device?, assistantMessageId? }.
         List<(string Model, string Device, int BackendId, string AssistantMessageId)> lanes = [];
@@ -1254,7 +1253,9 @@ public static class ChatEndpoints
                 systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
-                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(baseHistory, systemPrompt, L.Model, session.User);
+                // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
+                string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
+                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(CodeModePromptService.WithTurnNote(baseHistory, laneNote), systemPrompt, L.Model, session.User);
                 input.RequestSession = session;
                 input.ConversationId = ThreadConversationId(threadId);
                 input.BackendId = L.BackendId;
