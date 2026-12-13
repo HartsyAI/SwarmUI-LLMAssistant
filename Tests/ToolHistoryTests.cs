@@ -59,6 +59,21 @@ public class ToolHistoryTests
     }
 
     [Fact]
+    public void AnExactResultPastItsCap_IsCutWithTheSameMarker()
+    {
+        // The exact replay is verbatim only up to MaxReplayedResultTextChars: a huge read or shell output cannot ride every later turn.
+        string exact = new('x', ToolConstants.MaxReplayedResultTextChars + 500);
+        JObject call = SavedCall("c1", "code_read", new JObject(), new JObject { ["content"] = "x" });
+        call[Hartsy.Extensions.LLMAssistant.Services.ToolTurnRunner.ToolResultTextKey] = exact;
+
+        string replayed = ExtendedLLMInput.ReplayedResultText(call);
+
+        Assert.Equal(ToolConstants.MaxReplayedResultTextChars + "...[truncated]".Length, replayed.Length);
+        Assert.EndsWith("...[truncated]", replayed, StringComparison.Ordinal);
+        Assert.Equal(replayed.Length, ExtendedLLMInput.ReplayedResultChars(call));
+    }
+
+    [Fact]
     public void ReplayIsTheSameOnEveryLaterTurn()
     {
         JObject call = SavedCall("c1", "get_time", new JObject(), new JObject { ["now"] = "14:05" });

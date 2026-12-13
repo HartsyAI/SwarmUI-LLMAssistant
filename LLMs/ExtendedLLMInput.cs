@@ -148,8 +148,9 @@ public class ExtendedLLMInput
 
     /// <summary>Replays a saved assistant turn that made tool calls, in the order it happened. A reply saved with its
     /// <see cref="ChatMessageData.Rounds"/> replays round by round: each round's prose, its calls, then their results. A reply
-    /// saved without rounds replays all its calls as one turn, then its prose. Each result is cut to
-    /// <see cref="ToolConstants.MaxReplayedToolResultChars"/>, with a stand-in when none was recorded.</summary>
+    /// saved without rounds replays all its calls as one turn, then its prose. Each result is replayed as the exact text the model read
+    /// when the call saved it (cut to <see cref="ToolConstants.MaxReplayedResultTextChars"/>), and cut to
+    /// <see cref="ToolConstants.MaxReplayedToolResultChars"/> when it only has the parsed result, with a stand-in when none was recorded.</summary>
     private static void AddToolTurns(ExtendedLLMInput input, ChatMessageData msg)
     {
         Dictionary<string, JObject> calls = [];
@@ -217,23 +218,47 @@ public class ExtendedLLMInput
     }
 
     /// <summary>The text a saved call's result goes back to the model as. A call saved with the exact text the model was shown
-    /// (<see cref="Services.ToolTurnRunner.ToolResultTextKey"/>) replays it unchanged, so the conversation the engine already holds stays a byte-identical
-    /// prefix and a later turn prefills only what is new; the context window's limit is kept by compaction, which summarizes the oldest messages, not by
-    /// trimming results the model already read. A call saved before that (or run by hand) is re-serialized and cut to
-    /// <see cref="ToolConstants.MaxReplayedToolResultChars"/>, as before; one with no result gets a stand-in.</summary>
+    /// (<see cref="Services.ToolTurnRunner.ToolResultTextKey"/>) replays it verbatim, so the conversation the engine already holds stays a
+    /// byte-identical prefix and a later turn prefills only what is new; past <see cref="ToolConstants.MaxReplayedResultTextChars"/> the
+    /// same text is cut with the marker (the cut is deterministic, so the prefix re-stabilizes from there). A call saved before that (or run
+    /// by hand) is re-serialized and cut to <see cref="ToolConstants.MaxReplayedToolResultChars"/>, as before; one with no result gets a stand-in.</summary>
     internal static string ReplayedResultText(JObject call)
     {
         if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
         {
-            return exact.ToString();
+            return Cut(exact.ToString(), ToolConstants.MaxReplayedResultTextChars);
         }
         string resultText = call["result"] is { Type: not JTokenType.Null } result
             ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
-            : "{\"success\":false,\"error\":\"no result recorded\"}";
-        return resultText.Length > ToolConstants.MaxReplayedToolResultChars
-            ? resultText[..ToolConstants.MaxReplayedToolResultChars] + "...[truncated]"
-            : resultText;
+            : NoResultStandIn;
+        return Cut(resultText, ToolConstants.MaxReplayedToolResultChars);
     }
+
+    /// <summary>The characters <see cref="ReplayedResultText"/> produces for <paramref name="call"/>, without building the string: the
+    /// context estimates (<see cref="Services.Compaction.CompactionPlanner"/>) count what a later request really carries.</summary>
+    internal static int ReplayedResultChars(JObject call)
+    {
+        if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
+        {
+            return CutLength(exact.ToString().Length, ToolConstants.MaxReplayedResultTextChars);
+        }
+        int length = call["result"] is { Type: not JTokenType.Null } result
+            ? result.Type == JTokenType.String ? result.ToString().Length : result.ToString(Newtonsoft.Json.Formatting.None).Length
+            : NoResultStandIn.Length;
+        return CutLength(length, ToolConstants.MaxReplayedToolResultChars);
+    }
+
+    /// <summary>The stand-in result text of a call that recorded none.</summary>
+    private const string NoResultStandIn = "{\"success\":false,\"error\":\"no result recorded\"}";
+
+    /// <summary>The marker a cut result text ends with.</summary>
+    private const string TruncatedMarker = "...[truncated]";
+
+    /// <summary><paramref name="text"/> cut to <paramref name="maxChars"/> with <see cref="TruncatedMarker"/> when longer.</summary>
+    private static string Cut(string text, int maxChars) => text.Length > maxChars ? text[..maxChars] + TruncatedMarker : text;
+
+    /// <summary>The length <see cref="Cut"/> gives a text of <paramref name="length"/> characters.</summary>
+    private static int CutLength(int length, int maxChars) => length > maxChars ? maxChars + TruncatedMarker.Length : length;
 
     /// <summary>A copy of this input for one more model round: the same settings and conversation, the given messages appended, and the given forced tool.</summary>
     public ExtendedLLMInput CloneForRound(IEnumerable<LLMMessage> appended, string forceToolId)

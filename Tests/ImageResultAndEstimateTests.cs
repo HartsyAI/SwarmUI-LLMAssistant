@@ -188,13 +188,13 @@ public sealed class ImageResultAndEstimateTests
     [Fact]
     public void AToolResultCountsForSummarizingOnlyAsFarAsItIsReplayed()
     {
-        // One such result is about 10,000 tokens as saved and 1,000 as a request carries it: too little to write a summary for.
+        // One such result is about 1,000 tokens as a request carries it (the replay cuts it at MaxReplayedToolResultChars): too little to write a summary for.
         Assert.False(ChatEndpoints.CompactionDue(ChatWithBigResults(1), Window(14_000), null, "You are helpful.", 4500));
-        // Two are 2,000 as carried.
-        Assert.True(ChatEndpoints.CompactionDue(ChatWithBigResults(2), Window(28_000), null, "You are helpful.", 4500));
+        // Two are about 2,000 as carried, which tips a smaller window over its threshold.
+        Assert.True(ChatEndpoints.CompactionDue(ChatWithBigResults(2), Window(8_000), null, "You are helpful.", 4500));
         JObject message = (JObject)ChatWithBigResults(1)["messages"][1];
         Assert.InRange(CompactionPlanner.EstimateReplayedMessage(message), 1000, 1030);
-        Assert.InRange(CompactionPlanner.EstimateMessage(message), 10_000, 10_050);
+        Assert.InRange(CompactionPlanner.EstimateMessage(message), 1000, 1030);
     }
 
     [Fact]
