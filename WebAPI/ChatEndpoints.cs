@@ -1421,7 +1421,8 @@ public static class ChatEndpoints
     /// and what a summary would fold away must be at least as large as a summary may be (<see cref="CompactionService.SummaryMaxTokens"/>): folding less could make the request bigger, again and again.</summary>
     internal static bool CompactionDue(JObject thread, JObject settings, LLMModelInfo modelInfo, string systemPrompt, int toolTokens = 0)
     {
-        if (!CompactionPlanner.AutoEnabled(settings))
+        ModelContextProfile profile = ContextProfileService.Resolve(modelInfo?.Id, settings, thread);
+        if (!profile.AutoCompact)
         {
             return false;
         }
@@ -1429,11 +1430,11 @@ public static class ChatEndpoints
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
         int window = ContextWindowService.Resolve(modelInfo, settings);
         int documentBudget = DocumentCaps.From(settings).Budget(window);
-        bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget).Tokens, window, CompactionPlanner.Threshold(settings));
+        bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget).Tokens, window, profile.CompactThreshold);
         int instructionTokens = ContextWindowService.EstimateTokens(systemPrompt);
         int fixedTokens = instructionTokens + toolTokens;
-        return Due(instructionTokens) || (fixedTokens < window && Due(fixedTokens) && CompactionPlanner.Plan(path, active) is CompactionPlan plan
-            && plan.ToSummarize.Sum(CompactionPlanner.EstimateReplayedMessage) >= CompactionService.SummaryMaxTokens);
+        return Due(instructionTokens) || (fixedTokens < window && Due(fixedTokens) && CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
+            && plan.ToSummarize.Sum(CompactionPlanner.EstimateReplayedMessage) >= profile.SummaryMaxTokens);
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window

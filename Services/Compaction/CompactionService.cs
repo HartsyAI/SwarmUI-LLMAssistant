@@ -1,4 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Documents;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -62,13 +63,16 @@ public static class CompactionService
     {
         List<JObject> path = ThreadStorageService.GetActivePath(thread);
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
-        CompactionPlan plan = CompactionPlanner.Plan(path, active);
+        // The chat's model and its user's settings decide the profile. With no user (a bare summary, as in a test) only the defaults and the chat's own override apply.
+        JObject profileSettings = session?.User is null ? new JObject() : SettingsService.GetMergedSettings(session.User);
+        ModelContextProfile profile = ContextProfileService.Resolve(model, profileSettings, thread);
+        CompactionPlan plan = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages);
         if (plan is null)
         {
             return null;
         }
         ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extraInstructions), CompactionPlanner.SummarizerSystemPrompt, model);
-        input.MaxTokens = SummaryMaxTokens;
+        input.MaxTokens = profile.SummaryMaxTokens;
         input.Temperature = SummaryTemperature;
         input.RequestSession = session;
         // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
