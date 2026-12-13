@@ -1,4 +1,6 @@
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services.Compaction;
+using Hartsy.Extensions.LLMAssistant.Services.Context;
 using Hartsy.Extensions.LLMAssistant.Services.PromptAssets;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
@@ -19,7 +21,9 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="Addendum">What the chat-model prompt style added to the system prompt (see <see cref="LlmAddendumService"/>), or null.</param>
 /// <param name="ToolsUnsupportedModel">The model that answers when the turn offers tools to it and its backend says it has no tool calling of its own, else null (see <see cref="TurnSetupService.ToolsUnsupportedBy"/>).</param>
 /// <param name="ApprovalMode">The approval mode this reply really runs under: the requested one, made stricter for a model that cannot call tools (see <see cref="ApprovalPolicy.ForModel"/>). Every caller passes this on, never the requested mode.</param>
-public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto);
+/// <param name="HistoryOverflowMessages">How many of the oldest messages would not fit the window beside the reply's reserve and the fixed parts of the request.
+/// They are still sent: trimming them is a later step, with a notice (see <see cref="TurnSetupService.FitHistory"/>).</param>
+public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0);
 
 /// <summary>Builds the request for one reply in a chat: the instructions, the tools, the history and the parameters. One builder for a reply on a chat socket and for a
 /// session working in the background, so the two never differ in what a model is told or offered (skills, code tools, project instructions, summaries).</summary>
@@ -90,18 +94,83 @@ public static class TurnSetupService
         }
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
-        List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, ContextWindowService.Resolve(modelInfo, settings));
+        int window = ContextWindowService.Resolve(modelInfo, settings);
+        ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
+        List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
+        // The allocator says how many of the oldest messages would not fit beside the reply's reserve and the fixed parts. The request is still sent whole (see FitHistory).
+        int historyOverflow = history.Count - FitHistory(history, LeadsWithSummary(thread), window, profile, ContextWindowService.EstimateTokens(systemPrompt) + toolTokens).Count;
         // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
-        ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User);
+        ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
-        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode);
+        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow);
+    }
+
+    /// <summary>Whether the history a request would send starts with a summary that stands in for the messages before it.</summary>
+    internal static bool LeadsWithSummary(JObject thread)
+    {
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        List<JObject> sent = CompactionPlanner.Apply(path, CompactionPlanner.FindActive(thread, path));
+        return sent.Count > 0 && sent[0]["compaction"] is not null;
+    }
+
+    /// <summary>Trims the oldest messages of <paramref name="history"/> so that the request leaves <paramref name="profile"/>'s reply room and fits
+    /// <paramref name="window"/> beside <paramref name="fixedTokens"/> (the instructions and the tools' definitions). The allocator gives the history what
+    /// is left after the reserve and the fixed parts; <see cref="ContextBudget.KeepNewest"/> keeps the newest messages that fit, and always the newest
+    /// <see cref="ModelContextProfile.KeepRecentMessages"/>. A summary at the front is never dropped. An unknown window, or a history that already fits,
+    /// is returned as it is. A floor that does not fit is not trimmed further. The request itself is not trimmed here: a chat with automatic compaction off, or one whose summary
+    /// failed, is sent whole, as it always was. The caller reports the overflow (<see cref="PreparedTurn.HistoryOverflowMessages"/>).</summary>
+    internal static List<ChatMessageData> FitHistory(List<ChatMessageData> history, bool leadsWithSummary, int window, ModelContextProfile profile, long fixedTokens)
+    {
+        if (window <= 0 || history.Count == 0)
+        {
+            return history;
+        }
+        int front = leadsWithSummary ? 1 : 0;
+        List<ChatMessageData> body = history.Skip(front).ToList();
+        List<long> sizes = body.Select(m => (long)MessageTokens(m, profile.ToolReplayChars)).ToList();
+        long summaryTokens = front == 1 ? MessageTokens(history[0], profile.ToolReplayChars) : 0;
+        int keep = Math.Max(1, profile.KeepRecentMessages);
+        long floor = sizes.Skip(Math.Max(0, sizes.Count - keep)).Sum();
+        BudgetResult budget = ContextBudget.Allocate(window, [
+            new SliceRequest(BudgetSlice.ReservedOutput, profile.ReserveOutputTokens, profile.ReserveOutputTokens),
+            new SliceRequest(BudgetSlice.Instructions, fixedTokens + summaryTokens, fixedTokens + summaryTokens),
+            new SliceRequest(BudgetSlice.RecentTurns, sizes.Sum(), floor),
+        ]);
+        long room = budget.Slices.Single(s => s.Slice == BudgetSlice.RecentTurns).Granted;
+        int count = ContextBudget.KeepNewest(sizes, room, keep);
+        if (count == body.Count)
+        {
+            return history;
+        }
+        List<ChatMessageData> fitted = front == 1 ? [history[0]] : [];
+        fitted.AddRange(body.Skip(body.Count - count));
+        return fitted;
+    }
+
+    /// <summary>An estimate of the tokens one message takes in a request: its text, its calls (each result cut to <paramref name="toolReplayChars"/>, as a replay cuts it) and its rounds.</summary>
+    internal static int MessageTokens(ChatMessageData message, int toolReplayChars)
+    {
+        long chars = message.Content?.Length ?? 0;
+        foreach (JObject call in message.ToolCalls ?? [])
+        {
+            chars += call.Properties().Where(p => p.Name != "result").Sum(p => (long)p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
+            if (call["result"] is { Type: not JTokenType.Null } result)
+            {
+                chars += Math.Min(result.ToString(Newtonsoft.Json.Formatting.None).Length, toolReplayChars);
+            }
+        }
+        foreach (JObject round in message.Rounds ?? [])
+        {
+            chars += round.ToString(Newtonsoft.Json.Formatting.None).Length;
+        }
+        return (int)((chars + 3) / 4);
     }
 
     /// <summary>The id of <paramref name="model"/> when <paramref name="enabledTools"/> offers it a tool and its backend says it has no tool calling of its own; null otherwise, and when the backend cannot say.</summary>

@@ -507,14 +507,14 @@ public static class MemoryService
     /// user has an embedding model set that is answering) that message embedded, in the same call as up to <see cref="MaxBackfill"/> notes that have no vector for this model yet (so a note
     /// whose embedding failed or was skipped is picked up later, a few at a time). A dry run records no use and embeds nothing. Never throws: a Stop, a failure or a slow backend leaves
     /// keywords alone, and the caller's own cancellation check decides what a Stop does.</summary>
-    public static async Task<MemoryRecallRequest> PrepareRecallAsync(Session session, JObject thread, bool dryRun, CancellationToken ct)
+    public static async Task<MemoryRecallRequest> PrepareRecallAsync(Session session, JObject thread, bool dryRun, CancellationToken ct, int budgetChars = MemoryRecall.PromptBudgetChars)
     {
         string query = QueryFromThread(thread);
-        MemoryRecallRequest keywords = new(query, null, null, !dryRun);
+        MemoryRecallRequest keywords = new(query, null, null, !dryRun, budgetChars);
         if (ct.IsCancellationRequested)
         {
             // A turn that was stopped renders no notes as used.
-            return new MemoryRecallRequest(query, null, null, false);
+            return new MemoryRecallRequest(query, null, null, false, budgetChars);
         }
         if (session?.User is not null)
         {
@@ -522,7 +522,7 @@ public static class MemoryService
             if (controls.RecallPaused)
             {
                 // Paused: no embedding call, no note marked used (and none rendered: see BuildPromptVariables).
-                return new MemoryRecallRequest(query, null, null, false);
+                return new MemoryRecallRequest(query, null, null, false, budgetChars);
             }
             if (!dryRun)
             {
@@ -533,21 +533,21 @@ public static class MemoryService
         {
             return keywords;
         }
-        return await PrepareRecallCoreAsync(StoreFor(session.User), session.User.UserID, session, query, EmbeddingBackend(session.User), ct);
+        return await PrepareRecallCoreAsync(StoreFor(session.User), session.User.UserID, session, query, EmbeddingBackend(session.User), ct, budgetChars);
     }
 
     /// <summary>The embedding half of <see cref="PrepareRecallAsync"/>, for a store and backend that are already known. The query is embedded first, in a call of its own; a best-effort
     /// second call then embeds up to <see cref="MaxBackfill"/> notes that have no vector for this model yet, and its failure or slowness holds back only the backfill.</summary>
-    internal static async Task<MemoryRecallRequest> PrepareRecallCoreAsync(MemoryStore store, string userId, Session session, string query, (IEmbeddingProvider Provider, KnowledgeSettings Settings)? backend, CancellationToken ct)
+    internal static async Task<MemoryRecallRequest> PrepareRecallCoreAsync(MemoryStore store, string userId, Session session, string query, (IEmbeddingProvider Provider, KnowledgeSettings Settings)? backend, CancellationToken ct, int budgetChars = MemoryRecall.PromptBudgetChars)
     {
-        MemoryRecallRequest keywords = new(query, null, null, true);
-        MemoryRecallRequest stopped = new(query, null, null, false);
+        MemoryRecallRequest keywords = new(query, null, null, true, budgetChars);
+        MemoryRecallRequest stopped = new(query, null, null, false, budgetChars);
         if (ct.IsCancellationRequested)
         {
             return stopped;
         }
         MemoryNoteSet set = store.Load();
-        if (backend is null || !MemoryRecall.NeedsRanking(set.Notes) || AreVectorsTooLarge(userId, backend.Value.Settings))
+        if (backend is null || !MemoryRecall.NeedsRanking(set.Notes, budgetChars) || AreVectorsTooLarge(userId, backend.Value.Settings))
         {
             return keywords;
         }
@@ -592,7 +592,7 @@ public static class MemoryService
                 }
             }
         }
-        return new MemoryRecallRequest(query, unit, KnowledgeVectors.Key(settings.ProviderId, settings.Model.Trim(), unit.Length), true);
+        return new MemoryRecallRequest(query, unit, KnowledgeVectors.Key(settings.ProviderId, settings.Model.Trim(), unit.Length), true, budgetChars);
     }
 
     /// <summary>The text of the latest message the user wrote on the chat's active branch (cut to <see cref="MaxQueryChars"/>), or empty. A message that carries a <c>kind</c> (a report
@@ -640,7 +640,7 @@ public static class MemoryService
     /// marked used, and only when the request says to.</summary>
     internal static string RenderForPrompt(MemoryStore store, MemoryNoteSet set, MemoryRecallRequest recall)
     {
-        Dictionary<string, (float[] Vector, string Key)> vectors = recall?.QueryVector is not null && MemoryRecall.NeedsRanking(set.Notes) ? store.LoadVectors(set) : null;
+        Dictionary<string, (float[] Vector, string Key)> vectors = recall?.QueryVector is not null && MemoryRecall.NeedsRanking(set.Notes, recall.BudgetChars) ? store.LoadVectors(set) : null;
         List<MemoryNote> chosen = MemoryRecall.Select(set.Notes, recall, vectors);
         if (recall?.RecordUse == true && chosen.Count > 0)
         {

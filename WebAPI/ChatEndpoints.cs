@@ -1255,7 +1255,7 @@ public static class ChatEndpoints
                 systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
-                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(baseHistory, systemPrompt, L.Model, session.User);
+                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(baseHistory, systemPrompt, L.Model, session.User, ContextProfileService.Resolve(L.Model, settings, thread).ToolReplayChars);
                 input.RequestSession = session;
                 input.ConversationId = ThreadConversationId(threadId);
                 input.BackendId = L.BackendId;
@@ -1543,7 +1543,8 @@ public static class ChatEndpoints
     internal static async Task<string> ResolveInstructionForTurnAsync(string instructionId, string assistantId, JObject settings, Session session, JObject thread, bool dryRun, CancellationToken ct, LLMModelInfo modelInfo = null, Lazy<Task<MemoryRecallRequest>> sharedRecall = null)
     {
         string text = ResolveInstructionTemplate(instructionId, assistantId, settings, session.User, modelInfo);
-        MemoryRecallRequest recall = await RecallIfUsedAsync(text, sharedRecall, () => MemoryService.PrepareRecallAsync(session, thread, dryRun, ct));
+        int memoryBudget = ContextProfileService.Resolve(modelInfo?.Id, settings, thread).MemoryBudgetChars;
+        MemoryRecallRequest recall = await RecallIfUsedAsync(text, sharedRecall, () => MemoryService.PrepareRecallAsync(session, thread, dryRun, ct, memoryBudget));
         return SubstituteInstruction(text, assistantId, settings, session.User, recall);
     }
 

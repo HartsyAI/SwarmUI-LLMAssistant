@@ -1,4 +1,6 @@
+using Hartsy.Extensions.LLMAssistant;
 using Hartsy.Extensions.LLMAssistant.Services.Compaction;
+using Hartsy.Extensions.LLMAssistant.Services.Memory;
 using Newtonsoft.Json.Linq;
 
 namespace Hartsy.Extensions.LLMAssistant.Services;
@@ -9,7 +11,11 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="CompactThreshold">The share of the window that triggers compaction, in (0, 1].</param>
 /// <param name="KeepRecentMessages">How many of the newest messages a compaction leaves as they are.</param>
 /// <param name="SummaryMaxTokens">The most tokens a summary may take.</param>
-public sealed record ModelContextProfile(bool AutoCompact, double CompactThreshold, int KeepRecentMessages, int SummaryMaxTokens)
+/// <param name="ReserveOutputTokens">Room kept back for the reply: the history is trimmed so the request leaves it. 0 keeps none back.</param>
+/// <param name="ToolReplayChars">How many characters of a tool result a later request replays.</param>
+/// <param name="MemoryBudgetChars">How many characters of long-term memory notes a turn's prompt may carry.</param>
+public sealed record ModelContextProfile(bool AutoCompact, double CompactThreshold, int KeepRecentMessages, int SummaryMaxTokens,
+    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedToolResultChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars)
 {
     /// <summary>The profile with nothing set: what every model had before per-model settings existed.</summary>
     public static ModelContextProfile Defaults { get; } = new(true, CompactionPlanner.DefaultThreshold, CompactionPlanner.KeepRecentMessages, CompactionService.SummaryMaxTokens);
@@ -54,12 +60,18 @@ public static class ContextProfileService
         double threshold = Number(layer, "compactThreshold") is double t && t > 0 && t <= 1 ? t : profile.CompactThreshold;
         int keep = profile.KeepRecentMessages;
         int summary = profile.SummaryMaxTokens;
+        int reserve = profile.ReserveOutputTokens;
+        int replay = profile.ToolReplayChars;
+        int memory = profile.MemoryBudgetChars;
         if (!globalLayer)
         {
             keep = Integer(layer, "keepRecentMessages") is int k && k >= 1 && k <= 64 ? k : keep;
             summary = Integer(layer, "summaryMaxTokens") is int s && s >= 200 && s <= 8000 ? s : summary;
+            reserve = Integer(layer, "reserveOutputTokens") is int r && r >= 0 && r <= 131072 ? r : reserve;
+            replay = Integer(layer, "toolReplayChars") is int c && c >= 200 && c <= 100000 ? c : replay;
+            memory = Integer(layer, "memoryBudgetChars") is int m && m >= 500 && m <= 100000 ? m : memory;
         }
-        return new ModelContextProfile(auto, threshold, keep, summary);
+        return new ModelContextProfile(auto, threshold, keep, summary, reserve, replay, memory);
     }
 
     /// <summary>A boolean field, or null when it is missing or not a boolean.</summary>

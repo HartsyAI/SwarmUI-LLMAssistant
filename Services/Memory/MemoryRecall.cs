@@ -8,7 +8,7 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Memory;
 /// <param name="QueryVector">The query embedded (unit length), or null: keyword ranking alone then.</param>
 /// <param name="VectorKey">What the query vector was made with (<see cref="KnowledgeVectors.Key"/>), or null.</param>
 /// <param name="RecordUse">Whether the notes put in the prompt are marked used (false for a dry run, which changes nothing).</param>
-public sealed record MemoryRecallRequest(string Query, float[] QueryVector = null, string VectorKey = null, bool RecordUse = false);
+public sealed record MemoryRecallRequest(string Query, float[] QueryVector = null, string VectorKey = null, bool RecordUse = false, int BudgetChars = MemoryRecall.PromptBudgetChars);
 
 /// <summary>Choosing which notes go in a turn's prompt, and writing them there. Pure: the notes (and any vectors) come in, text comes out, with no clock and no storage.
 /// <para><b>Stable by default.</b> While all the notes fit the character budget they are all rendered, in one fixed order (slots, then by kind, then oldest first), so the prompt does not
@@ -83,14 +83,15 @@ public static class MemoryRecall
     }
 
     /// <summary>Whether the notes are too many to render whole, so that choosing among them (and so the query) matters.</summary>
-    public static bool NeedsRanking(IReadOnlyList<MemoryNote> notes) => notes.Sum(n => Line(n).Length + 1) > PromptBudgetChars;
+    public static bool NeedsRanking(IReadOnlyList<MemoryNote> notes, int budgetChars = PromptBudgetChars) => notes.Sum(n => Line(n).Length + 1) > budgetChars;
 
     /// <summary>The notes for a turn, in the fixed order. See the class summary for how they are chosen. <paramref name="vectors"/> maps a note id to its embedding and what it was made
     /// with; a note with none takes part by keywords only.</summary>
     public static List<MemoryNote> Select(IReadOnlyList<MemoryNote> notes, MemoryRecallRequest request, IReadOnlyDictionary<string, (float[] Vector, string Key)> vectors = null)
     {
         List<MemoryNote> ordered = StableOrder(notes);
-        if (!NeedsRanking(ordered))
+        int budget = request?.BudgetChars ?? PromptBudgetChars;
+        if (!NeedsRanking(ordered, budget))
         {
             return ordered;
         }
@@ -102,7 +103,7 @@ public static class MemoryRecall
         bool Take(MemoryNote note)
         {
             int cost = Line(note).Length + 1;
-            if (used + cost > PromptBudgetChars || chosen.Contains(note))
+            if (used + cost > budget || chosen.Contains(note))
             {
                 return false;
             }

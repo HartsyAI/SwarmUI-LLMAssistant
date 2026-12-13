@@ -107,7 +107,7 @@ public class ExtendedLLMInput
     }
 
     /// <summary>Creates an ExtendedLLMInput from a full conversation history. A file a message names under the output folder is read only where <paramref name="user"/> may view it.</summary>
-    public static ExtendedLLMInput CreateFromHistory(List<ChatMessageData> messages, string systemPrompt = null, string model = null, User user = null)
+    public static ExtendedLLMInput CreateFromHistory(List<ChatMessageData> messages, string systemPrompt = null, string model = null, User user = null, int toolReplayChars = ToolConstants.MaxReplayedToolResultChars)
     {
         ExtendedLLMInput input = new()
         {
@@ -129,7 +129,7 @@ public class ExtendedLLMInput
             };
             if (llmRole == LLMRoles.Assistant && (msg.Rounds is { Count: > 0 } || msg.ToolCalls is { Count: > 0 }))
             {
-                AddToolTurns(input, msg);
+                AddToolTurns(input, msg, toolReplayChars);
                 continue;
             }
             input.Messages.Add(new LLMMessage()
@@ -150,7 +150,7 @@ public class ExtendedLLMInput
     /// <see cref="ChatMessageData.Rounds"/> replays round by round: each round's prose, its calls, then their results. A reply
     /// saved without rounds replays all its calls as one turn, then its prose. Each result is cut to
     /// <see cref="ToolConstants.MaxReplayedToolResultChars"/>, with a stand-in when none was recorded.</summary>
-    private static void AddToolTurns(ExtendedLLMInput input, ChatMessageData msg)
+    private static void AddToolTurns(ExtendedLLMInput input, ChatMessageData msg, int toolReplayChars)
     {
         Dictionary<string, JObject> calls = [];
         foreach (JObject call in msg.ToolCalls ?? [])
@@ -173,7 +173,7 @@ public class ExtendedLLMInput
                 }
                 if (roundCalls.Count > 0)
                 {
-                    AddCallTurn(input, text, roundCalls);
+                    AddCallTurn(input, text, roundCalls, toolReplayChars);
                 }
                 else if (!string.IsNullOrWhiteSpace(text))
                 {
@@ -182,7 +182,7 @@ public class ExtendedLLMInput
             }
             return;
         }
-        AddCallTurn(input, "", [.. calls.Values]);
+        AddCallTurn(input, "", [.. calls.Values], toolReplayChars);
         if (!string.IsNullOrWhiteSpace(msg.Content))
         {
             input.Messages.Add(new LLMMessage() { Role = LLMRoles.Assistant, Content = msg.Content });
@@ -190,7 +190,7 @@ public class ExtendedLLMInput
     }
 
     /// <summary>One assistant turn that made calls (with the prose that came before them), then one tool result per call.</summary>
-    private static void AddCallTurn(ExtendedLLMInput input, string text, List<JObject> calls)
+    private static void AddCallTurn(ExtendedLLMInput input, string text, List<JObject> calls, int toolReplayChars)
     {
         input.Messages.Add(new LLMMessage()
         {
@@ -208,9 +208,9 @@ public class ExtendedLLMInput
             string resultText = call["result"] is { Type: not JTokenType.Null } result
                 ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
                 : "{\"success\":false,\"error\":\"no result recorded\"}";
-            if (resultText.Length > ToolConstants.MaxReplayedToolResultChars)
+            if (resultText.Length > toolReplayChars)
             {
-                resultText = resultText[..ToolConstants.MaxReplayedToolResultChars] + "...[truncated]";
+                resultText = resultText[..toolReplayChars] + "...[truncated]";
             }
             input.Messages.Add(new LLMMessage()
             {
