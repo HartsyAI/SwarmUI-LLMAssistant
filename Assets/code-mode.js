@@ -653,7 +653,7 @@ class LLMACodeMode {
         let title = hasProjectFile
             ? translate('Writes .llma/AGENTS.local.md with SwarmUI agent instructions; the project\'s own file is left as it is')
             : translate('Writes an AGENTS.md with SwarmUI agent instructions, which the assistant follows in this workspace');
-        holder.innerHTML = `<button type="button" class="btn btn-sm btn-secondary m-1 llma-code-add-instructions" title="${llmaEscapeHtml(title)}">${llmaEscapeHtml(label)}</button>`;
+        holder.innerHTML = `<button type="button" class="basic-button llma-code-add-instructions" title="${llmaEscapeHtml(title)}">${llmaEscapeHtml(label)}</button>`;
         holder.querySelector('button').addEventListener('click', () => this.addInstructions());
     }
 

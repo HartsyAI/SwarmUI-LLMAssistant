@@ -244,7 +244,7 @@ public static class CodeModePromptService
         JObject codeSettings = SharedCodeSettings();
         Workspace workspace = WorkspaceService.ResolveForThread(user, thread);
         bool showPath = IsLocalModel(model) || codeSettings["sendWorkspacePath"]?.Value<bool>() == true;
-        bool hasInstructions = workspace is not null && ProjectInstructionsService.Read(workspace) is not null;
+        bool hasInstructions = workspace is not null && ProjectInstructionsService.HasAny(workspace);
         string preamble = BuildPreamble(codeSettings, UseCompact(window), workspace?.Label, showPath ? workspace?.Root : null, hasInstructions, OsName, ShellName);
         return string.IsNullOrEmpty(systemPrompt) ? preamble : $"{systemPrompt}\n\n{preamble}";
     }

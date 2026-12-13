@@ -46,15 +46,13 @@ public static class WorkspaceEndpoints
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = $"There is no instructions template named '{template}'." });
         }
-        string expectedId = WorkspaceService.UserPrefix + (name ?? "").Trim().ToLowerInvariant();
-        bool existed = WorkspaceService.List(session.User).Any(w => w.Id == expectedId);
-        string id = WorkspaceService.Create(session.User, name, out string error);
+        string id = WorkspaceService.Create(session.User, name, out string error, out bool created);
         if (id is null)
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         }
         JObject reply = new() { ["success"] = true, ["id"] = id };
-        if (!existed && wanted != ProjectInstructionsScaffold.Blank && WorkspaceService.Resolve(session.User, id) is Workspace made)
+        if (created && wanted != ProjectInstructionsScaffold.Blank && WorkspaceService.Resolve(session.User, id) is Workspace made)
         {
             string written = ProjectInstructionsScaffold.Write(made, wanted, CodeModePromptService.SharedCodeSettings(), out string scaffoldError);
             if (written is null)
@@ -78,6 +76,11 @@ public static class WorkspaceEndpoints
         if (workspace is null)
         {
             return Task.FromResult(failure);
+        }
+        // Only the user's own folders: an admin-allowed folder is shared, and what is written there goes into every user's prompt for it.
+        if (!workspace.UserOwned)
+        {
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Instructions can be added only to one of your own workspaces, not a folder an admin allowed." });
         }
         string wanted = string.IsNullOrWhiteSpace(template) ? ProjectInstructionsScaffold.SwarmUI : template.Trim().ToLowerInvariant();
         string written = ProjectInstructionsScaffold.Write(workspace, wanted, CodeModePromptService.SharedCodeSettings(), out string error);

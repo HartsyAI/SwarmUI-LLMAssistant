@@ -49,6 +49,22 @@ public static class ProjectInstructionsService
         return sections.Count == 0 ? null : string.Join("\n\n", sections);
     }
 
+    /// <summary>Whether <see cref="Read"/> would find any instructions for the workspace, decided from the files alone (no text is read). A file that is
+    /// only whitespace counts here, where <see cref="Read"/> would find none; that is the one difference.</summary>
+    public static bool HasAny(Workspace workspace)
+        => FileNames.Any(name => HasFile(workspace, name)) || HasFile(workspace, LocalFileName);
+
+    /// <summary>Whether <paramref name="relativePath"/> is a file inside the workspace that <see cref="ReadOne"/> would open (not empty, not too large).</summary>
+    private static bool HasFile(Workspace workspace, string relativePath)
+    {
+        if (!PathSandbox.TryResolve(workspace.Root, relativePath, out string full, out _) || !File.Exists(full))
+        {
+            return false;
+        }
+        long length = new FileInfo(full).Length;
+        return length is > 0 and <= MaxFileBytes;
+    }
+
     /// <summary>One instructions file's text, trimmed, with its line endings normalized and cut to <see cref="MaxChars"/>; null when it is missing, empty,
     /// too large or outside the workspace.</summary>
     private static string ReadOne(Workspace workspace, string relativePath)

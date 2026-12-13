@@ -240,6 +240,27 @@ public sealed class CodeModePromptTests : IDisposable
         Assert.Contains("local rules", text);
     }
 
+    [Fact]
+    public void HasAnyAgreesWithReadOnWhatInstructionsAreThere()
+    {
+        Assert.False(ProjectInstructionsService.HasAny(_workspace));
+        Assert.Null(ProjectInstructionsService.Read(_workspace));
+        Put("AGENTS.md", "");
+        Assert.False(ProjectInstructionsService.HasAny(_workspace));
+        Assert.Null(ProjectInstructionsService.Read(_workspace));
+        Put("CLAUDE.md", "claude rules");
+        Assert.True(ProjectInstructionsService.HasAny(_workspace));
+        Assert.NotNull(ProjectInstructionsService.Read(_workspace));
+    }
+
+    [Fact]
+    public void HasAnyFindsTheLocalFileAlone()
+    {
+        Put(ProjectInstructionsService.LocalFileName, "local rules");
+        Assert.True(ProjectInstructionsService.HasAny(_workspace));
+        Assert.Contains("local rules", ProjectInstructionsService.Read(_workspace)!);
+    }
+
     // ---- starter instructions ----
 
     [Fact]
