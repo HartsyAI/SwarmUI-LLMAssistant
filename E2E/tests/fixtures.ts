@@ -315,8 +315,8 @@ export async function useEmbeddingModel(page: Page, model = 'mock-embed') {
  * Turns the built-in tools that are on off for the shared settings, for a spec whose window the tools' definitions (about 4,200 tokens) would fill. Returns
  * what was on, for `restoreTools`.
  */
-export async function switchOffBuiltInTools(page: Page): Promise<any[]> {
-    let on = ((await api(page, 'LLMAssistantGetTools')).tools as any[]).filter(t => t.enabled);
+export async function switchOffBuiltInTools(page: Page, keep: string[] = []): Promise<any[]> {
+    let on = ((await api(page, 'LLMAssistantGetTools')).tools as any[]).filter(t => t.enabled && !keep.includes(t.id));
     for (let tool of on) {
         await api(page, 'LLMAssistantSaveTool', { tool: { ...tool, enabled: false }, scope: 'shared' });
     }

@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen, switchOffBuiltInTools, restoreTools } from './fixtures';
+import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen, SESSION, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Sessions: chats the assistant starts and directs. They run in the background with no socket, nest under their parent in the chat list, and report back.
@@ -57,19 +57,6 @@ async function requestsFor(text: string): Promise<any[]> {
 
 const rows = (page: Page) => page.locator('#llma-thread-list .llma-thread-item');
 
-
-// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
-// with the built-in tools off; the ones that were on are turned back on afterwards.
-let builtInTools: any[] = [];
-
-test.beforeEach(async ({ llm }) => {
-    builtInTools = await switchOffBuiltInTools(llm);
-});
-
-test.afterEach(async ({ llm }) => {
-    await restoreTools(llm, builtInTools);
-});
-
 test('the assistant starts sessions: they nest under their chat, run in the background, and report back', async ({ llm }) => {
     await setScenarios([
         turn('run two jobs', [
@@ -106,33 +93,39 @@ test('the assistant starts sessions: they nest under their chat, run in the back
 });
 
 test('a session that finished is told to its chat as a saved session update, before the next message', async ({ llm }) => {
-    let parent = await newChat(llm);
-    await setScenarios([
-        { match: 'research-task', rounds: [{ text: 'Found: the answer is 42.' }] },
-        { match: 'what did it find', rounds: [{ text: 'It found 42.' }] },
-    ]);
-    let child = await start(llm, parent, 'Research', 'research-task');
-    await waitStatus(llm, child, 'done');
+    // The built-in tools would fill this file's 4,000-token window and trim the chat this test reads, so they are off here; the session tools stay on.
+    let builtIn = await switchOffBuiltInTools(llm, SESSION);
+    try {
+        let parent = await newChat(llm);
+        await setScenarios([
+            { match: 'research-task', rounds: [{ text: 'Found: the answer is 42.' }] },
+            { match: 'what did it find', rounds: [{ text: 'It found 42.' }] },
+        ]);
+        let child = await start(llm, parent, 'Research', 'research-task');
+        await waitStatus(llm, child, 'done');
 
-    await reopen(llm);
-    await llm.locator('#llma-thread-list .llma-thread-item[data-depth="0"]').click();
-    await clearRequests();
-    await send(llm, 'what did it find');
-    await expect(lastAssistant(llm)).toContainText('It found 42.');
+        await reopen(llm);
+        await llm.locator('#llma-thread-list .llma-thread-item[data-depth="0"]').click();
+        await clearRequests();
+        await send(llm, 'what did it find');
+        await expect(lastAssistant(llm)).toContainText('It found 42.');
 
-    // The model read the report with the conversation, ahead of what the user asked.
-    await expect.poll(async () => (await requestsFor('what did it find')).length).toBeGreaterThan(0);
-    let sent = (await requestsFor('what did it find'))[0];
-    let users = sent.messages.filter((m: any) => m.role == 'user').map((m: any) => JSON.stringify(m.content));
-    expect(users.length).toBeGreaterThanOrEqual(2);
-    expect(users[users.length - 2]).toContain('[Session update]');
-    expect(users[users.length - 2]).toContain('Found: the answer is 42.');
-    // It is part of the saved chat (given once) and the page shows it as a note, not as something typed.
-    let saved = await thread(llm, parent);
-    expect(saved.messages.filter((m: any) => m.kind == 'session_report' && m.sessionId == child)).toHaveLength(1);
-    expect(saved.sessionNotices).toBeUndefined();
-    await expect(llm.locator('.llma-session-update')).toContainText('Found: the answer is 42.');
-    await expect(llm.locator('.llma-session-update .llma-msg-actions')).toHaveCount(0);
+        // The model read the report with the conversation, ahead of what the user asked.
+        await expect.poll(async () => (await requestsFor('what did it find')).length).toBeGreaterThan(0);
+        let sent = (await requestsFor('what did it find'))[0];
+        let users = sent.messages.filter((m: any) => m.role == 'user').map((m: any) => JSON.stringify(m.content));
+        expect(users.length).toBeGreaterThanOrEqual(2);
+        expect(users[users.length - 2]).toContain('[Session update]');
+        expect(users[users.length - 2]).toContain('Found: the answer is 42.');
+        // It is part of the saved chat (given once) and the page shows it as a note, not as something typed.
+        let saved = await thread(llm, parent);
+        expect(saved.messages.filter((m: any) => m.kind == 'session_report' && m.sessionId == child)).toHaveLength(1);
+        expect(saved.sessionNotices).toBeUndefined();
+        await expect(llm.locator('.llma-session-update')).toContainText('Found: the answer is 42.');
+        await expect(llm.locator('.llma-session-update .llma-msg-actions')).toHaveCount(0);
+    } finally {
+        await restoreTools(llm, builtIn);
+    }
 });
 
 test('session_wait returns the report, and session_read shows how it is going', async ({ llm }) => {
