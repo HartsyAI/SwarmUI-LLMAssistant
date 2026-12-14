@@ -148,6 +148,20 @@ public class ContextFitTests
     }
 
     [Fact]
+    public void AResultTextCountsOnlyWhatTheReplayCarries()
+    {
+        // A call saved with the exact text the model was shown replays that text capped, like any result: the whole text is not counted.
+        ChatMessageData message = new()
+        {
+            Role = "assistant",
+            Content = "",
+            ToolCalls = [new JObject { ["id"] = "c1", ["name"] = "read", ["arguments"] = new JObject(), ["result"] = new JObject { ["success"] = true }, ["resultText"] = new string('r', 5000) }],
+        };
+        int tokens = TurnSetupService.MessageTokens(message, 1000);
+        Assert.True(tokens < 300, $"expected about {(1000 + 14 + 30) / 4} tokens, got {tokens}");
+    }
+
+    [Fact]
     public void AToolResultReplaysOnlyUpToTheProfilesCap()
     {
         JObject call = new() { ["id"] = "c1", ["name"] = "read", ["arguments"] = new JObject(), ["result"] = new string('r', 2000) };

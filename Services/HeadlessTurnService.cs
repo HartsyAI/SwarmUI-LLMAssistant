@@ -263,9 +263,13 @@ public static class HeadlessTurnService
         TurnScope scope = TurnScope.Begin(session, threadId, thread);
         // A caller that goes away (closes the request) stops the reply; so does Stop.
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(scope.Cts.Token, ct);
+        // There is no socket to send the turn's notices to, so they are collected and returned with the reply (the "compacting" start marker is a
+        // progress spinner for a socket; its outcome arrives as "compaction" or "compactionFailed" and is what a caller needs).
+        List<JObject> notices = [];
         try
         {
-            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, options, null, linked.Token, approvalMode: approvalMode, unattended: true);
+            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, options,
+                frame => { if (frame["compacting"] is null) notices.Add(frame); return Task.CompletedTask; }, linked.Token, approvalMode: approvalMode, unattended: true);
             if (prepared is null)
             {
                 scope.MarkIdle();
@@ -302,6 +306,11 @@ public static class HeadlessTurnService
             if (outcome.Usage is { Any: true })
             {
                 reply["usage"] = outcome.Usage.ToJson();
+            }
+            if (notices.Count > 0)
+            {
+                // What context control did on the way: pruned old results, summarized, or left the oldest messages out of the request.
+                reply["notices"] = new JArray(notices);
             }
             if (created)
             {
