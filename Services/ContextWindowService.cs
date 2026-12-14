@@ -28,7 +28,4 @@ public static class ContextWindowService
     /// stored (which counts a little more than the engine sends, so an estimate runs high rather than low). A model reads them as part of its prompt.</summary>
     public static long ToolDefinitionChars(IEnumerable<JObject> tools)
         => (tools ?? []).Sum(tool => (long)(tool?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 0));
-
-    /// <summary>A token count for the definitions of the offered tools, from their length alone (see <see cref="EstimateTokens"/>).</summary>
-    public static int EstimateToolTokens(IEnumerable<JObject> tools) => (int)((ToolDefinitionChars(tools) + 3) / 4);
 }

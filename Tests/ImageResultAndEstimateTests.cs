@@ -135,9 +135,6 @@ public sealed class ImageResultAndEstimateTests
         long one = Tool("alpha", new string('d', 400)).ToString(Newtonsoft.Json.Formatting.None).Length;
         Assert.Equal(one, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400))]));
         Assert.Equal(one * 2, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400)), Tool("bravo", new string('d', 400))]));
-        Assert.Equal((one + 3) / 4, ContextWindowService.EstimateToolTokens([Tool("alpha", new string('d', 400))]));
-        Assert.Equal(0, ContextWindowService.EstimateToolTokens([]));
-        Assert.Equal(0, ContextWindowService.EstimateToolTokens(null));
     }
 
     private static JObject Chat(int messages, string content = "Short.")

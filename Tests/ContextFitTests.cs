@@ -106,6 +106,23 @@ public class ContextFitTests
     }
 
     [Fact]
+    public void ARoundsMessageCountsItsProseOnce()
+    {
+        // The request replays each round's text, and the content is those texts joined; the rounds' JSON is not sent, so it is not counted.
+        ChatMessageData message = new()
+        {
+            Role = "assistant",
+            Content = new string('x', 100) + new string('y', 100),
+            Rounds =
+            [
+                new JObject { ["text"] = new string('x', 100), ["toolCallIds"] = new JArray() },
+                new JObject { ["text"] = new string('y', 100), ["toolCallIds"] = new JArray() },
+            ],
+        };
+        Assert.Equal(50, TurnSetupService.MessageTokens(message, 1000));
+    }
+
+    [Fact]
     public void WhenTheFixedPartsFillTheWindowOnlyTheNewestMessageIsSent()
     {
         // The instructions and tools alone (1000 tokens) fill this window, so no history fits. The smallest request is the newest message beside them, so

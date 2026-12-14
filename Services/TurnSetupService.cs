@@ -214,10 +214,23 @@ public static class TurnSetupService
         return kept;
     }
 
-    /// <summary>An estimate of the tokens one message takes in a request: its text, its calls (each result cut to <paramref name="toolReplayChars"/>, as a replay cuts it) and its rounds.</summary>
+    /// <summary>An estimate of the tokens one message takes in a request, as <see cref="ExtendedLLMInput.CreateFromHistory"/> replays it: its text (each round's
+    /// text when it has rounds, since those replace the message's text in a request, otherwise its content), its calls (each result cut to
+    /// <paramref name="toolReplayChars"/>, as a replay cuts it).</summary>
     internal static int MessageTokens(ChatMessageData message, int toolReplayChars, double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar)
     {
-        long chars = message.Content?.Length ?? 0;
+        long chars = 0;
+        if (message.Rounds is { Count: > 0 } rounds)
+        {
+            foreach (JObject round in rounds)
+            {
+                chars += round["text"]?.ToString().Length ?? 0;
+            }
+        }
+        else
+        {
+            chars += message.Content?.Length ?? 0;
+        }
         foreach (JObject call in message.ToolCalls ?? [])
         {
             chars += call.Properties().Where(p => p.Name != "result").Sum(p => (long)p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
@@ -225,10 +238,6 @@ public static class TurnSetupService
             {
                 chars += Math.Min(result.ToString(Newtonsoft.Json.Formatting.None).Length, toolReplayChars);
             }
-        }
-        foreach (JObject round in message.Rounds ?? [])
-        {
-            chars += round.ToString(Newtonsoft.Json.Formatting.None).Length;
         }
         return (int)Math.Ceiling(chars * tokensPerChar);
     }

@@ -63,7 +63,8 @@ const heard = (page: Page): Promise<string[]> => page.evaluate(() => (window as 
 
 /** Prices the mock model, with a daily budget that one reply passes: the figures, the warning and their popovers all show. */
 async function priceReplies(page: Page) {
-    let saved = await api(page, 'LLMAssistantSaveUsageSettings', { currency: 'USD', prices: { 'mock-model': { input: 2, output: 10 } }, budget: { enabled: true, daily: 0.001, weekly: 0 } });
+    // A small daily limit: the mock's prompts are short now that the tools are off for this file, and a few replies must still reach it.
+    let saved = await api(page, 'LLMAssistantSaveUsageSettings', { currency: 'USD', prices: { 'mock-model': { input: 2, output: 10 } }, budget: { enabled: true, daily: 0.00001, weekly: 0 } });
     expect(saved.success, JSON.stringify(saved)).toBe(true);
 }
 
