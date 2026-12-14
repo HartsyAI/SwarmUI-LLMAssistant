@@ -15,7 +15,7 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="ToolReplayChars">How many characters of a tool result a later request replays.</param>
 /// <param name="MemoryBudgetChars">How many characters of long-term memory notes a turn's prompt may carry.</param>
 public sealed record ModelContextProfile(bool AutoCompact, double CompactThreshold, int KeepRecentMessages, int SummaryMaxTokens,
-    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedToolResultChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars)
+    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedResultTextChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars)
 {
     /// <summary>The profile with nothing set: what every model had before per-model settings existed.</summary>
     public static ModelContextProfile Defaults { get; } = new(true, CompactionPlanner.DefaultThreshold, CompactionPlanner.KeepRecentMessages, CompactionService.SummaryMaxTokens);

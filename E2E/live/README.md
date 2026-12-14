@@ -43,6 +43,7 @@ One scenario: add its file name, as in `npm run test:live -- 40-stop`. The repor
 | `70-rewrite` | A prompt rewrite with no model named (what automatic rewriting does) and with the chat model named |
 | `80-knowledge` | Knowledge search matches by meaning (only with an embedding model) |
 | `90-image` | An image made through the assistant in Ask mode, with automatic rewriting on for the chat; the file is not a flat frame |
+| `95-coding-agent` | The chat model as a coding assistant, one test per step: listed, loaded by a streamed reply, thinking apart from the answer, a task of two or more tool calls (the code tools when they are on, else `swarm_docs`), a ~20k-token pasted file and (5b) two follow-up turns of it, one with a tool round, that must reach their first output within 10% of the first turn's time (skipped when the engine reuses nothing, unless `LLMA_LIVE_EXPECT_PREFIX_REUSE=1`), an image question, Stop, a clean new chat, unload. Each step notes its time to the first text and tokens per second. The Qwen4 runbook is [docs/QWEN4-E2E.md](../../docs/QWEN4-E2E.md) |
 
 A scenario whose needs are not met is **skipped with the reason**: nothing configured, a tool your assistant is not given, no free memory, a cap reached.
 
@@ -56,6 +57,8 @@ All are environment variables. **None holds a key or password**, and a SwarmUI t
 | `LLMA_LIVE_MODEL` | *(required)* | Chat model id, as the extension lists it |
 | `LLMA_LIVE_IMAGE_MODEL` | | Image model name, exactly as SwarmUI lists it. Without it no image is made |
 | `LLMA_LIVE_EMBED_MODEL` | | Embedding model. The knowledge library must already be set to it (Settings > Knowledge) |
+| `LLMA_LIVE_EXPECT_ENGINE` | | Text the local engine's listed version must contain (a version or an engine commit), for a run pinned to one build |
+| `LLMA_LIVE_EXPECT_PREFIX_REUSE` | | `1` makes `95-coding-agent` 5b fail, rather than skip, when follow-up turns are not much faster than the first |
 | `LLMA_LIVE_TRUSTED_BACKENDS` | | Backend ids (comma separated) you vouch are local; see below |
 | `LLMA_LIVE_MAX_REQUESTS` | `40` | Most model requests in a run |
 | `LLMA_LIVE_MAX_TOKENS` | `120000` | Most tokens in a run (reported counts, else estimates) |

@@ -125,6 +125,9 @@ public interface IToolTurnSink
 /// <see cref="ToolLoop"/>, forwards events to a sink and saves the reply. A turn with no tools is a single round with the same events.</summary>
 public static class ToolTurnRunner
 {
+    /// <summary>The key of a saved tool call's exact result text, as the model read it.</summary>
+    public const string ToolResultTextKey = "resultText";
+
     /// <summary>Tool markup a model may still write as text; stripped from the saved reply's <c>content</c>.</summary>
     private static readonly Regex ToolTagRegex = new(@"<tool_call>[\s\S]*?</tool_call>|<tool_result\b[^>]*>[\s\S]*?</tool_result>", RegexOptions.Compiled);
 
@@ -229,6 +232,9 @@ public static class ToolTurnRunner
                         foreach (JObject entry in toolEvents.OfType<JObject>().Where(e => e["id"]?.ToString() == done.Id))
                         {
                             entry["result"] = result;
+                            // The exact text the model was given, which later turns replay byte for byte (see ExtendedLLMInput.ReplayedResultText): re-serializing the
+                            // parsed object can change it (dates, number forms, escapes), and any change ends the engine's reusable prefix there.
+                            entry[ToolResultTextKey] = chunk.Text ?? "";
                         }
                         await sink.ToolResult(new JObject { ["id"] = done.Id, ["name"] = done.Name, ["result"] = result });
                         pendingIteration = true;

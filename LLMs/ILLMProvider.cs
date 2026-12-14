@@ -32,6 +32,11 @@ public interface ILLMProvider
     /// model will answer (to choose model-specific prompting) do so without guessing.</summary>
     string DefaultModelId => null;
 
+    /// <summary>Whether a chat's title is asked of this provider's model after the first reply (true, the default), or taken from the user's first message with no
+    /// model call. A local engine that keeps one conversation's state per model answers false by default: a title request in between makes the chat's next turn
+    /// prefill everything again.</summary>
+    bool TitlesFromModel => true;
+
     /// <summary>Lists the models <paramref name="session"/>'s user can reach. The default ignores the session.</summary>
     Task<List<LLMModelInfo>> ListModelsFor(Session session, CancellationToken ct = default) => ListModels(ct);
 

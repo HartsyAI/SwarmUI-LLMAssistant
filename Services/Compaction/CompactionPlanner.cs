@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.Services.Documents;
 using Newtonsoft.Json.Linq;
 
@@ -187,30 +188,30 @@ public static class CompactionPlanner
     private static long EstimateDocuments(IEnumerable<JObject> messages, int documentBudget)
         => (Math.Min(messages.Sum(ChatDocuments.ReferencedCost), Math.Max(0, documentBudget)) + 3) / 4;
 
-    /// <summary>An estimate of the tokens of one saved message as a later request carries it: its text and its calls, with each call's result cut as the replay cuts it
-    /// (<paramref name="toolReplayChars"/>, the profile's cap; the default when not given). This is what summarizing the message takes out of a request.</summary>
-    public static int EstimateReplayedMessage(JObject message, int toolReplayChars = ToolConstants.MaxReplayedToolResultChars)
+    /// <summary>An estimate of the tokens of one saved message as a later request carries it: its text and its calls, with each call's result replayed
+    /// as <see cref="ExtendedLLMInput.ReplayedResultText"/> replays it under the profile's cap (<paramref name="toolReplayChars"/>). This is what summarizing the message takes out of a request.</summary>
+    public static int EstimateReplayedMessage(JObject message, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
         long chars = message["content"]?.ToString().Length ?? 0;
         foreach (JObject call in (message["toolCalls"] as JArray)?.OfType<JObject>() ?? [])
         {
-            chars += call.Properties().Where(p => p.Name != "result").Sum(p => p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
-            if (call["result"] is { Type: not JTokenType.Null } result)
-            {
-                int length = result.Type == JTokenType.String ? result.ToString().Length : result.ToString(Newtonsoft.Json.Formatting.None).Length;
-                chars += Math.Min(length, toolReplayChars);
-            }
+            chars += call.Properties().Where(p => p.Name is not ("result" or "resultText")).Sum(p => p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
+            chars += ExtendedLLMInput.ReplayedResultChars(call, toolReplayChars);
         }
         return (int)((chars + 3) / 4);
     }
 
-    /// <summary>An estimate of one saved message's tokens: its text, plus the calls it made and what they returned.</summary>
+    /// <summary>An estimate of one saved message's tokens: its text, plus the calls it made and what they returned, as a later request replays them.</summary>
     public static int EstimateMessage(JObject message)
     {
         int chars = message["content"]?.ToString().Length ?? 0;
         if (message["toolCalls"] is JArray calls)
         {
-            chars += calls.Sum(c => c.ToString(Newtonsoft.Json.Formatting.None).Length);
+            foreach (JObject call in calls.OfType<JObject>())
+            {
+                chars += call.Properties().Where(p => p.Name is not ("result" or "resultText")).Sum(p => p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
+                chars += ExtendedLLMInput.ReplayedResultChars(call);
+            }
         }
         return (int)Math.Ceiling(chars / 4.0);
     }

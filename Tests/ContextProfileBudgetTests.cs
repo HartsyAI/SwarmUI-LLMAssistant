@@ -14,7 +14,7 @@ public class ContextProfileBudgetTests
     {
         ModelContextProfile profile = ContextProfileService.Resolve("any", new JObject());
         Assert.Equal(0, profile.ReserveOutputTokens);
-        Assert.Equal(ToolConstants.MaxReplayedToolResultChars, profile.ToolReplayChars);
+        Assert.Equal(ToolConstants.MaxReplayedResultTextChars, profile.ToolReplayChars);
         Assert.Equal(MemoryRecall.PromptBudgetChars, profile.MemoryBudgetChars);
     }
 
@@ -24,7 +24,7 @@ public class ContextProfileBudgetTests
         JObject settings = new() { [ContextProfileService.ModelsKey] = new JObject { ["small"] = new JObject { ["reserveOutputTokens"] = 1024, ["toolReplayChars"] = 1500, ["memoryBudgetChars"] = 2000 } } };
         ModelContextProfile small = ContextProfileService.Resolve("small", settings);
         Assert.Equal((1024, 1500, 2000), (small.ReserveOutputTokens, small.ToolReplayChars, small.MemoryBudgetChars));
-        Assert.Equal(ToolConstants.MaxReplayedToolResultChars, ContextProfileService.Resolve("other", settings).ToolReplayChars);
+        Assert.Equal(ToolConstants.MaxReplayedResultTextChars, ContextProfileService.Resolve("other", settings).ToolReplayChars);
 
         JObject thread = new() { [ContextProfileService.ThreadKey] = new JObject { ["memoryBudgetChars"] = 9000 } };
         ModelContextProfile chat = ContextProfileService.Resolve("small", settings, thread);

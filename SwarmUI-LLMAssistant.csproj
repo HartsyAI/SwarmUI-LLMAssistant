@@ -8,6 +8,12 @@
     <!-- The engine version floats (see the HartsyInference references below); a floating version must never resolve to a
          locally packed build from another feed, so this project restores from nuget.org alone. -->
     <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
+    <!-- A pinned engine, for a run that must use one named build (docs/QWEN4-E2E.md, "Which engine"): HartsyInferenceVersion is the
+         exact version in brackets, e.g. [0.0.0-e2e.77cfbe2], and HartsyInferenceFeed the folder `dotnet pack` wrote it to. Both are
+         ordinary MSBuild properties, so environment variables of the same names set them for the build SwarmUI runs at startup.
+         Unset, the engine floats to the newest on nuget.org, as before; a feed is only ever read with an exact version. -->
+    <HartsyInferenceVersion Condition="'$(HartsyInferenceVersion)' == ''">*-*</HartsyInferenceVersion>
+    <RestoreSources Condition="'$(HartsyInferenceFeed)' != '' and $(HartsyInferenceVersion.StartsWith('['))">$(HartsyInferenceFeed);https://api.nuget.org/v3/index.json</RestoreSources>
   </PropertyGroup>
 
   <Import Project="../../SwarmUI.extension.props" />
@@ -54,7 +60,7 @@
          this extension at startup, and RestoreNoHttpCache makes each restore ask nuget.org again. RestoreSources keeps that
          lookup on nuget.org, so a developer's local feed of alpha.N-local.M packs, which NuGet ranks above the published
          alpha.N, is never picked up (that is what broke every extension build on 2026-10-07 under the old floating alpha.*). -->
-    <PackageReference Include="HartsyInference" Version="*-*" />
+    <PackageReference Include="HartsyInference" Version="$(HartsyInferenceVersion)" />
   </ItemGroup>
 
   <!-- LOCAL ENGINE DEBUGGING (dotnet build -p:UseLocalHartsy=true): the engine references come from HartsyLocal.props,
