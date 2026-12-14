@@ -24,9 +24,10 @@ public static class ContextWindowService
     /// ask a tokenizer. Counts the text as it would be sent, so it is a little low for code and a little high for prose.</summary>
     public static int EstimateTokens(string text) => string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(text.Length / 4.0);
 
-    /// <summary>How many characters the definitions of the offered tools hold (each one's name, description and parameter schema, as a provider is given them). A model reads them as part of its prompt.</summary>
+    /// <summary>How many characters the definitions of the offered tools hold, as a request carries them: each tool's whole JSON definition, as it is
+    /// stored (which counts a little more than the engine sends, so an estimate runs high rather than low). A model reads them as part of its prompt.</summary>
     public static long ToolDefinitionChars(IEnumerable<JObject> tools)
-        => LLMMessageMapping.ToEngineTools(tools).Sum(tool => (long)(tool.Name.Length + tool.Description.Length + tool.JsonSchema.Length));
+        => (tools ?? []).Sum(tool => (long)(tool?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 0));
 
     /// <summary>A token count for the definitions of the offered tools, from their length alone (see <see cref="EstimateTokens"/>).</summary>
     public static int EstimateToolTokens(IEnumerable<JObject> tools) => (int)((ToolDefinitionChars(tools) + 3) / 4);

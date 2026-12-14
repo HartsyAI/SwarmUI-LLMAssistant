@@ -234,6 +234,33 @@ public class ExtendedLLMInput
         return Cut(resultText, Math.Min(toolReplayChars, ToolConstants.MaxReplayedToolResultChars));
     }
 
+    /// <summary>The characters a request with these instructions, messages and tool definitions carries: what <see cref="Services.Context.TokenCalibrationService"/>
+    /// measures a model's tokens against. <paramref name="extra"/> adds messages a round appends to the input.</summary>
+    internal long SentChars(IEnumerable<LLMMessage> extra = null)
+    {
+        long chars = SystemPrompt?.Length ?? 0;
+        foreach (LLMMessage message in Messages.Concat(extra ?? []))
+        {
+            chars += CharsOf(message);
+        }
+        foreach (JObject tool in Tools ?? [])
+        {
+            chars += tool.ToString(Newtonsoft.Json.Formatting.None).Length;
+        }
+        return chars;
+    }
+
+    /// <summary>The characters one message adds to a request: its text and its calls.</summary>
+    private static long CharsOf(LLMMessage message)
+    {
+        long chars = (message.Content?.Length ?? 0) + (message.ToolCallId?.Length ?? 0) + (message.Name?.Length ?? 0);
+        foreach (JObject call in message.ToolCalls ?? [])
+        {
+            chars += call.ToString(Newtonsoft.Json.Formatting.None).Length;
+        }
+        return chars;
+    }
+
     /// <summary>The characters <see cref="ReplayedResultText"/> produces for <paramref name="call"/>, without building the string: the
     /// context estimates (<see cref="Services.Compaction.CompactionPlanner"/>) count what a later request really carries.</summary>
     internal static int ReplayedResultChars(JObject call, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)

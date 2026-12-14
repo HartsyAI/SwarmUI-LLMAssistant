@@ -132,7 +132,7 @@ public sealed class ImageResultAndEstimateTests
     [Fact]
     public void ToolDefinitionsAreCountedAsAProviderIsGivenThem()
     {
-        long one = "alpha".Length + 400 + "{\"type\":\"object\"}".Length;
+        long one = Tool("alpha", new string('d', 400)).ToString(Newtonsoft.Json.Formatting.None).Length;
         Assert.Equal(one, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400))]));
         Assert.Equal(one * 2, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400)), Tool("bravo", new string('d', 400))]));
         Assert.Equal((one + 3) / 4, ContextWindowService.EstimateToolTokens([Tool("alpha", new string('d', 400))]));

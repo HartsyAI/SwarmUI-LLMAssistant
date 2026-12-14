@@ -142,8 +142,21 @@ class LLMAContext {
             this.updateBar();
             return true;
         }
+        if (data.pruned) {
+            llmaShowToast(translate('Shortened old tool results to make room. The model can run them again if it needs them.'), 'info');
+            return true;
+        }
         if (data.compactionFailed) {
-            llmaShowToast(`${translate('Could not shorten the chat, so it was sent in full')}: ${data.compactionFailed}`, 'error');
+            llmaShowToast(`${translate('Could not summarize the chat')}: ${data.compactionFailed}`, 'error');
+            return true;
+        }
+        if (data.windowTooSmall) {
+            const { window: limit, fixedTokens } = data.windowTooSmall;
+            llmaShowToast(`${translate('The instructions and tools need about')} ${fixedTokens} ${translate('tokens, more than this model\'s window of')} ${limit}. ${translate('Turn tools off for this chat or raise the Context Window setting.')}`, 'error');
+            return true;
+        }
+        if (data.contextTrimmed) {
+            llmaShowToast(translate('The oldest messages were left out of this reply to fit the model\'s context window. The chat keeps them.'), 'warning');
             return true;
         }
         return false;
