@@ -337,19 +337,6 @@ for (let theme of ['modern_dark', 'modern_light']) {
     });
 }
 
-
-// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
-// with the built-in tools off; the ones that were on are turned back on afterwards.
-let builtInTools: any[] = [];
-
-test.beforeEach(async ({ llm }) => {
-    builtInTools = await switchOffBuiltInTools(llm);
-});
-
-test.afterEach(async ({ llm }) => {
-    await restoreTools(llm, builtInTools);
-});
-
 test('arrow keys move between messages, Enter reaches the actions, and Escape goes back', async ({ llm }) => {
     await setScenarios([{ match: 'one', rounds: [{ text: 'reply one' }] }, { match: 'two', rounds: [{ text: 'reply two' }] }]);
     await send(llm, 'one');
@@ -603,6 +590,8 @@ test('opening a popover of choices from the keyboard focuses the chosen one', as
 
 test('usage figures work from the keyboard, and their popover gives focus back', async ({ llm }) => {
     await priceReplies(llm);
+    // The built-in tools would fill this file's 4,000-token window and trim the chat, so they are off for this test.
+    let builtInTools = await switchOffBuiltInTools(llm);
     try {
         await pricedExchange(llm, 'count one');
         await pricedExchange(llm, 'count two');
@@ -652,6 +641,7 @@ test('usage figures work from the keyboard, and their popover gives focus back',
     }
     finally {
         await clearPrices(llm);
+        await restoreTools(llm, builtInTools);
     }
 });
 
