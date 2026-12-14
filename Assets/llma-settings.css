@@ -540,3 +540,8 @@ input[type="color"]#llma-asst-color {
 /* Bootstrap's list-group and text-muted colours do not follow every SwarmUI theme; the theme's own text colours do. */
 #llma-settings-memory .list-group-item { color: var(--text); }
 #llma-settings-memory .text-muted { color: var(--text-soft) !important; }
+
+/* ── Models tab: the per-model context profile editor (context-ui.js) ── */
+#llma-model-profiles .llma-profile-field[type="number"] { width: 110px; flex-shrink: 0; }
+#llma-model-profiles .llma-profile-field[type="checkbox"] { flex-shrink: 0; }
+#llma-model-profiles .llma-profile-source { flex-shrink: 0; min-width: 64px; text-align: center; }

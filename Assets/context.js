@@ -208,3 +208,10 @@ class LLMAContext {
 }
 
 llmaContext = new LLMAContext();
+
+// Clicking the context bar opens the context inspector (budget, summaries, working memory; context-ui.js).
+document.getElementById('llma-ctx-open')?.addEventListener('click', () => {
+    if (typeof llmaContextUI != 'undefined') {
+        llmaContextUI.openInspector();
+    }
+});

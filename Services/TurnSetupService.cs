@@ -24,7 +24,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="ApprovalMode">The approval mode this reply really runs under: the requested one, made stricter for a model that cannot call tools (see <see cref="ApprovalPolicy.ForModel"/>). Every caller passes this on, never the requested mode.</param>
 /// <param name="HistoryOverflowMessages">How many of the oldest messages would not fit the window beside the reply's reserve and the fixed parts of the request.
 /// They are still sent: trimming them is a later step, with a notice (see <see cref="TurnSetupService.FitHistory"/>).</param>
-public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0);
+/// <param name="Budget">What the request's window is spent on, slice by slice (see <see cref="ContextBudget"/>), for the dry run's report and the context inspector. Null only when there is no request.</param>
+public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0, JObject Budget = null);
 
 /// <summary>Builds the request for one reply in a chat: the instructions, the tools, the history and the parameters. One builder for a reply on a chat socket and for a
 /// session working in the background, so the two never differ in what a model is told or offered (skills, code tools, project instructions, summaries).</summary>
@@ -84,8 +85,10 @@ public static class TurnSetupService
         // A chat with a code tool also follows the workspace's own AGENTS.md (or CLAUDE.md).
         systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
         // The chat's working memory goes last, verbatim, and is never summarized (see WorkingMemoryService). It is read again after a compaction, which may update it.
+        // The section is kept: the budget reports it as its own slice, apart from the instructions around it.
         string basePrompt = systemPrompt;
-        systemPrompt = WorkingMemoryService.Append(basePrompt, session.User, thread);
+        string memorySection = WorkingMemoryService.Section(session.User, thread);
+        systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
         // A conversation near the model's window is summarized first, so this request fits. The tools' definitions take room in it too.
         List<JObject> offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId);
         // Everything here is sized at this model's measured rate for its text (see TokenCalibrationService), so the trigger and the fit agree.
@@ -99,16 +102,20 @@ public static class TurnSetupService
         else
         {
             thread = await ChatEndpoints.AutoCompactIfDueAsync(notify, session, threadId, thread, model, modelInfo, settings, systemPrompt, ct, toolTokens);
-            systemPrompt = WorkingMemoryService.Append(basePrompt, session.User, thread);
+            memorySection = WorkingMemoryService.Section(session.User, thread);
+            systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
         }
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
         int window = ContextWindowService.Resolve(modelInfo, settings);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
+        // Each message's size before any trim, for the budget's recent/older split.
+        List<long> fullSizes = history.Select(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar)).ToList();
         long fixedTokens = CompactionPlanner.Tokens(systemPrompt, tokensPerChar) + toolTokens;
         // The allocator says how many of the oldest messages would not fit beside the reply's reserve and the fixed parts.
-        List<ChatMessageData> fitted = FitHistory(history, LeadsWithSummary(thread), window, profile, fixedTokens, tokensPerChar);
+        bool leadsWithSummary = LeadsWithSummary(thread);
+        List<ChatMessageData> fitted = FitHistory(history, leadsWithSummary, window, profile, fixedTokens, tokensPerChar);
         int historyOverflow = history.Count - fitted.Count;
         // The smallest request that can be sent is the instructions, the tools, the reserve and the newest message. When even that overflows, no trimming makes
         // this reply fit: it is said plainly rather than sent silently over.
@@ -130,6 +137,8 @@ public static class TurnSetupService
         // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
+        bool sentTrimmed = historyOverflow > 0 && profile.AutoCompact;
+        JObject budget = BuildBudget(window, profile, tokensPerChar, fixedTokens, toolTokens, memorySection, fullSizes, leadsWithSummary ? 1 : 0, fitted.Count - (leadsWithSummary ? 1 : 0), history, sentTrimmed, historyOverflow, wouldCompact);
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
@@ -137,7 +146,49 @@ public static class TurnSetupService
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
-        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow);
+        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);
+    }
+
+    /// <summary>The request's window spent slice by slice, for the dry run and the context inspector: the reply's reserve, the instructions (which include the
+    /// skills index, project instructions and memory notes, since they share the prompt text), the tools' definitions, the working memory (measured on its own),
+    /// the newest messages kept, and the older history a summary or the trim stands in for. Sizes are estimates at the model's calibrated rate.</summary>
+    private static JObject BuildBudget(int window, ModelContextProfile profile, double tokensPerChar, long fixedTokens, int toolTokens, string memorySection,
+        List<long> fullSizes, int front, int keptBody, List<ChatMessageData> sent, bool trimmed, int historyOverflow, bool wouldCompact)
+    {
+        long promptTokens = fixedTokens - toolTokens;
+        long memoryTokens = CompactionPlanner.Tokens(memorySection, tokensPerChar);
+        long instructionsTokens = Math.Max(0, promptTokens - memoryTokens);
+        long summaryTokens = front == 1 && fullSizes.Count > 0 ? fullSizes[0] : 0;
+        List<long> body = fullSizes.Skip(front).ToList();
+        // What the older history asks for is the summary plus every message the keep-recent rule drops; what it gets is the summary, plus those
+        // messages when they are still sent (no trim, or trimming is off for this chat).
+        keptBody = Math.Clamp(keptBody, 0, body.Count);
+        long droppedTokens = body.Count > keptBody ? body.Take(body.Count - keptBody).Sum() : 0;
+        long olderWanted = summaryTokens + droppedTokens;
+        long olderGranted = summaryTokens + (trimmed ? 0 : droppedTokens);
+        long recentWanted = body.Count > 0 ? body.Skip(body.Count - keptBody).Sum() : 0;
+        long sentHistory = sent.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar));
+        long estimated = instructionsTokens + toolTokens + memoryTokens + profile.ReserveOutputTokens + sentHistory;
+        JArray Slice(string name, long wanted, long granted) => [new JObject { ["name"] = name, ["wanted"] = wanted, ["granted"] = granted }];
+        return new JObject
+        {
+            ["window"] = window,
+            ["tokensPerChar"] = Math.Round(tokensPerChar, 4),
+            ["estimatedTokens"] = estimated,
+            ["fits"] = window > 0 && estimated < window,
+            ["wouldCompact"] = wouldCompact,
+            ["historyTrimmed"] = trimmed,
+            ["historyOverflow"] = historyOverflow,
+            ["slices"] = new JArray
+            {
+                Slice("reservedOutput", profile.ReserveOutputTokens, profile.ReserveOutputTokens),
+                Slice("instructions", instructionsTokens, instructionsTokens),
+                Slice("toolDefinitions", toolTokens, toolTokens),
+                Slice("workingMemory", memoryTokens, memoryTokens),
+                Slice("recentTurns", recentWanted, recentWanted),
+                Slice("olderHistory", olderWanted, olderGranted),
+            },
+        };
     }
 
     /// <summary>Whether the history a request would send starts with a summary that stands in for the messages before it.</summary>

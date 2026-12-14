@@ -46,6 +46,10 @@ class LLMAMessageActions {
             add('regen', 'Regenerate', () => llmaRegenerateMessage(msgId), true).classList.add('llma-msg-regen');
         }
         add('fork', 'Branch from here', () => llmaForkFromMessage(msgId), true);
+        // Pin keeps the message's text in the chat's working memory, which survives compaction (context-ui.js).
+        if (typeof llmaContextUI != 'undefined') {
+            add('pin', 'Pin to working memory', () => llmaContextUI.togglePin(msgId));
+        }
         if (role == 'assistant') {
             add('prompt', 'Use as Prompt', () => {
                 let msg = this.node(msgId);
