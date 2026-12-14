@@ -89,6 +89,30 @@ public static class ContextBudget
         return new BudgetResult(window, total, total < window, false, results);
     }
 
+    /// <summary>How many of the newest messages fit in <paramref name="budget"/> tokens, given each message's size, oldest first. The newest
+    /// <paramref name="mustKeep"/> messages are kept whatever they cost; older ones are kept while the total still fits, and the first one that does not
+    /// fit ends the count, so a trimmed history is always a contiguous run of the newest messages. Returns the count to keep from the end.</summary>
+    public static int KeepNewest(IReadOnlyList<long> sizes, long budget, int mustKeep)
+    {
+        int count = Math.Min(Math.Max(0, mustKeep), sizes.Count);
+        long used = 0;
+        for (int i = sizes.Count - count; i < sizes.Count; i++)
+        {
+            used += Math.Max(0, sizes[i]);
+        }
+        for (int i = sizes.Count - count - 1; i >= 0; i--)
+        {
+            long next = used + Math.Max(0, sizes[i]);
+            if (next > budget)
+            {
+                break;
+            }
+            used = next;
+            count++;
+        }
+        return count;
+    }
+
     /// <summary>Whether a fixed part of the prompt (instructions and tools) leaves room in the window, so that a summary of the conversation could make
     /// the request fit. Same rule as the allocator: strictly under the window, and an unknown window never fits.</summary>
     public static bool FixedFits(long window, long fixedTokens) => window > 0 && fixedTokens < window;

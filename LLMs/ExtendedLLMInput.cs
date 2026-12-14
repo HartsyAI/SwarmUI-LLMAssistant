@@ -107,7 +107,7 @@ public class ExtendedLLMInput
     }
 
     /// <summary>Creates an ExtendedLLMInput from a full conversation history. A file a message names under the output folder is read only where <paramref name="user"/> may view it.</summary>
-    public static ExtendedLLMInput CreateFromHistory(List<ChatMessageData> messages, string systemPrompt = null, string model = null, User user = null)
+    public static ExtendedLLMInput CreateFromHistory(List<ChatMessageData> messages, string systemPrompt = null, string model = null, User user = null, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
         ExtendedLLMInput input = new()
         {
@@ -129,7 +129,7 @@ public class ExtendedLLMInput
             };
             if (llmRole == LLMRoles.Assistant && (msg.Rounds is { Count: > 0 } || msg.ToolCalls is { Count: > 0 }))
             {
-                AddToolTurns(input, msg);
+                AddToolTurns(input, msg, toolReplayChars);
                 continue;
             }
             input.Messages.Add(new LLMMessage()
@@ -148,10 +148,10 @@ public class ExtendedLLMInput
 
     /// <summary>Replays a saved assistant turn that made tool calls, in the order it happened. A reply saved with its
     /// <see cref="ChatMessageData.Rounds"/> replays round by round: each round's prose, its calls, then their results. A reply
-    /// saved without rounds replays all its calls as one turn, then its prose. Each result is replayed as the exact text the model read
-    /// when the call saved it (cut to <see cref="ToolConstants.MaxReplayedResultTextChars"/>), and cut to
-    /// <see cref="ToolConstants.MaxReplayedToolResultChars"/> when it only has the parsed result, with a stand-in when none was recorded.</summary>
-    private static void AddToolTurns(ExtendedLLMInput input, ChatMessageData msg)
+    /// saved without rounds replays all its calls as one turn, then its prose. Each result is replayed as the exact text the model read when the call
+    /// saved it, cut to <paramref name="toolReplayChars"/> (the profile's cap; <see cref="ToolConstants.MaxReplayedResultTextChars"/> by default). A result
+    /// that only has its parsed value is cut to the smaller of that cap and <see cref="ToolConstants.MaxReplayedToolResultChars"/>, with a stand-in when none was recorded.</summary>
+    private static void AddToolTurns(ExtendedLLMInput input, ChatMessageData msg, int toolReplayChars)
     {
         Dictionary<string, JObject> calls = [];
         foreach (JObject call in msg.ToolCalls ?? [])
@@ -174,7 +174,7 @@ public class ExtendedLLMInput
                 }
                 if (roundCalls.Count > 0)
                 {
-                    AddCallTurn(input, text, roundCalls);
+                    AddCallTurn(input, text, roundCalls, toolReplayChars);
                 }
                 else if (!string.IsNullOrWhiteSpace(text))
                 {
@@ -183,7 +183,7 @@ public class ExtendedLLMInput
             }
             return;
         }
-        AddCallTurn(input, "", [.. calls.Values]);
+        AddCallTurn(input, "", [.. calls.Values], toolReplayChars);
         if (!string.IsNullOrWhiteSpace(msg.Content))
         {
             input.Messages.Add(new LLMMessage() { Role = LLMRoles.Assistant, Content = msg.Content });
@@ -191,7 +191,7 @@ public class ExtendedLLMInput
     }
 
     /// <summary>One assistant turn that made calls (with the prose that came before them), then one tool result per call.</summary>
-    private static void AddCallTurn(ExtendedLLMInput input, string text, List<JObject> calls)
+    private static void AddCallTurn(ExtendedLLMInput input, string text, List<JObject> calls, int toolReplayChars)
     {
         input.Messages.Add(new LLMMessage()
         {
@@ -206,7 +206,7 @@ public class ExtendedLLMInput
         });
         foreach (JObject call in calls)
         {
-            string resultText = ReplayedResultText(call);
+            string resultText = ReplayedResultText(call, toolReplayChars);
             input.Messages.Add(new LLMMessage()
             {
                 Role = LLMRoles.Tool,
@@ -222,30 +222,30 @@ public class ExtendedLLMInput
     /// byte-identical prefix and a later turn prefills only what is new; past <see cref="ToolConstants.MaxReplayedResultTextChars"/> the
     /// same text is cut with the marker (the cut is deterministic, so the prefix re-stabilizes from there). A call saved before that (or run
     /// by hand) is re-serialized and cut to <see cref="ToolConstants.MaxReplayedToolResultChars"/>, as before; one with no result gets a stand-in.</summary>
-    internal static string ReplayedResultText(JObject call)
+    internal static string ReplayedResultText(JObject call, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
         if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
         {
-            return Cut(exact.ToString(), ToolConstants.MaxReplayedResultTextChars);
+            return Cut(exact.ToString(), toolReplayChars);
         }
         string resultText = call["result"] is { Type: not JTokenType.Null } result
             ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
             : NoResultStandIn;
-        return Cut(resultText, ToolConstants.MaxReplayedToolResultChars);
+        return Cut(resultText, Math.Min(toolReplayChars, ToolConstants.MaxReplayedToolResultChars));
     }
 
     /// <summary>The characters <see cref="ReplayedResultText"/> produces for <paramref name="call"/>, without building the string: the
     /// context estimates (<see cref="Services.Compaction.CompactionPlanner"/>) count what a later request really carries.</summary>
-    internal static int ReplayedResultChars(JObject call)
+    internal static int ReplayedResultChars(JObject call, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
         if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
         {
-            return CutLength(exact.ToString().Length, ToolConstants.MaxReplayedResultTextChars);
+            return CutLength(exact.ToString().Length, toolReplayChars);
         }
         int length = call["result"] is { Type: not JTokenType.Null } result
             ? result.Type == JTokenType.String ? result.ToString().Length : result.ToString(Newtonsoft.Json.Formatting.None).Length
             : NoResultStandIn.Length;
-        return CutLength(length, ToolConstants.MaxReplayedToolResultChars);
+        return CutLength(length, Math.Min(toolReplayChars, ToolConstants.MaxReplayedToolResultChars));
     }
 
     /// <summary>The stand-in result text of a call that recorded none.</summary>

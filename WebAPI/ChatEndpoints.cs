@@ -1308,7 +1308,7 @@ public static class ChatEndpoints
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
-                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(CodeModePromptService.WithTurnNote(baseHistory, laneNote), systemPrompt, L.Model, session.User);
+                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(CodeModePromptService.WithTurnNote(baseHistory, laneNote), systemPrompt, L.Model, session.User, ContextProfileService.Resolve(L.Model, settings, thread).ToolReplayChars);
                 input.RequestSession = session;
                 input.ConversationId = ThreadConversationId(threadId);
                 input.BackendId = L.BackendId;
@@ -1488,7 +1488,7 @@ public static class ChatEndpoints
         int instructionTokens = ContextWindowService.EstimateTokens(systemPrompt);
         int fixedTokens = instructionTokens + toolTokens;
         return Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
-            && plan.ToSummarize.Sum(CompactionPlanner.EstimateReplayedMessage) >= profile.SummaryMaxTokens);
+            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars)) >= profile.SummaryMaxTokens);
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window
@@ -1596,6 +1596,7 @@ public static class ChatEndpoints
     internal static async Task<string> ResolveInstructionForTurnAsync(string instructionId, string assistantId, JObject settings, Session session, JObject thread, bool dryRun, CancellationToken ct, LLMModelInfo modelInfo = null, Lazy<Task<MemoryRecallRequest>> sharedRecall = null)
     {
         string text = ResolveInstructionTemplate(instructionId, assistantId, settings, session.User, modelInfo);
+        int memoryBudget = ContextProfileService.Resolve(modelInfo?.Id, settings, thread).MemoryBudgetChars;
         JObject assistant = AssistantService.GetAssistant(assistantId, settings, session.User);
         string stamp = MemoryService.NotesStamp(session.User);
         if (PinnedPromptVariables(thread, stamp) is { } pinned)
@@ -1608,7 +1609,7 @@ public static class ChatEndpoints
             }
             return InstructionService.SubstituteVariables(text, kept);
         }
-        MemoryRecallRequest recall = await RecallIfUsedAsync(text, sharedRecall, () => MemoryService.PrepareRecallAsync(session, thread, dryRun, ct));
+        MemoryRecallRequest recall = await RecallIfUsedAsync(text, sharedRecall, () => MemoryService.PrepareRecallAsync(session, thread, dryRun, ct, memoryBudget));
         Dictionary<string, string> vars = MemoryService.BuildPromptVariables(session.User, assistant, recall);
         if (!dryRun)
         {

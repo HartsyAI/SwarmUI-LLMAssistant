@@ -223,6 +223,10 @@ public static class HeadlessTurnService
         {
             warnings.Add("The request is larger than the model's window.");
         }
+        if (prepared.HistoryOverflowMessages > 0)
+        {
+            warnings.Add($"{prepared.HistoryOverflowMessages} of the oldest messages would not fit the window beside the reply's reserve and the instructions. They are sent whole, and the request may be refused.");
+        }
         if (prepared.ApprovalMode != approvalMode)
         {
             warnings.Add($"Approval mode is {prepared.ApprovalMode} instead of {approvalMode}: the model cannot call tools, so Auto and Plan are not available with tools offered.");
@@ -248,6 +252,7 @@ public static class HeadlessTurnService
             ["estimatedPromptTokens"] = LlmAddendumService.EstimateTokens(characters),
             ["contextWindow"] = prepared.ContextWindow,
             ["wouldCompact"] = prepared.WouldCompact,
+            ["historyOverflow"] = prepared.HistoryOverflowMessages,
             ["warnings"] = warnings,
         };
     }
