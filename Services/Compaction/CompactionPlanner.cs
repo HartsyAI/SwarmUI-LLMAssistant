@@ -223,9 +223,11 @@ public static class CompactionPlanner
                 {
                     continue;
                 }
-                // The stub states the result's real size, which is more than the replay carries.
+                // The stub states the result's real size, which is more than the replay carries: the exact text the model was shown when it was saved
+                // (<c>resultText</c>), else the serialized result. It is read before the copy drops <c>resultText</c>.
+                int shown = call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact ? exact.ToString().Length : RawResultChars(call);
                 call.Remove(Services.ToolTurnRunner.ToolResultTextKey);
-                call["result"] = $"[Result of {call["name"]} removed to save room ({RawResultChars(call):N0} characters). Run the tool again if you need it.]";
+                call["result"] = $"[Result of {call["name"]} removed to save room ({shown:N0} characters). Run the tool again if you need it.]";
             }
             result.Add(copy);
         }
