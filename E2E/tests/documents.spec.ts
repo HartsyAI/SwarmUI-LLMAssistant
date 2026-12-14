@@ -313,6 +313,8 @@ test('a small model window cuts a long document and does not summarize the chat 
 });
 
 test('a session started from a chat with a document cannot save memory on the model\'s say-so', async ({ llm }) => {
+    // This test is about memory_write, a built-in tool, so the built-in tools are back on for it.
+    await restoreTools(llm, builtInTools);
     await enableSessionTools(llm);
     try {
         await setScenarios([
