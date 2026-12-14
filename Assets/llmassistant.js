@@ -540,6 +540,7 @@ function llmaUpdateModelStatus() {
     llmaSetModelSelectError(!LLMAState.currentModel);
     llmaUpdateAttachAvailability();
     llmaUpdateModelChip();
+    if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
 }
 
 /** Composer model chip (narrow screens): shows which model will answer; llmaSetupModelMenu opens the picker from it. */

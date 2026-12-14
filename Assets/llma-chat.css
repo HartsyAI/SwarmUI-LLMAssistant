@@ -1243,3 +1243,8 @@ mark.llma-find-mark.active {
 
 /* A report from a session, put in the chat for the model: keep the line breaks it was written with. */
 .llma-session-update { white-space: pre-wrap; }
+
+/* Tool approval choices a model cannot use (it cannot call tools): greyed out, but still hoverable so the tooltip explains why. */
+/* Bootstrap gives a disabled radio's label pointer-events: none (no tooltip); the label keeps its hover, and the radio stays unclickable. */
+.llma-approval-option.llma-approval-unavailable { opacity: 0.45 !important; pointer-events: auto !important; cursor: not-allowed; }
+.llma-tools-banner { border-radius: 6px; }

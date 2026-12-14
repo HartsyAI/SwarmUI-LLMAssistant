@@ -258,6 +258,48 @@
         if (radio) {
             radio.checked = true;
         }
+        llmaUpdateToolApprovalAvailability();
+    }
+
+    /** A model whose backend says it cannot call tools cannot use Auto or Plan with tools offered: those choices are greyed out with
+     * a tooltip, the chat drops to Ask, and a banner says why. The server applies the same rule to every turn (see ApprovalPolicy.ForModel). */
+    /** Whether this chat offers the model any tools: the assistant's tools while tool calling is on, the code tools in a code chat, or a skill. This is the
+     * client's view of the server's rule (see TurnSetupService), so the choices are only greyed where the server would really run Ask. */
+    function llmaToolsOfferedHere() {
+        // Code tools come with a code chat unless the chat itself pins tool calling off, whatever the assistant's switch says (see CodeModeService.BringsCodeTools).
+        const pinnedOff = typeof LLMAState.activeThreadToolsEnabled === 'boolean' && !LLMAState.activeThreadToolsEnabled;
+        if (!pinnedOff && typeof llmaCodeMode !== 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode) return true;
+        if (typeof llmaEffectiveToolsEnabled !== 'function' || !llmaEffectiveToolsEnabled()) return false;
+        if (typeof llmaPickerTools === 'function' && llmaPickerTools().length > 0) return true;
+        return typeof llmaPromptAssets !== 'undefined' && llmaPromptAssets.pickerItems().some(i => i.kind === 'skill');
+    }
+
+    function llmaUpdateToolApprovalAvailability() {
+        const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
+        // A chat that offers no tools runs Ask, Auto or Plan alike, so there is nothing to grey out.
+        const noTools = model?.supports_tools === false && llmaToolsOfferedHere();
+        for (const mode of ['auto', 'plan']) {
+            const input = document.getElementById(`llma-approval-${mode}`);
+            const label = document.querySelector(`label[for="llma-approval-${mode}"]`);
+            if (input) {
+                input.disabled = noTools;
+            }
+            if (label) {
+                if (!label.dataset.baseTitle) {
+                    label.dataset.baseTitle = label.title;
+                }
+                label.classList.toggle('llma-approval-unavailable', noTools);
+                label.title = noTools ? translate('This model cannot call tools, so only Ask is available for it') : label.dataset.baseTitle;
+            }
+        }
+        const banner = document.getElementById('llma-tools-banner');
+        if (banner) {
+            banner.hidden = !noTools;
+            banner.textContent = noTools ? translate('{model} cannot call tools. Auto and Plan are not available for it, so this chat runs in Ask.').replace('{model}', model.name || model.id) : '';
+        }
+        if (noTools && LLMAState.approvalMode !== 'ask') {
+            llmaSetApprovalMode('ask', false);
+        }
     }
 
     /** Edit a message in place and send it again as a new branch. */
@@ -411,6 +453,7 @@
     window.llmaUpdateThinkingToggleBtn = llmaUpdateThinkingToggleBtn;
     window.llmaSetApprovalMode   = llmaSetApprovalMode;
     window.llmaUpdateApprovalControl = llmaUpdateApprovalControl;
+    window.llmaUpdateToolApprovalAvailability = llmaUpdateToolApprovalAvailability;
     window.llmaUpdateCharCount   = llmaUpdateCharCount;
     window.llmaCopyMessage       = llmaCopyMessage;
     window.llmaDeleteMessage     = llmaDeleteMessage;

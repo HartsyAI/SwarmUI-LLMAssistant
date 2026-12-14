@@ -78,6 +78,7 @@ async function llmaToggleThreadTools() {
     if (!LLMAState.activeThreadId) {
         LLMAState.activeThreadToolsEnabled = next;
         llmaUpdateToolsToggleBtn();
+        if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         llmaPickerClose();
         return;
     }
@@ -89,6 +90,7 @@ async function llmaToggleThreadTools() {
         }
         LLMAState.activeThreadToolsEnabled = next;
         llmaUpdateToolsToggleBtn();
+        if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         llmaPickerClose();
         llmaShowToast(next ? 'Tool calling enabled for this chat.' : 'Tool calling disabled for this chat — no tool prompt will be sent.', 'info');
     } catch (e) {

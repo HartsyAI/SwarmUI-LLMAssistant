@@ -272,7 +272,7 @@ public static class BackgroundTurnService
                 Session = session,
                 ThreadId = entry.ThreadId,
                 AssistantId = prepared.AssistantId,
-                ApprovalMode = ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()),
+                ApprovalMode = prepared.ApprovalMode,
             };
             using BackgroundSink sink = new(user, entry.ThreadId, entry.Limits);
             ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(prepared.Input, context, sink, cts.Token);

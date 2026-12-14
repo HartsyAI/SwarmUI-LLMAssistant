@@ -41,6 +41,15 @@ public static class ApprovalPolicy
         return Rank(a) <= Rank(b) ? Normalize(a) : Normalize(b);
     }
 
+    /// <summary>The mode a turn really runs under, given the model that answers it. A model whose backend says it cannot call tools cannot make
+    /// use of Auto or Plan when tools are offered to it, so those become Ask. Only ever tightens: plan stays plan. Null support (the backend
+    /// cannot say) keeps the requested mode.</summary>
+    /// <param name="requested">The mode the chat, request or schedule asked for.</param>
+    /// <param name="toolsOffered">Whether the turn offers any tools to the model.</param>
+    /// <param name="supportsTools">The model's <c>SupportsTools</c>, or null when unknown.</param>
+    public static string ForModel(string requested, bool toolsOffered, bool? supportsTools)
+        => toolsOffered && supportsTools == false ? Stricter(requested, ApprovalModes.Ask) : Normalize(requested);
+
     /// <summary>Decides one call. <paramref name="allowedForChat"/> is whether the user already allowed this tool for the rest of the chat.</summary>
     public static ApprovalDecision Decide(string mode, ToolRisk risk, bool allowedForChat)
     {
