@@ -226,11 +226,8 @@ public static class TurnSetupService
         }
         foreach (JObject call in message.ToolCalls ?? [])
         {
-            chars += call.Properties().Where(p => p.Name != "result").Sum(p => (long)p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
-            if (call["result"] is { Type: not JTokenType.Null } result)
-            {
-                chars += Math.Min(result.ToString(Newtonsoft.Json.Formatting.None).Length, toolReplayChars);
-            }
+            chars += call.Properties().Where(p => p.Name is not ("result" or "resultText")).Sum(p => (long)p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
+            chars += ExtendedLLMInput.ReplayedResultChars(call, toolReplayChars);
         }
         return (int)Math.Ceiling(chars * tokensPerChar);
     }

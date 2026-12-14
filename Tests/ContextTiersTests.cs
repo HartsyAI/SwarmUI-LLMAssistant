@@ -125,12 +125,15 @@ public class ContextTiersTests
     public void PruningDropsTheExactTextSoTheStubIsWhatIsReplayed()
     {
         JObject read = ReadTurn(1, 5000);
-        ((JObject)read["toolCalls"]![0]!)[Services.ToolTurnRunner.ToolResultTextKey] = new string('x', 5000);
+        ((JObject)read["toolCalls"]![0]!)[Services.ToolTurnRunner.ToolResultTextKey] = new string('x', 7000);
         List<JObject> pruned = CompactionPlanner.Pruned([read, Msg(2, "user", "next")], 0);
 
-        string replayed = ExtendedLLMInput.ReplayedResultText((JObject)pruned[0]["toolCalls"]![0]!);
+        JObject call = (JObject)pruned[0]["toolCalls"]![0]!;
+        string replayed = ExtendedLLMInput.ReplayedResultText(call);
         Assert.Contains("removed to save room", replayed);
         Assert.DoesNotContain("xxxxx", replayed);
+        // The stub states the size of the text the model was shown (7,000), not the serialized result's (5,000).
+        Assert.Contains("7,000 characters", call["result"]!.ToString());
     }
 
     [Fact]
