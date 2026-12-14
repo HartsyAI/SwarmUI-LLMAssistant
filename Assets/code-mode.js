@@ -221,10 +221,15 @@ class LLMACodeMode {
                 this.fillPicker();
                 return;
             }
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantCreateWorkspace', { name: name }), translate('Could not make the workspace'));
+            // A starter AGENTS.md tells the model the project's layout, rules and check commands from its first turn.
+            let template = confirm(translate('Start the workspace with agent instructions for SwarmUI work (an AGENTS.md file)?')) ? 'swarmui' : 'blank';
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantCreateWorkspace', { name: name, template: template }), translate('Could not make the workspace'));
             if (!reply) {
                 this.fillPicker();
                 return;
+            }
+            if (reply.warning) {
+                llmaShowToast(reply.warning, 'error');
             }
             await this.loadWorkspaces();
             value = reply.id;
@@ -629,9 +634,41 @@ class LLMACodeMode {
             body.innerHTML = `<div class="text-muted p-2">${translate('Send a message to start the session. Its files show here.')}</div>`;
             return;
         }
-        body.innerHTML = '<div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
+        body.innerHTML = '<div class="llma-code-instructions"></div><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
         await this.drawTree();
+        this.drawInstructionsButton();
         this.drawViewer();
+    }
+
+    /** Offers starter agent instructions above the tree: an AGENTS.md when the workspace has no instructions file, else a local file beside the project's own. */
+    drawInstructionsButton() {
+        let holder = document.querySelector('#llma-code-body .llma-code-instructions');
+        let top = this.listings.get('');
+        if (!holder || !top) {
+            return;
+        }
+        let names = top.entries.map(e => e.name);
+        let hasProjectFile = names.includes('AGENTS.md') || names.includes('CLAUDE.md');
+        let label = hasProjectFile ? translate('Add local agent instructions') : translate('Add AGENTS.md');
+        let title = hasProjectFile
+            ? translate('Writes .llma/AGENTS.local.md with SwarmUI agent instructions; the project\'s own file is left as it is')
+            : translate('Writes an AGENTS.md with SwarmUI agent instructions, which the assistant follows in this workspace');
+        holder.innerHTML = `<button type="button" class="basic-button llma-code-add-instructions" title="${llmaEscapeHtml(title)}">${llmaEscapeHtml(label)}</button>`;
+        holder.querySelector('button').addEventListener('click', () => this.addInstructions());
+    }
+
+    /** Writes starter agent instructions into the chat's workspace, then shows the tree again. */
+    async addInstructions() {
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantAddWorkspaceInstructions', { threadId: LLMAState.activeThreadId, template: 'swarmui' }), translate('Could not add the instructions'));
+        if (!reply) {
+            return;
+        }
+        this.listings.clear();
+        if (reply.path.includes('/')) {
+            this.openFolders.add(reply.path.substring(0, reply.path.lastIndexOf('/')));
+        }
+        await this.renderFiles();
+        await this.onEntry(reply.path, 'file');
     }
 
     /** Loads (and caches) one folder's listing. Returns its entries, or null when it could not be listed. */

@@ -38,8 +38,14 @@ public static class WorkspaceService
 
     /// <summary>Creates one of the user's own workspaces. Returns its id, or null with the reason in <paramref name="error"/>. An existing one is left as it is.</summary>
     public static string Create(User user, string name, out string error)
+        => Create(user, name, out error, out _);
+
+    /// <summary>Makes one of the user's workspaces (see <see cref="Create(User, string, out string)"/>). <paramref name="created"/> is true only when the
+    /// folder was made by this call, so a caller can start a new workspace without touching one that already existed.</summary>
+    public static string Create(User user, string name, out string error, out bool created)
     {
         error = null;
+        created = false;
         name = (name ?? "").Trim().ToLowerInvariant();
         if (!IsValidName(name))
         {
@@ -56,6 +62,7 @@ public static class WorkspaceService
                 return null;
             }
             Directory.CreateDirectory(path);
+            created = true;
         }
         return UserPrefix + name;
     }

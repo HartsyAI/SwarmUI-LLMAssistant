@@ -28,8 +28,11 @@ public static class TurnSetupService
     /// (<c>model</c>, <c>instructionId</c>, <c>forceToolId</c>, <c>temperature</c>, <c>maxTokens</c>, <c>seed</c>, <c>loops</c>, <c>enableThinking</c>,
     /// <c>maxContextMessages</c>), all optional. <paramref name="notify"/> receives the progress frames of a summary made first (null: none are sent).
     /// Returns null when <paramref name="ct"/> was cancelled during setup. With <paramref name="dryRun"/> nothing is changed and no model is called: a conversation that is due to be
-    /// summarized is not (the result says it would be), so the request is built exactly as it would be, from the chat as it is.</summary>
-    public static async Task<PreparedTurn> PrepareAsync(Session session, string threadId, JObject thread, JObject rawInput, Func<JObject, Task> notify, CancellationToken ct, bool dryRun = false)
+    /// summarized is not (the result says it would be), so the request is built exactly as it would be, from the chat as it is.
+    /// <paramref name="approvalMode"/> is the mode the turn really runs with (null: the one the request or chat names), and <paramref name="unattended"/> says nobody can
+    /// answer an approval, so Ask refuses instead of waiting; both only shape what a code-mode chat is told (see <see cref="CodeModePromptService"/>).</summary>
+    public static async Task<PreparedTurn> PrepareAsync(Session session, string threadId, JObject thread, JObject rawInput, Func<JObject, Task> notify, CancellationToken ct, bool dryRun = false,
+        string approvalMode = null, bool unattended = false)
     {
         string instructionId = rawInput["instructionId"]?.ToString();
         string forceToolId = rawInput["forceToolId"]?.ToString();
@@ -66,6 +69,8 @@ public static class TurnSetupService
         enabledTools = SessionManager.NarrowTools(enabledTools, thread);
         // The chat-model style for the model answering this turn goes right after the instruction, before anything else is appended; its tools task is on when tools are really sent (see LlmAddendumService).
         (systemPrompt, LlmAddendum addendum) = await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, model, modelInfo, enabledTools.Count > 0);
+        // A chat in code mode is told how to work as a coding agent. The text never changes within a chat, so it goes early, where it keeps the reused prefix long (see CodeModePromptService).
+        systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
         systemPrompt = SessionManager.AppendSessionNote(systemPrompt, thread);
         systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
         // A chat with a code tool also follows the workspace's own AGENTS.md (or CLAUDE.md).
@@ -85,6 +90,8 @@ public static class TurnSetupService
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, ContextWindowService.Resolve(modelInfo, settings));
+        // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
+        CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), unattended));
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);

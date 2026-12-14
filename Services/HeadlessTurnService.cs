@@ -198,7 +198,7 @@ public static class HeadlessTurnService
     /// <summary>Builds the request for the message exactly as a real turn would, and reports on it.</summary>
     private static async Task<JObject> DryRunAsync(Session session, JObject realThread, JObject virtualThread, JObject options, string approvalMode, CancellationToken ct)
     {
-        PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, virtualThread["id"]?.ToString() ?? "", virtualThread, options, null, ct, dryRun: true);
+        PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, virtualThread["id"]?.ToString() ?? "", virtualThread, options, null, ct, dryRun: true, approvalMode: approvalMode, unattended: true);
         if (prepared is null)
         {
             return Fail("Cancelled.");
@@ -256,7 +256,7 @@ public static class HeadlessTurnService
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(scope.Cts.Token, ct);
         try
         {
-            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, options, null, linked.Token);
+            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, options, null, linked.Token, approvalMode: approvalMode, unattended: true);
             if (prepared is null)
             {
                 scope.MarkIdle();

@@ -262,7 +262,7 @@ public static class BackgroundTurnService
             }
             Session session = LiveSession(entry);
             JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString() };
-            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token);
+            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token, approvalMode: ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()));
             if (prepared is null || entry.StopRequested)
             {
                 return (SessionStatuses.Idle, null);

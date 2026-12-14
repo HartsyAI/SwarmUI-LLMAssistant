@@ -32,15 +32,59 @@ public static class WorkspaceEndpoints
         });
     }
 
-    /// <summary>Makes one of the caller's own workspaces. Request: <c>{ name }</c>. Returns <c>{success, id}</c>.</summary>
-    public static Task<JObject> LLMAssistantCreateWorkspace(Session session, string name)
+    /// <summary>Makes one of the caller's own workspaces. Request: <c>{ name, template? }</c>, where <c>template</c> is one of
+    /// <see cref="ProjectInstructionsScaffold.TemplateIds"/> (default <c>blank</c>). A template's starter instructions are only written into a workspace this call made,
+    /// never into one that was already there. Returns <c>{success, id, instructions?}</c>, <c>instructions</c> being the file written.</summary>
+    public static Task<JObject> LLMAssistantCreateWorkspace(Session session, string name, string template = "")
     {
         if (session.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Workspaces need the LLM Code Mode permission." });
         }
-        string id = WorkspaceService.Create(session.User, name, out string error);
-        return Task.FromResult(id is null ? new JObject { ["success"] = false, ["error"] = error } : new JObject { ["success"] = true, ["id"] = id });
+        string wanted = string.IsNullOrWhiteSpace(template) ? ProjectInstructionsScaffold.Blank : template.Trim().ToLowerInvariant();
+        if (!ProjectInstructionsScaffold.TemplateIds.Contains(wanted))
+        {
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = $"There is no instructions template named '{template}'." });
+        }
+        string id = WorkspaceService.Create(session.User, name, out string error, out bool created);
+        if (id is null)
+        {
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
+        }
+        JObject reply = new() { ["success"] = true, ["id"] = id };
+        if (created && wanted != ProjectInstructionsScaffold.Blank && WorkspaceService.Resolve(session.User, id) is Workspace made)
+        {
+            string written = ProjectInstructionsScaffold.Write(made, wanted, CodeModePromptService.SharedCodeSettings(), out string scaffoldError);
+            if (written is null)
+            {
+                reply["warning"] = scaffoldError;
+            }
+            else
+            {
+                reply["instructions"] = written;
+            }
+        }
+        return Task.FromResult(reply);
+    }
+
+    /// <summary>Adds starter instructions to a chat's workspace. Request: <c>{ threadId, template? }</c> (default <c>swarmui</c>). Writes <c>AGENTS.md</c>, or
+    /// <see cref="ProjectInstructionsService.LocalFileName"/> when the workspace already has the project's own file; never replaces a file. Returns <c>{success, path}</c>.
+    /// Needs <c>llm_code_mode</c>; a user action, not a model call, so it is not approved, hooked or journalled.</summary>
+    public static Task<JObject> LLMAssistantAddWorkspaceInstructions(Session session, string threadId, string template = "")
+    {
+        Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
+        if (workspace is null)
+        {
+            return Task.FromResult(failure);
+        }
+        // Only the user's own folders: an admin-allowed folder is shared, and what is written there goes into every user's prompt for it.
+        if (!workspace.UserOwned)
+        {
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Instructions can be added only to one of your own workspaces, not a folder an admin allowed." });
+        }
+        string wanted = string.IsNullOrWhiteSpace(template) ? ProjectInstructionsScaffold.SwarmUI : template.Trim().ToLowerInvariant();
+        string written = ProjectInstructionsScaffold.Write(workspace, wanted, CodeModePromptService.SharedCodeSettings(), out string error);
+        return Task.FromResult(written is null ? new JObject { ["success"] = false, ["error"] = error } : new JObject { ["success"] = true, ["path"] = written });
     }
 
     /// <summary>Picks the workspace a chat's code tools work in. Request: <c>{ threadId, workspaceId }</c>; an empty <c>workspaceId</c> goes back to the

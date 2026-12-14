@@ -22,32 +22,72 @@ public static class ProjectInstructionsService
     /// <summary>The largest file looked at.</summary>
     public const long MaxFileBytes = 256 * 1024;
 
-    /// <summary>The text of the workspace's instructions file, ready to add to a prompt, or null when it has none.</summary>
+    /// <summary>A second instructions file the user keeps beside a project's own, read after it. It lets a workspace that is a real checkout (with an AGENTS.md
+    /// that belongs to the project) carry extra guidance without editing the project's file. It follows the <c>.llma/</c> folder convention of workspace skills.</summary>
+    public const string LocalFileName = ".llma/AGENTS.local.md";
+
+    /// <summary>The text of the workspace's instructions, ready to add to a prompt, or null when it has none: the project's file (<c>AGENTS.md</c>, else
+    /// <c>CLAUDE.md</c>), then <see cref="LocalFileName"/>. Each file is held to the same limits on its own (<see cref="MaxFileBytes"/>, <see cref="MaxChars"/>),
+    /// so a long project file never crowds out the local one.</summary>
     public static string Read(Workspace workspace)
     {
+        List<string> sections = [];
         foreach (string name in FileNames)
         {
-            if (!PathSandbox.TryResolve(workspace.Root, name, out string full, out _) || !File.Exists(full))
+            string text = ReadOne(workspace, name);
+            if (text is not null)
             {
-                continue;
+                sections.Add($"# Project instructions ({name} in the workspace)\n\n{text}");
+                break;
             }
-            FileInfo info = new(full);
-            if (info.Length is 0 or > MaxFileBytes)
-            {
-                continue;
-            }
-            string text = File.ReadAllText(full, Encoding.UTF8).Replace("\r\n", "\n").Trim();
-            if (text.Length == 0)
-            {
-                continue;
-            }
-            if (text.Length > MaxChars)
-            {
-                text = text[..MaxChars] + "\n[The rest of the file was left out.]";
-            }
-            return $"# Project instructions ({name} in the workspace)\n\n{text}";
         }
-        return null;
+        string local = ReadOne(workspace, LocalFileName);
+        if (local is not null)
+        {
+            sections.Add($"# Local project instructions ({LocalFileName} in the workspace)\n\n{local}");
+        }
+        return sections.Count == 0 ? null : string.Join("\n\n", sections);
+    }
+
+    /// <summary>Whether <see cref="Read"/> would find any instructions for the workspace, decided from the files alone (no text is read). A file that is
+    /// only whitespace counts here, where <see cref="Read"/> would find none; that is the one difference.</summary>
+    public static bool HasAny(Workspace workspace)
+        => FileNames.Any(name => HasFile(workspace, name)) || HasFile(workspace, LocalFileName);
+
+    /// <summary>Whether <paramref name="relativePath"/> is a file inside the workspace that <see cref="ReadOne"/> would open (not empty, not too large).</summary>
+    private static bool HasFile(Workspace workspace, string relativePath)
+    {
+        if (!PathSandbox.TryResolve(workspace.Root, relativePath, out string full, out _) || !File.Exists(full))
+        {
+            return false;
+        }
+        long length = new FileInfo(full).Length;
+        return length is > 0 and <= MaxFileBytes;
+    }
+
+    /// <summary>One instructions file's text, trimmed, with its line endings normalized and cut to <see cref="MaxChars"/>; null when it is missing, empty,
+    /// too large or outside the workspace.</summary>
+    private static string ReadOne(Workspace workspace, string relativePath)
+    {
+        if (!PathSandbox.TryResolve(workspace.Root, relativePath, out string full, out _) || !File.Exists(full))
+        {
+            return null;
+        }
+        FileInfo info = new(full);
+        if (info.Length is 0 or > MaxFileBytes)
+        {
+            return null;
+        }
+        string text = File.ReadAllText(full, Encoding.UTF8).Replace("\r\n", "\n").Trim();
+        if (text.Length == 0)
+        {
+            return null;
+        }
+        if (text.Length > MaxChars)
+        {
+            text = text[..MaxChars] + "\n[The rest of the file was left out.]";
+        }
+        return text;
     }
 
     /// <summary>Whether any of the tools a chat is given is a code tool.</summary>
