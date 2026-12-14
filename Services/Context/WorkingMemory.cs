@@ -231,7 +231,11 @@ public static class WorkingMemory
             string command = Clip(entry["command"]?.ToString(), 300);
             if (command.Length > 0)
             {
-                list.Add(CommandFor(command, entry["exitCode"] is { Type: not JTokenType.Null } code ? code.Value<int?>() : null, entry["success"]?.Value<bool>() == true));
+                // The memory is also written by the SetWorkingMemory route, so its fields are read defensively: a value of the wrong type is dropped, not thrown on.
+                long rawExit = entry["exitCode"]?.Type == JTokenType.Integer ? entry["exitCode"].Value<long>() : long.MinValue;
+                int? exitCode = rawExit is >= int.MinValue and <= int.MaxValue ? (int)rawExit : null;
+                bool success = entry["success"]?.Type == JTokenType.Boolean && entry["success"].Value<bool>();
+                list.Add(CommandFor(command, exitCode, success));
             }
         }
         return list.TakeLast(MaxCommands).ToList();
