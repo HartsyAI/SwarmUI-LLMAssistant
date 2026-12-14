@@ -15,6 +15,7 @@ using Hartsy.Extensions.LLMAssistant.Services.PromptAssets;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Hartsy.Extensions.LLMAssistant.Tools;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.ToolCalling;
 using SwarmUI.Utils;
@@ -1260,6 +1261,7 @@ public static class ChatEndpoints
             : [];
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
+        enabledTools = RecallHistoryTool.WithRecallTool(enabledTools, thread, settings, session.User, toolsOn);
         // The code-mode turn note (approval mode, unchecked changes) is made for each lane, with the mode that lane really runs in (see RunLane).
         SemaphoreSlim sendLock = new(1, 1);
         // Parse lane descriptors: each is { model, device?, assistantMessageId? }.
@@ -1306,6 +1308,7 @@ public static class ChatEndpoints
                 systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
+                systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
                 ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(CodeModePromptService.WithTurnNote(baseHistory, laneNote), systemPrompt, L.Model, session.User, ContextProfileService.Resolve(L.Model, settings, thread).ToolReplayChars);

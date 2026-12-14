@@ -325,11 +325,16 @@ public static class CompactionPlanner
         return sb.ToString();
     }
 
-    /// <summary>What the summarizer is told to be.</summary>
+    /// <summary>The headings a summary is written under, in order. A checker and a reader both rely on them, so the summarizer is told them exactly.</summary>
+    public static readonly string[] SummaryHeadings = ["Goal", "Decisions", "Done", "Open", "Files", "Errors and fixes", "Preferences"];
+
+    /// <summary>What the summarizer is told to be: a structured summary under <see cref="SummaryHeadings"/>, then the working-memory update (see <see cref="WorkingMemory.SplitUpdate"/>).</summary>
     public const string SummarizerSystemPrompt =
         "You shorten a conversation so it can continue in less space. Write a summary that the assistant will read in place of the messages. "
-        + "Keep what is needed to carry on: the user's goals and requests, decisions made, facts and names given, files or items worked on, what was done and what is still open, and any preference the user stated. "
-        + "Be concrete and brief. Write plain prose or short bullet points, in the third person, with no preamble and no closing remarks. Do not answer or continue the conversation.";
+        + "Write it under these headings, in this order: Goal, Decisions, Done, Open, Files, Errors and fixes, Preferences. Under each heading write short, concrete bullet points, or \"None\". "
+        + "Name files, tasks still open and errors still unresolved exactly as they were written, so nothing is lost. Write in the third person, with no preamble and no closing remarks. Do not answer or continue the conversation. "
+        + "Then, on its own last line, write " + WorkingMemory.UpdateMarker + " followed by one JSON object with the keys goal (a string: the user's overall goal, or empty to keep the current one), "
+        + "and constraints, decisions, errors and preferences (arrays of short strings) for what the rest of the work must still remember. Write {} when there is nothing to add.";
 
     /// <summary>The text cut to <paramref name="max"/> characters, with a marker when something was dropped.</summary>
     private static string Clip(string text, int max) => text.Length <= max ? text : text[..max] + " …[cut]";

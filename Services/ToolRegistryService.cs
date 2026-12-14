@@ -919,6 +919,37 @@ public static class ToolRegistryService
             ["updated"] = now
         };
 
+        tools[ToolConstants.RecallHistory] = new JObject
+        {
+            ["id"] = ToolConstants.RecallHistory,
+            ["name"] = "Recall",
+            ["description"] = "Search the earlier part of this chat that its summary stands in for, by keywords. Returns short excerpts of the messages that have them, as quoted text. Use it when the summary does not give a detail you need, such as an exact value, a name or what was said.",
+            ["parameters"] = new JObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JObject
+                {
+                    ["query"] = new JObject
+                    {
+                        ["type"] = "string",
+                        ["description"] = "The words to look for: a name, a number, a file or a phrase. Matched without case."
+                    },
+                    ["limit"] = new JObject
+                    {
+                        ["type"] = "integer",
+                        ["description"] = "How many excerpts to return, from 1 to 10. Defaults to 5."
+                    }
+                },
+                ["required"] = new JArray("query")
+            },
+            ["handlerType"] = ToolConstants.HandlerBuiltIn,
+            ["handlerId"] = ToolConstants.RecallHistory,
+            ["enabled"] = true,
+            ["isBuiltIn"] = true,
+            ["created"] = now,
+            ["updated"] = now
+        };
+
         foreach (KeyValuePair<string, JToken> catalog in ImageToolDefinitions.Build(now))
         {
             tools[catalog.Key] = catalog.Value;
