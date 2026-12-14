@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen } from './fixtures';
+import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Sessions: chats the assistant starts and directs. They run in the background with no socket, nest under their parent in the chat list, and report back.
@@ -56,6 +56,19 @@ async function requestsFor(text: string): Promise<any[]> {
 }
 
 const rows = (page: Page) => page.locator('#llma-thread-list .llma-thread-item');
+
+
+// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
+// with the built-in tools off; the ones that were on are turned back on afterwards.
+let builtInTools: any[] = [];
+
+test.beforeEach(async ({ llm }) => {
+    builtInTools = await switchOffBuiltInTools(llm);
+});
+
+test.afterEach(async ({ llm }) => {
+    await restoreTools(llm, builtInTools);
+});
 
 test('the assistant starts sessions: they nest under their chat, run in the background, and report back', async ({ llm }) => {
     await setScenarios([

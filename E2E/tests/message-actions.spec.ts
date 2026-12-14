@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, reopen, enableSessionTools, resetSessionTools, useDocumentCaps } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, reopen, enableSessionTools, resetSessionTools, useDocumentCaps, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // The per-message actions: copy, regenerate / retry, edit and resend, delete, branch from here.
@@ -20,6 +20,19 @@ async function exchange(page: Page, text: string, reply: string) {
     await expect(lastAssistant(page)).toContainText(reply);
     await expect(page.locator('#llma-send-btn')).toBeVisible();
 }
+
+
+// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
+// with the built-in tools off; the ones that were on are turned back on afterwards.
+let builtInTools: any[] = [];
+
+test.beforeEach(async ({ llm }) => {
+    builtInTools = await switchOffBuiltInTools(llm);
+});
+
+test.afterEach(async ({ llm }) => {
+    await restoreTools(llm, builtInTools);
+});
 
 test('Copy gives plain text and Copy as Markdown gives the source, without the reasoning', async ({ llm, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);

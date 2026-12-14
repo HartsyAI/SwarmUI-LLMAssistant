@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Accessibility of the chat UI: axe on the main views in the dark and light themes, keyboard navigation, focus, the live region, reduced motion and touch sizes.
@@ -336,6 +336,19 @@ for (let theme of ['modern_dark', 'modern_light']) {
         });
     });
 }
+
+
+// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
+// with the built-in tools off; the ones that were on are turned back on afterwards.
+let builtInTools: any[] = [];
+
+test.beforeEach(async ({ llm }) => {
+    builtInTools = await switchOffBuiltInTools(llm);
+});
+
+test.afterEach(async ({ llm }) => {
+    await restoreTools(llm, builtInTools);
+});
 
 test('arrow keys move between messages, Enter reaches the actions, and Escape goes back', async ({ llm }) => {
     await setScenarios([{ match: 'one', rounds: [{ text: 'reply one' }] }, { match: 'two', rounds: [{ text: 'reply two' }] }]);

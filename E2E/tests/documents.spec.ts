@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, api, clearKnowledge, clearMemory, resetKnowledgeTool, useDocumentCaps, reopen, turn, toolResults, BUILTINS, useEmbeddingModel, enableSessionTools, resetSessionTools } from './fixtures';
+import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, api, clearKnowledge, clearMemory, resetKnowledgeTool, useDocumentCaps, reopen, turn, toolResults, BUILTINS, useEmbeddingModel, enableSessionTools, resetSessionTools, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 import { pdf, docx, crashingPdf } from './document-files';
 
@@ -47,6 +47,19 @@ async function threadId(page: Page): Promise<string> {
 async function thread(page: Page): Promise<any> {
     return (await api(page, 'LLMAssistantGetThread', { threadId: await threadId(page) })).thread;
 }
+
+
+// The built-in tools' definitions would fill this file's 4,000-token window, so the history of these specs would be trimmed before it is sent. They run
+// with the built-in tools off; the ones that were on are turned back on afterwards.
+let builtInTools: any[] = [];
+
+test.beforeEach(async ({ llm }) => {
+    builtInTools = await switchOffBuiltInTools(llm);
+});
+
+test.afterEach(async ({ llm }) => {
+    await restoreTools(llm, builtInTools);
+});
 
 test('a text file is attached with the paperclip, sent as quoted data, kept out of the saved message, and shown after a reload', async ({ llm }) => {
     await setScenarios([{ match: 'QUESTION-ONE', rounds: [{ text: 'Answer one.' }] }, { match: 'QUESTION-TWO', rounds: [{ text: 'Answer two.' }] }]);
