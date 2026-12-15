@@ -57,6 +57,10 @@ export type TurnOptions = {
     /** Attachments the page uploaded first (<c>{ url, mediaType }</c>), with the message id they were uploaded under. */
     media?: { url: string; mediaType: string }[];
     userMessageId?: string;
+    /** The model to answer with, when not the suite's chat model (the weak-model scenario). */
+    model?: string;
+    /** The approval mode to send with the turn; 'ask' when left out (the page's own default). */
+    approvalMode?: string;
 };
 
 export const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
@@ -177,7 +181,7 @@ export class Live {
         try {
             await this.client.stream('LLMAssistantSendMessageWS',
                 {
-                    threadId, message, model: config.chatModel, approvalMode: 'ask', maxTokens,
+                    threadId, message, model: options.model ?? config.chatModel, approvalMode: options.approvalMode ?? 'ask', maxTokens,
                     ...(thinking === 'auto' ? {} : { enableThinking: thinking }),
                     ...(options.forceToolId ? { forceToolId: options.forceToolId } : {}),
                     ...(options.media ? { media: options.media, userMessageId: options.userMessageId } : {})
