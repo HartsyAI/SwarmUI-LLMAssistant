@@ -421,7 +421,7 @@ public sealed class CodeToolsTests : IDisposable
         Assert.True(ProjectInstructionsService.HasCodeTool([other, code]));
         Assert.False(ProjectInstructionsService.HasCodeTool([other]));
         Assert.False(ProjectInstructionsService.HasCodeTool([]));
-        Assert.Equal(7, ToolConstants.CodeIds.Length);
+        Assert.Equal(10, ToolConstants.CodeIds.Length);
         Assert.DoesNotContain(ToolConstants.BuiltInIds, id => ToolConstants.CodeIds.Contains(id));
     }
 
@@ -438,7 +438,8 @@ public sealed class CodeToolsTests : IDisposable
             Assert.False(def.Value<bool>("enabled"), $"{property.Name} must be off until someone switches it on");
             Assert.Equal(property.Name, def.Value<string>("handlerId"));
             Assert.Equal("object", def["parameters"]!["type"]!.ToString());
-            Assert.NotEmpty((JArray)def["parameters"]!["required"]!);
+            // required may be empty (code_check and code_map take only optional arguments); it must still be declared.
+            Assert.IsType<JArray>(def["parameters"]!["required"]!);
             Assert.Contains("workspace", def.Value<string>("description")!, StringComparison.OrdinalIgnoreCase);
         }
     }

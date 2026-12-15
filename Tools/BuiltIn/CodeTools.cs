@@ -183,7 +183,7 @@ public sealed class CodeReadTool : CodeToolBase
             content.Append(text).Append('\n');
             taken++;
         }
-        return new JObject
+        JObject result = new()
         {
             ["success"] = true,
             ["path"] = PathSandbox.Relative(workspace.Root, full),
@@ -193,6 +193,12 @@ public sealed class CodeReadTool : CodeToolBase
             ["totalLines"] = line,
             ["truncated"] = cut,
         };
+        if (cut)
+        {
+            // Where to pick up: the model does not have to work it out from endLine.
+            result["nextOffset"] = offset + taken;
+        }
+        return result;
     }
 }
 

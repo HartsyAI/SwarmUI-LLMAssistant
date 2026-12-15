@@ -1,5 +1,6 @@
-import { test, expect, send, lastAssistant, setScenarios, api, turn, enableCodeToolsGlobally, reopen, setMode, resetCodeTools } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, api, turn, enableCodeToolsGlobally, reopen, setMode, resetCodeTools, toolResults } from './fixtures';
 import type { Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -206,4 +207,117 @@ test('a command that is not allowed shows why in the Terminal and prints nothing
     await expect(llm.locator('.llma-terminal-cmd')).toHaveText('$ echo nope');
     await expect(llm.locator('.llma-terminal-line')).toHaveCount(0);
     await expect(llm.locator('.llma-terminal-status')).not.toHaveText('[exit 0]');
+});
+
+// ---- Phase E: the vs-HEAD view, the HTML preview, and the project-awareness tools ----
+
+/** Runs git in a folder; null when git is not on this machine (the caller skips). */
+function git(folder: string, ...args: string[]): string | null {
+    try {
+        return execFileSync('git', ['-C', folder, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    }
+    catch {
+        return null;
+    }
+}
+
+/** The default workspace as a git repository with everything committed; null when git is missing. */
+function repoWithOneCommit(): string | null {
+    let [folder] = defaultWorkspaces();
+    if (git(folder, 'init', '-q') === null) {
+        return null;
+    }
+    git(folder, 'config', 'user.email', 'e2e@test');
+    git(folder, 'config', 'user.name', 'e2e');
+    git(folder, 'add', '-A');
+    if (git(folder, 'commit', '-qm', 'init') === null) {
+        return null;
+    }
+    return folder;
+}
+
+test('the Changes tab\'s vs HEAD view lists what differs from the repository, not just the chat\'s edits', async ({ llm }) => {
+    seed('app.txt', 'alpha\nbeta\n');
+    let [folder] = defaultWorkspaces();
+    test.skip(repoWithOneCommit() === null, 'git is not installed');
+    // A change made outside the assistant's file tools: the journal knows nothing of it, git does.
+    fs.appendFileSync(path.join(folder, 'app.txt'), 'gamma\n');
+
+    await goCode(llm);
+    await tab(llm, 'changes').click();
+    await expect(llm.locator('#llma-code-body')).toContainText('No changes');
+
+    await llm.locator('[data-change-source="head"]').click();
+    let rows = llm.locator('.llma-change');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('app.txt');
+    // The vs-HEAD view is git's to undo: no revert buttons, no revert-all.
+    await expect(llm.locator('.llma-change-revert')).toHaveCount(0);
+    await expect(llm.locator('.llma-change-revert-all')).toHaveCount(0);
+    await rows.first().locator('.llma-change-toggle').click();
+    await expect(rows.first().locator('.llma-diff-add')).toContainText('+gamma');
+
+    await llm.locator('[data-change-source="session"]').click();
+    await expect(llm.locator('#llma-code-body')).toContainText('No changes');
+});
+
+test('the vs HEAD view says so when the workspace is not a git repository', async ({ llm }) => {
+    seed('app.txt', 'alpha\n');
+    await goCode(llm);
+    await tab(llm, 'changes').click();
+    await llm.locator('[data-change-source="head"]').click();
+    await expect(llm.locator('#llma-code-body')).toContainText('not inside a git repository');
+    // And the chat's own view still works.
+    await llm.locator('[data-change-source="session"]').click();
+    await expect(llm.locator('[data-change-source="session"]')).toHaveClass(/active/);
+});
+
+test('an HTML file previews in a sandboxed frame and goes back to its source', async ({ llm }) => {
+    seed('page.html', '<!doctype html>\n<h1>Hello preview</h1>\n');
+    await goCode(llm);
+    await llm.locator('.llma-code-entry[data-path="page.html"]').click();
+    await expect(llm.locator('.llma-code-viewer-name')).toHaveText('page.html');
+    await expect(llm.locator('.llma-code-file')).toContainText('Hello preview');
+
+    await llm.locator('.llma-code-preview').click();
+    let frame = llm.locator('.llma-code-preview-frame');
+    await expect(frame).toHaveCount(1);
+    // allow-scripts so a prototype runs; no allow-same-origin, so the page gets an opaque origin and cannot reach SwarmUI.
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(frame).toHaveAttribute('srcdoc', /Hello preview/);
+    await expect(llm.locator('.llma-code-file')).toHaveCount(0);
+
+    await llm.locator('.llma-code-preview').click();
+    await expect(llm.locator('.llma-code-file')).toContainText('Hello preview');
+    await expect(llm.locator('.llma-code-preview-frame')).toHaveCount(0);
+});
+
+test('code_map, code_check and code_git answer a code-mode chat', async ({ llm }) => {
+    seed('src/a.cs', 'class A {}\n');
+    seed('.llma.json', '{"checks": [{"name": "lint", "command": "echo src\\\\a.cs(3,4): error CS100: broken"}]}');
+    let [folder] = defaultWorkspaces();
+    test.skip(repoWithOneCommit() === null, 'git is not installed');
+    fs.appendFileSync(path.join(folder, 'src', 'a.cs'), '// changed\n');
+    let tools = (await api(llm, 'LLMAssistantGetTools')).tools as any[];
+    for (let id of ['code_map', 'code_check', 'code_git']) {
+        let saved = await api(llm, 'LLMAssistantSaveTool', { tool: { ...tools.find(t => t.id === id), enabled: true }, scope: 'shared' });
+        expect(saved.success, `${id}: ${JSON.stringify(saved)}`).toBe(true);
+    }
+
+    await setScenarios([turn('check the project', [
+        { name: 'code_map', arguments: {} },
+        { name: 'code_check', arguments: { name: 'lint' } },
+        { name: 'code_git', arguments: { action: 'status' } },
+    ], 'Checked.')]);
+    await goCode(llm);
+    await setMode(llm, 'auto');
+    await send(llm, 'check the project');
+    await expect(lastAssistant(llm)).toContainText('Checked.');
+
+    let results = await toolResults();
+    expect(results).toHaveLength(3);
+    expect(results[0].map).toContain('src/');
+    expect(results[1].checks[0].diagnostics[0].severity).toBe('error');
+    expect(results[1].checks[0].diagnostics[0].message).toContain('CS100');
+    expect(results[2].files.map((f: any) => f.path)).toContain('src/a.cs');
 });

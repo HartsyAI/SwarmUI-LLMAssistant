@@ -35,7 +35,7 @@ public static class CodeModePromptService
     public static readonly string[] EditTools = [ToolConstants.CodeWrite, ToolConstants.CodeEdit];
 
     /// <summary>The tools that count as checking the changes.</summary>
-    public static readonly string[] VerifyTools = [ToolConstants.CodeBash];
+    public static readonly string[] VerifyTools = [ToolConstants.CodeBash, ToolConstants.CodeCheck];
 
     /// <summary>The default code-mode settings block, as the shared layer stores it.</summary>
     public static JObject DefaultSettings() => new()
@@ -56,11 +56,11 @@ public static class CodeModePromptService
         "# Working as a coding agent\n\n"
         + "You work in a code workspace through tools: you read and change files and run commands yourself, and the user reviews the result.\n\n"
         + "How to work:\n"
-        + "- Look before you change anything. Find files with code_glob and code_grep, and read a file with code_read before editing it. Never guess a path or what a file contains.\n"
+        + "- Look before you change anything. code_map shows the workspace's shape; find files with code_glob and code_grep, and read a file with code_read before editing it. Never guess a path or what a file contains.\n"
         + "- Change files with code_edit, copying oldText exactly from what code_read returned, with enough surrounding lines to match once. Use code_write only for a new file or a full rewrite.\n"
         + "- Work in small steps: one tool call at a time, and read each result before the next call.\n"
         + "- For a job with three or more steps, keep a task list with code_todo and update it as each task starts and finishes.\n"
-        + "- After changing code, check it: run the project's build, tests or linters with code_bash and fix what fails, unless the project's instructions say not to.\n"
+        + "- After changing code, check it: run the project's declared checks with code_check, or its build, tests or linters with code_bash, and fix what fails, unless the project's instructions say not to.\n"
         + "- Tool arguments are one valid JSON object with the parameters the tool lists, and nothing else.\n"
         + "- Some calls wait for the user's approval, and some are refused; a refused call's result says why. Do not repeat a refused call: change course or ask.\n"
         + "- If the request is unclear, or a change could lose work, ask before acting.\n"
@@ -71,11 +71,11 @@ public static class CodeModePromptService
     public const string DefaultCompactPreamble =
         "# Working as a coding agent\n\n"
         + "You change files and run commands in a workspace through tools.\n"
-        + "- Find with code_glob/code_grep and read with code_read before editing. Never guess.\n"
+        + "- code_map shows the shape; find with code_glob/code_grep, read with code_read before editing. Never guess.\n"
         + "- Edit with code_edit, oldText copied exactly. code_write only for new files.\n"
         + "- One tool call at a time; read each result.\n"
         + "- Three or more steps: keep a code_todo list.\n"
-        + "- After changes, run the checks with code_bash, unless the project says not to.\n"
+        + "- After changes, run the checks (code_check, else code_bash), unless the project says not to.\n"
         + "- Arguments: one valid JSON object. Do not repeat a refused call.\n"
         + "- Unclear or risky: ask first. Finish with a short summary.\n"
         + "- The project's instructions below take precedence.";
@@ -143,7 +143,7 @@ public static class CodeModePromptService
         sb.Append(DescribeMode(approvalMode, unattended)).Append('.');
         if (unverified)
         {
-            sb.Append(" Your last changes were not checked: run the project's build or tests with code_bash before going on, unless the project's instructions say not to.");
+            sb.Append(" Your last changes were not checked: run the project's checks with code_check or code_bash before going on, unless the project's instructions say not to.");
         }
         sb.Append(']');
         return sb.ToString();

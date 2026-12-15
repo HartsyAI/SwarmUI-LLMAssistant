@@ -173,32 +173,56 @@ public static class WorkspaceEndpoints
         return await Tools.BuiltIn.CodeReadTool.Run(workspace, new JObject { ["path"] = path, ["offset"] = offset, ["limit"] = limit }, Program.GlobalProgramCancel);
     }
 
-    /// <summary>The files the chat's file tools changed that now differ from before: <c>{success, changes[]}</c>, each <c>{path, status (created | modified | deleted), added, removed,
-    /// binary, large, revertable, conflict}</c>. Request: <c>{ threadId }</c>. Needs <c>llm_code_mode</c>. Changes made by <c>code_bash</c> commands are not tracked.</summary>
-    public static Task<JObject> LLMAssistantListWorkspaceChanges(Session session, string threadId)
+    /// <summary>The files changed in the chat's workspace, in one of two views. <c>source</c> <c>session</c> (the default): what the chat's file tools
+    /// changed that now differ from before, from the change journal — <c>{success, changes[]}</c>, each <c>{path, status (created | modified | deleted), added, removed,
+    /// binary, large, revertable, conflict}</c>. <c>source</c> <c>head</c>: everything that differs from the repository's HEAD (the workspace must be in a git
+    /// repository; the same fields plus <c>truncated</c>, and <c>revertable</c> is always false — putting a file back is git's job, not the journal's).
+    /// Request: <c>{ threadId, source? }</c>. Needs <c>llm_code_mode</c>. Changes made by <c>code_bash</c> commands are not tracked in the session view.</summary>
+    public static async Task<JObject> LLMAssistantListWorkspaceChanges(Session session, string threadId, string source = "session")
     {
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
         if (workspace is null)
         {
-            return Task.FromResult(failure);
+            return failure;
+        }
+        if (source == "head")
+        {
+            WorkspaceGit.HeadChanges head = await WorkspaceGit.HeadChangesAsync(workspace, Program.GlobalProgramCancel);
+            if (head.Error is not null)
+            {
+                return new JObject { ["success"] = false, ["error"] = head.Error };
+            }
+            return new JObject { ["success"] = true, ["changes"] = new JArray(head.Changes.Select(c => ChangeJson(c, includeDiff: false))), ["truncated"] = head.Truncated };
         }
         List<ChangeJournalService.FileChange> changes = ChangeJournalService.List(session.User, threadId, workspace);
-        return Task.FromResult(new JObject { ["success"] = true, ["changes"] = new JArray(changes.Select(ChangeJson)) });
+        return new JObject { ["success"] = true, ["changes"] = new JArray(changes.Select(ChangeJson)) };
     }
 
     /// <summary>One changed file with its diff: <c>{success, change}</c>, the change as in <see cref="LLMAssistantListWorkspaceChanges"/> plus <c>diff</c> (unified, drawn as coloured
-    /// rows) and <c>diffTruncated</c>. Request: <c>{ threadId, path }</c>. Needs <c>llm_code_mode</c>.</summary>
-    public static Task<JObject> LLMAssistantGetWorkspaceChange(Session session, string threadId, string path)
+    /// rows) and <c>diffTruncated</c>. Request: <c>{ threadId, path, source? }</c>. Needs <c>llm_code_mode</c>.</summary>
+    public static async Task<JObject> LLMAssistantGetWorkspaceChange(Session session, string threadId, string path, string source = "session")
     {
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
         if (workspace is null)
         {
-            return Task.FromResult(failure);
+            return failure;
         }
-        ChangeJournalService.FileChange change = ChangeJournalService.List(session.User, threadId, workspace, withDiff: true, onlyPath: path ?? "").FirstOrDefault();
-        return Task.FromResult(change is null
+        if (source == "head")
+        {
+            WorkspaceGit.HeadChanges head = await WorkspaceGit.HeadChangesAsync(workspace, Program.GlobalProgramCancel, withDiff: true, onlyPath: path ?? "");
+            if (head.Error is not null)
+            {
+                return new JObject { ["success"] = false, ["error"] = head.Error };
+            }
+            ChangeJournalService.FileChange change = head.Changes.FirstOrDefault();
+            return change is null
+                ? new JObject { ["success"] = false, ["error"] = "That file has no change to show." }
+                : new JObject { ["success"] = true, ["change"] = ChangeJson(change, includeDiff: true) };
+        }
+        ChangeJournalService.FileChange journal = ChangeJournalService.List(session.User, threadId, workspace, withDiff: true, onlyPath: path ?? "").FirstOrDefault();
+        return journal is null
             ? new JObject { ["success"] = false, ["error"] = "That file has no change to show (it may have been put back already)." }
-            : new JObject { ["success"] = true, ["change"] = ChangeJson(change, includeDiff: true) });
+            : new JObject { ["success"] = true, ["change"] = ChangeJson(journal, includeDiff: true) };
     }
 
     /// <summary>Puts a changed file back as it was before the chat's file tools touched it (a file the assistant created is deleted). Request: <c>{ threadId, path?, force? }</c>;
