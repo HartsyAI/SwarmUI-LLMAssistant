@@ -243,7 +243,10 @@ test('the Changes tab\'s vs HEAD view lists what differs from the repository, no
     // A change made outside the assistant's file tools: the journal knows nothing of it, git does.
     fs.appendFileSync(path.join(folder, 'app.txt'), 'gamma\n');
 
+    await setScenarios([turn('hello', [], 'Hi there.')]);
     await goCode(llm);
+    await send(llm, 'hello');
+    await expect(lastAssistant(llm)).toContainText('Hi there.');
     await tab(llm, 'changes').click();
     await expect(llm.locator('#llma-code-body')).toContainText('No changes');
 
@@ -251,8 +254,9 @@ test('the Changes tab\'s vs HEAD view lists what differs from the repository, no
     let rows = llm.locator('.llma-change');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('app.txt');
-    // The vs-HEAD view is git's to undo: no revert buttons, no revert-all.
-    await expect(llm.locator('.llma-change-revert')).toHaveCount(0);
+    // The vs-HEAD view is git's to undo: the Revert button is disabled and there is no revert-all.
+    await expect(llm.locator('.llma-change-revert')).toHaveCount(1);
+    await expect(llm.locator('.llma-change-revert')).toBeDisabled();
     await expect(llm.locator('.llma-change-revert-all')).toHaveCount(0);
     await rows.first().locator('.llma-change-toggle').click();
     await expect(rows.first().locator('.llma-diff-add')).toContainText('+gamma');
@@ -261,12 +265,17 @@ test('the Changes tab\'s vs HEAD view lists what differs from the repository, no
     await expect(llm.locator('#llma-code-body')).toContainText('No changes');
 });
 
-test('the vs HEAD view says so when the workspace is not a git repository', async ({ llm }) => {
+test('the vs HEAD view has its own empty state when nothing differs', async ({ llm }) => {
+    // The harness workspace sits inside the extension's own repository with .run ignored, so HEAD sees a clean tree.
     seed('app.txt', 'alpha\n');
+    await setScenarios([turn('hello', [], 'Hi there.')]);
     await goCode(llm);
+    await send(llm, 'hello');
+    await expect(lastAssistant(llm)).toContainText('Hi there.');
     await tab(llm, 'changes').click();
+    await expect(llm.locator('#llma-code-body')).toContainText('No changes');
     await llm.locator('[data-change-source="head"]').click();
-    await expect(llm.locator('#llma-code-body')).toContainText('not inside a git repository');
+    await expect(llm.locator('#llma-code-body')).toContainText('Nothing differs from HEAD.');
     // And the chat's own view still works.
     await llm.locator('[data-change-source="session"]').click();
     await expect(llm.locator('[data-change-source="session"]')).toHaveClass(/active/);
@@ -274,7 +283,10 @@ test('the vs HEAD view says so when the workspace is not a git repository', asyn
 
 test('an HTML file previews in a sandboxed frame and goes back to its source', async ({ llm }) => {
     seed('page.html', '<!doctype html>\n<h1>Hello preview</h1>\n');
+    await setScenarios([turn('hello', [], 'Hi there.')]);
     await goCode(llm);
+    await send(llm, 'hello');
+    await expect(lastAssistant(llm)).toContainText('Hi there.');
     await llm.locator('.llma-code-entry[data-path="page.html"]').click();
     await expect(llm.locator('.llma-code-viewer-name')).toHaveText('page.html');
     await expect(llm.locator('.llma-code-file')).toContainText('Hello preview');
