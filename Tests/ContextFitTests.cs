@@ -133,6 +133,39 @@ public class ContextFitTests
     }
 
     [Fact]
+    public void AKeptSummaryAndTheUserMessageAfterItJoinIntoOneUserMessage()
+    {
+        // A trim can keep the summary (a user-role message) and then a user message; the request must not carry two user messages side by side.
+        List<ChatMessageData> kept =
+        [
+            new() { Role = "user", Content = "[Summary]", Id = "s", Media = [new LLMMediaAttachment { Type = "url", Data = "a.png" }] },
+            new() { Role = "user", Content = "newest question", Id = "q", Media = [new LLMMediaAttachment { Type = "url", Data = "b.png" }] },
+            new() { Role = "assistant", Content = "answer", Id = "a" },
+        ];
+        List<ChatMessageData> joined = TurnSetupService.JoinUserRuns(kept);
+        Assert.Equal(2, joined.Count);
+        Assert.Equal("user", joined[0].Role);
+        Assert.Equal("[Summary]\n\nnewest question", joined[0].Content);
+        Assert.Equal("s", joined[0].Id);
+        Assert.Equal(["a.png", "b.png"], joined[0].Media.Select(m => m.Data));
+        Assert.Equal("assistant", joined[1].Role);
+    }
+
+    [Fact]
+    public void TheRequestAlternatesRolesAfterTheNoticeIsAdded()
+    {
+        List<ChatMessageData> kept =
+        [
+            new() { Role = "user", Content = "[Summary]", Id = "s" },
+            new() { Role = "user", Content = "question", Id = "q" },
+        ];
+        List<ChatMessageData> withNotice = TurnSetupService.WithOmittedNotice(TurnSetupService.JoinUserRuns(kept), 3);
+        Assert.Single(withNotice);
+        Assert.Contains("[Summary]", withNotice[0].Content);
+        Assert.Contains("question", withNotice[0].Content);
+    }
+
+    [Fact]
     public void AMessageCountsItsCallsAndTheirCappedResults()
     {
         ChatMessageData message = new()
