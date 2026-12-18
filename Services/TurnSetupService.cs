@@ -71,8 +71,9 @@ public static class TurnSetupService
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         // A chat with skills to offer gets the skill tool and a one-line-per-skill index (see PromptAssetService).
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
-        // A chat that has a summary can search the part it covers (see RecallHistoryTool).
-        enabledTools = RecallHistoryTool.WithRecallTool(enabledTools, thread, settings, session.User, toolsOn);
+        // A chat that has a summary can search the part it covers (see RecallHistoryTool). Kept apart so a compaction in this turn can redo this step.
+        List<JObject> toolsBeforeRecall = enabledTools;
+        enabledTools = RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn);
         // A session the assistant started can use only the tools it was given, whatever its assistant lists, and is told what it is for.
         enabledTools = SessionManager.NarrowTools(enabledTools, thread);
         // The chat-model style for the model answering this turn goes right after the instruction, before anything else is appended; its tools task is on when tools are really sent (see LlmAddendumService).
@@ -98,8 +99,16 @@ public static class TurnSetupService
         }
         else
         {
+            int compactionsBefore = CompactionPlanner.Records(thread).Count;
             thread = await ChatEndpoints.AutoCompactIfDueAsync(notify, session, threadId, thread, model, modelInfo, settings, systemPrompt, ct, toolTokens);
             systemPrompt = WorkingMemoryService.Append(basePrompt, session.User, thread);
+            if (CompactionPlanner.Records(thread).Count != compactionsBefore)
+            {
+                // The chat has a summary now, so recall_history is offered from this turn on, not only from the next one; its definition joins the tokens.
+                enabledTools = SessionManager.NarrowTools(RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn), thread);
+                offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId);
+                toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+            }
         }
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.

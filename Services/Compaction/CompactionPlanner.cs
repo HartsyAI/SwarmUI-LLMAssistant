@@ -21,21 +21,29 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Compaction;
 /// <param name="TipMessageId">The newest message the chat had when the summary was made. A reply at or before it reported its size from before the
 /// summary, so that figure no longer describes what is sent.</param>
 public sealed record CompactionRecord(string Id, string UpToMessageId, string CoverHash, string Summary, int MessageCount, long TokensBefore, string Model, string CreatedAt,
-    string TipMessageId = "")
+    string TipMessageId = "", JObject WorkingMemoryUpdate = null)
 {
     /// <summary>The JSON a thread stores in its <c>compactions</c> list.</summary>
-    public JObject ToJson() => new()
+    public JObject ToJson()
     {
-        ["id"] = Id,
-        ["upToMessageId"] = UpToMessageId,
-        ["coverHash"] = CoverHash,
-        ["summary"] = Summary,
-        ["messageCount"] = MessageCount,
-        ["tokensBefore"] = TokensBefore,
-        ["model"] = Model,
-        ["createdAt"] = CreatedAt,
-        ["tipMessageId"] = TipMessageId,
-    };
+        JObject json = new()
+        {
+            ["id"] = Id,
+            ["upToMessageId"] = UpToMessageId,
+            ["coverHash"] = CoverHash,
+            ["summary"] = Summary,
+            ["messageCount"] = MessageCount,
+            ["tokensBefore"] = TokensBefore,
+            ["model"] = Model,
+            ["createdAt"] = CreatedAt,
+            ["tipMessageId"] = TipMessageId,
+        };
+        if (WorkingMemoryUpdate is not null)
+        {
+            json["workingMemoryUpdate"] = WorkingMemoryUpdate.DeepClone() as JObject;
+        }
+        return json;
+    }
 
     /// <summary>Reads <see cref="ToJson"/>'s form, or null when the entry is not a usable record.</summary>
     public static CompactionRecord FromJson(JToken json)
@@ -46,7 +54,7 @@ public sealed record CompactionRecord(string Id, string UpToMessageId, string Co
         }
         return new CompactionRecord(obj.Value<string>("id") ?? "", obj.Value<string>("upToMessageId"), obj.Value<string>("coverHash") ?? "",
             obj.Value<string>("summary"), obj.Value<int?>("messageCount") ?? 0, obj.Value<long?>("tokensBefore") ?? 0, obj.Value<string>("model") ?? "",
-            obj.Value<string>("createdAt") ?? "", obj.Value<string>("tipMessageId") ?? "");
+            obj.Value<string>("createdAt") ?? "", obj.Value<string>("tipMessageId") ?? "", obj["workingMemoryUpdate"] as JObject);
     }
 }
 
