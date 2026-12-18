@@ -121,7 +121,7 @@ public static class TurnSetupService
         {
             // The last tier: pruning and summarizing did not make the request fit (or the summary failed). The oldest messages are left out of this request only,
             // never from the chat, and the model is told so; the client is told too.
-            history = WithOmittedNotice(fitted, historyOverflow);
+            history = WithOmittedNotice(JoinUserRuns(fitted), historyOverflow);
             if (notify is not null && !dryRun)
             {
                 await notify(new JObject { ["contextTrimmed"] = historyOverflow });
@@ -196,6 +196,30 @@ public static class TurnSetupService
         List<ChatMessageData> fitted = front == 1 ? [history[0]] : [];
         fitted.AddRange(body.Skip(body.Count - count));
         return (fitted, budget.Overflow);
+    }
+
+    /// <summary>Joins each run of user messages that a trim left side by side (a summary and the kept user message after it), so the request alternates
+    /// roles as chat templates expect. Content and media are kept in order; the chat itself is not touched.</summary>
+    internal static List<ChatMessageData> JoinUserRuns(List<ChatMessageData> fitted)
+    {
+        List<ChatMessageData> joined = [];
+        foreach (ChatMessageData message in fitted)
+        {
+            if (joined.Count == 0 || joined[^1].Role != LLMRoles.User || message.Role != LLMRoles.User)
+            {
+                joined.Add(message);
+                continue;
+            }
+            ChatMessageData previous = joined[^1];
+            joined[^1] = new ChatMessageData
+            {
+                Role = LLMRoles.User,
+                Content = string.Join("\n\n", new[] { previous.Content, message.Content }.Where(text => !string.IsNullOrEmpty(text))),
+                Id = previous.Id,
+                Media = previous.Media is null && message.Media is null ? null : [.. previous.Media ?? [], .. message.Media ?? []],
+            };
+        }
+        return joined;
     }
 
     /// <summary>The history with a note at its start that <paramref name="omitted"/> earlier messages were left out of this request. The note joins the first
