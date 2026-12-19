@@ -29,6 +29,26 @@ public static class CodeToolDefinitions
         Add(tools, now, ToolConstants.CodeBash, "Run Command (workspace)",
             "Run a shell command with the chat's workspace as its starting folder (cmd.exe on Windows, /bin/sh elsewhere) and return its exit code, standard output and standard error. The workspace is where it starts, not a fence: the command runs as the SwarmUI user and can reach anything that user can. Long output is cut.",
             Props(("command", "string", "The command line."), ("workingDirectory", "string", "Folder to start in, relative to the workspace (default: the workspace)."), ("timeoutSeconds", "integer", "Stop the command after this long (default 120, at most 600).")), ["command"]);
+        Add(tools, now, ToolConstants.CodeCheck, "Run Checks (workspace)",
+            "Run the checks the workspace declares and report what they found as file/line diagnostics. The checks come from .llma.json ({\"checks\": [\"dotnet build\", {\"name\": \"test\", \"command\": \"dotnet test\"}]}) or, when that file has none, from AGENTS.md front matter. Pass name to run one check; without it every declared check runs. This is the project's own build/test/lint commands, so prefer it over guessing one for code_bash.",
+            Props(("name", "string", "Run only this check: its name, or its 1-based position."), ("workingDirectory", "string", "Folder the checks start in, relative to the workspace (default: the workspace)."), ("timeoutSeconds", "integer", "Stop each check after this long (default 300, at most 600).")), []);
+        Add(tools, now, ToolConstants.CodeGit, "Git (workspace)",
+            "Git in the chat's workspace when it is a repository. action status lists what differs from HEAD; diff shows the changes as a patch (staged=true for staged only); log lists recent commits; show shows one commit (ref, default HEAD); commit stages paths (or everything) and commits with message; branch lists branches, or with name creates and switches to it (delete=true removes it). Commits and branch changes always ask the user first. There is no push, fetch or reset.",
+            new JObject
+            {
+                ["action"] = new JObject { ["type"] = "string", ["enum"] = new JArray("status", "diff", "log", "show", "commit", "branch"), ["description"] = "What to do." },
+                ["path"] = new JObject { ["type"] = "string", ["description"] = "Limit to this file or folder, relative to the workspace." },
+                ["staged"] = new JObject { ["type"] = "boolean", ["description"] = "For diff: only staged changes (default: everything that differs from HEAD)." },
+                ["ref"] = new JObject { ["type"] = "string", ["description"] = "For log and show: the commit to start from (default HEAD)." },
+                ["limit"] = new JObject { ["type"] = "integer", ["description"] = "For log: how many commits (default 10, at most 50)." },
+                ["message"] = new JObject { ["type"] = "string", ["description"] = "For commit: what the commit is for." },
+                ["paths"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "For commit: the files to stage; without it everything under the workspace is staged." },
+                ["name"] = new JObject { ["type"] = "string", ["description"] = "For branch: the branch to create, switch to, or (with delete) remove." },
+                ["delete"] = new JObject { ["type"] = "boolean", ["description"] = "For branch: delete the named branch instead." },
+            }, ["action"]);
+        Add(tools, now, ToolConstants.CodeMap, "Map Workspace (workspace)",
+            "Show the shape of the chat's workspace at a glance: its top-level folders with file counts, sizes and the file types inside, then the loose files. The cheap first look before code_glob and code_grep; pass path to map one folder instead of the whole workspace.",
+            Props(("path", "string", "Folder to map, relative to the workspace (default: the workspace).")), []);
         Add(tools, now, ToolConstants.CodeTodo, "Task List",
             "Keep the task list for the job being done in the chat's workspace. Call it with the whole list each time: when you plan a job, and whenever a task starts or finishes. Each task has content and a status of pending, in_progress or completed. Use it for jobs with several steps.",
             new JObject

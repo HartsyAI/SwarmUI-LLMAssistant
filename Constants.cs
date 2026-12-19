@@ -158,10 +158,11 @@ public static class ToolConstants
 
     /// <summary>IDs of the code tools: they work in a chat's workspace, are off by default and need <c>llm_code_mode</c>. They are not in
     /// <see cref="BuiltInIds"/>, so no assistant has them until someone switches them on.</summary>
-    public const string CodeRead = "code_read", CodeWrite = "code_write", CodeEdit = "code_edit", CodeGlob = "code_glob", CodeGrep = "code_grep", CodeBash = "code_bash", CodeTodo = "code_todo";
+    public const string CodeRead = "code_read", CodeWrite = "code_write", CodeEdit = "code_edit", CodeGlob = "code_glob", CodeGrep = "code_grep", CodeBash = "code_bash", CodeTodo = "code_todo",
+        CodeCheck = "code_check", CodeGit = "code_git", CodeMap = "code_map";
 
     /// <summary>All the code tool IDs (each is its own handler id).</summary>
-    public static readonly string[] CodeIds = [CodeRead, CodeWrite, CodeEdit, CodeGlob, CodeGrep, CodeBash, CodeTodo];
+    public static readonly string[] CodeIds = [CodeRead, CodeWrite, CodeEdit, CodeGlob, CodeGrep, CodeBash, CodeTodo, CodeCheck, CodeGit, CodeMap];
 
     /// <summary>IDs of the session tools: they let an assistant start chats of its own and direct them (see <see cref="Services.Sessions.SessionManager"/>). Like the code tools they are
     /// not in <see cref="BuiltInIds"/> and are off by default; an assistant lists the ones it may use, and each needs <c>llm_tool_sessions</c>.</summary>
