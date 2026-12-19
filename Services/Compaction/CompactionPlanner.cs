@@ -189,6 +189,13 @@ public static class CompactionPlanner
             long reported = path[i]["meta"]?["usage"]?.Value<long?>("contextTokens") ?? 0;
             if (reported > 0)
             {
+                // A later edit to the reported prefix changes its size. Older reports may also be stale, so recount the path.
+                if (path.Take(i + 1).Any(m => m["editedAt"] is JToken edit &&
+                    (!DateTimeOffset.TryParse(edit.ToString(), out DateTimeOffset edited) ||
+                     !DateTimeOffset.TryParse(path[i]["timestamp"]?.ToString(), out DateTimeOffset measured) || edited >= measured)))
+                {
+                    break;
+                }
                 // The reported size already holds the documents sent up to that reply: only what later ones add to the (bounded) total is new.
                 return (reported + Pruned(path, pruneIndex).Skip(i + 1).Sum(m => (long)EstimateMessage(m, tokensPerChar)) + EstimateDocuments(path, documentBudget) - EstimateDocuments(path.Take(i + 1), documentBudget), true);
             }
