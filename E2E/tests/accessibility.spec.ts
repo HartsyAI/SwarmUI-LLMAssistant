@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Accessibility of the chat UI: axe on the main views in the dark and light themes, keyboard navigation, focus, the live region, reduced motion and touch sizes.
@@ -63,7 +63,8 @@ const heard = (page: Page): Promise<string[]> => page.evaluate(() => (window as 
 
 /** Prices the mock model, with a daily budget that one reply passes: the figures, the warning and their popovers all show. */
 async function priceReplies(page: Page) {
-    let saved = await api(page, 'LLMAssistantSaveUsageSettings', { currency: 'USD', prices: { 'mock-model': { input: 2, output: 10 } }, budget: { enabled: true, daily: 0.001, weekly: 0 } });
+    // A small daily limit: the mock's prompts are short now that the tools are off for this file, and a few replies must still reach it.
+    let saved = await api(page, 'LLMAssistantSaveUsageSettings', { currency: 'USD', prices: { 'mock-model': { input: 2, output: 10 } }, budget: { enabled: true, daily: 0.00001, weekly: 0 } });
     expect(saved.success, JSON.stringify(saved)).toBe(true);
 }
 
@@ -590,6 +591,8 @@ test('opening a popover of choices from the keyboard focuses the chosen one', as
 
 test('usage figures work from the keyboard, and their popover gives focus back', async ({ llm }) => {
     await priceReplies(llm);
+    // The built-in tools would fill this file's 4,000-token window and trim the chat, so they are off for this test.
+    let builtInTools = await switchOffBuiltInTools(llm);
     try {
         await pricedExchange(llm, 'count one');
         await pricedExchange(llm, 'count two');
@@ -639,6 +642,7 @@ test('usage figures work from the keyboard, and their popover gives focus back',
     }
     finally {
         await clearPrices(llm);
+        await restoreTools(llm, builtInTools);
     }
 });
 

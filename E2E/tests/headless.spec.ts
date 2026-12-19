@@ -1,4 +1,4 @@
-import { test, expect, setScenarios, mockRequests, clearRequests, api, embeddingRequests, clearEmbeddingRequests, failEmbeddings, reopen } from './fixtures';
+import { test, expect, setScenarios, mockRequests, clearRequests, api, embeddingRequests, clearEmbeddingRequests, failEmbeddings, reopen, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // The setup check, and the headless turn (one request, one reply) with its dry run.
@@ -119,20 +119,26 @@ test('a request with no chat makes one, returns the reply, and the chat is there
 });
 
 test('passing the chat back carries the conversation on, and the model is sent the history', async ({ llm }) => {
-    await setScenarios([
-        { match: 'my name is Ada', rounds: [{ text: 'Nice to meet you, Ada.' }] },
-        { match: 'what is my name', rounds: [{ text: 'Your name is Ada.' }] },
-    ]);
-    let first = await run(llm, { message: 'my name is Ada' });
-    await clearRequests();
-    let second = await run(llm, { message: 'what is my name', threadId: first.threadId });
-    expect(second).toMatchObject({ success: true, response: 'Your name is Ada.', threadId: first.threadId });
-    expect(second.created).toBeUndefined();
-    let sent = (await mockRequests()).find(r => JSON.stringify(r.messages).includes('what is my name'));
-    let text = JSON.stringify(sent.messages);
-    expect(text).toContain('my name is Ada');
-    expect(text).toContain('Nice to meet you, Ada.');
-    expect((await thread(llm, first.threadId)).messages).toHaveLength(4);
+    // The built-in tools would fill the 4,000-token window, so the history is only sent whole with them off.
+    let tools = await switchOffBuiltInTools(llm);
+    try {
+        await setScenarios([
+            { match: 'my name is Ada', rounds: [{ text: 'Nice to meet you, Ada.' }] },
+            { match: 'what is my name', rounds: [{ text: 'Your name is Ada.' }] },
+        ]);
+        let first = await run(llm, { message: 'my name is Ada' });
+        await clearRequests();
+        let second = await run(llm, { message: 'what is my name', threadId: first.threadId });
+        expect(second).toMatchObject({ success: true, response: 'Your name is Ada.', threadId: first.threadId });
+        expect(second.created).toBeUndefined();
+        let sent = (await mockRequests()).find(r => JSON.stringify(r.messages).includes('what is my name'));
+        let text = JSON.stringify(sent.messages);
+        expect(text).toContain('my name is Ada');
+        expect(text).toContain('Nice to meet you, Ada.');
+        expect((await thread(llm, first.threadId)).messages).toHaveLength(4);
+    } finally {
+        await restoreTools(llm, tools);
+    }
 });
 
 test('a tool that only reads runs, one that changes something is refused because nobody can approve it, and Auto lets it run', async ({ llm }) => {
@@ -176,9 +182,11 @@ test('a dry run builds the request and reports on it without calling the model, 
     await clearRequests();
 
     let existing = await run(llm, { message: 'a question for the next turn', threadId: first.threadId, dryRun: true });
-    expect(existing).toMatchObject({ success: true, dryRun: true, modelFound: true, threadId: first.threadId, approvalMode: 'ask', wouldCompact: false });
-    // The history it would send: the two messages so far and the new one.
-    expect(existing.historyMessages).toBe(3);
+    expect(existing).toMatchObject({ success: true, dryRun: true, modelFound: true, threadId: first.threadId, approvalMode: 'ask', wouldCompact: true });
+    // With the tools' definitions counted, the instructions and tools alone are past the 80% mark of this 4,000-token window, so a summary would be wanted;
+    // the dry run says so and still does not make it.
+    // The history it would send: with the tools' definitions counted, the window keeps only the new message (the older two would be left out of the request).
+    expect(existing.historyMessages).toBe(1);
     expect(existing.tools).toContain('memory_read');
     expect(existing.systemPromptChars).toBeGreaterThan(0);
     expect(existing.estimatedPromptTokens).toBeGreaterThan(0);

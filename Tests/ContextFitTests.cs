@@ -55,10 +55,10 @@ public class ContextFitTests
     [Fact]
     public void TheOldestMessagesGoFirstAndTheNewestStay()
     {
-        // 10 messages of 100 tokens in a 1000-token window: one token is kept back, so 9 fit.
+        // 10 messages of 100 tokens in a 1000-token window. The fit plans within 900 (a tenth is headroom), so 8 fit.
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(Conversation(10), false, 1000, ModelContextProfile.Defaults, 0);
-        Assert.Equal(9, fitted.Count);
-        Assert.Equal("01", Id(fitted[0]));
+        Assert.Equal(8, fitted.Count);
+        Assert.Equal("02", Id(fitted[0]));
         Assert.Equal("09", Id(fitted[^1]));
     }
 
@@ -67,39 +67,102 @@ public class ContextFitTests
     {
         List<ChatMessageData> history = Conversation(11);
         history[0] = new ChatMessageData { Role = "user", Content = CompactionPlanner.SummaryHeading + new string('s', 400 - CompactionPlanner.SummaryHeading.Length - 2) };
-        // The summary takes 100 tokens; the rest have 899 tokens of room, so 8 of the 10 newest fit.
+        // The summary takes 100 tokens; the rest have 799 tokens of room (900 planned, less the summary), so 7 of the 10 newest fit.
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(history, true, 1000, ModelContextProfile.Defaults, 0);
         Assert.Equal(CompactionPlanner.SummaryHeading, fitted[0].Content[..CompactionPlanner.SummaryHeading.Length]);
-        Assert.Equal(9, fitted.Count);
+        Assert.Equal(8, fitted.Count);
         Assert.Equal("10", Id(fitted[^1]));
-        Assert.Equal("03", Id(fitted[1]));
+        Assert.Equal("04", Id(fitted[1]));
     }
 
     [Fact]
     public void TheReplyReserveLeavesLessRoomForHistory()
     {
         ModelContextProfile reserved = ModelContextProfile.Defaults with { ReserveOutputTokens = 500 };
-        // 1000 tokens less a 500-token reserve and one token kept back leaves 499: 4 messages of 100 tokens.
+        // 900 planned less a 500-token reserve leaves 399 (one token kept back): the newest 3 messages of 100 tokens. The newest 4 do not fit with the reserve.
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(Conversation(10), false, 1000, reserved, 0);
-        Assert.Equal(4, fitted.Count);
-        Assert.Equal("06", Id(fitted[0]));
+        Assert.Equal(3, fitted.Count);
+        Assert.Equal("07", Id(fitted[0]));
     }
 
     [Fact]
     public void TheInstructionsAndToolsTakeTheirRoomFirst()
     {
-        // 600 tokens of instructions and tools leave 399 for history: 3 messages of 100 tokens are kept, but the keep-recent floor (4) is never cut.
+        // 600 tokens of instructions and tools leave 300 of the 900 planned for history. The keep-recent floor (4 messages, 400 tokens) does not fit that, so only
+        // the newest message is held to; the room then keeps the newest 2 messages of 100 tokens.
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(Conversation(10), false, 1000, ModelContextProfile.Defaults, 600);
-        Assert.Equal(4, fitted.Count);
+        Assert.Equal(2, fitted.Count);
+        Assert.Equal("08", Id(fitted[0]));
     }
 
     [Fact]
-    public void TheKeepRecentFloorStaysWhenTheRequestCannotFit()
+    public void OnlyTheNewestMessageIsHeldToWhenTheKeptFloorCannotFit()
     {
-        // Floors alone are over the window, so nothing is trimmed below the newest four: the compaction check decides what happens next.
+        // The newest four alone are over the window, so only the newest message is held to (the last tier, which the caller announces): the newest 2 of
+        // 100 tokens fit in the 299 that are left.
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(Conversation(10), false, 300, ModelContextProfile.Defaults, 0);
-        Assert.Equal(4, fitted.Count);
-        Assert.Equal("06", Id(fitted[0]));
+        Assert.Equal(2, fitted.Count);
+        Assert.Equal("08", Id(fitted[0]));
+    }
+
+    [Fact]
+    public void ARoundsMessageCountsItsProseOnce()
+    {
+        // The request replays each round's text, and the content is those texts joined; the rounds' JSON is not sent, so it is not counted.
+        ChatMessageData message = new()
+        {
+            Role = "assistant",
+            Content = new string('x', 100) + new string('y', 100),
+            Rounds =
+            [
+                new JObject { ["text"] = new string('x', 100), ["toolCallIds"] = new JArray() },
+                new JObject { ["text"] = new string('y', 100), ["toolCallIds"] = new JArray() },
+            ],
+        };
+        Assert.Equal(50, TurnSetupService.MessageTokens(message, 1000));
+    }
+
+    [Fact]
+    public void WhenTheFixedPartsFillTheWindowOnlyTheNewestMessageIsSent()
+    {
+        // The instructions and tools alone (1000 tokens) fill this window, so no history fits. The smallest request is the newest message beside them, so
+        // the older ones are left out of it (not sent whole, which would overflow by far more).
+        List<ChatMessageData> fitted = TurnSetupService.FitHistory(Conversation(10), false, 1000, ModelContextProfile.Defaults, 1000);
+        Assert.Single(fitted);
+        Assert.Equal("09", Id(fitted[0]));
+    }
+
+    [Fact]
+    public void AKeptSummaryAndTheUserMessageAfterItJoinIntoOneUserMessage()
+    {
+        // A trim can keep the summary (a user-role message) and then a user message; the request must not carry two user messages side by side.
+        List<ChatMessageData> kept =
+        [
+            new() { Role = "user", Content = "[Summary]", Id = "s", Media = [new LLMMediaAttachment { Type = "url", Data = "a.png" }] },
+            new() { Role = "user", Content = "newest question", Id = "q", Media = [new LLMMediaAttachment { Type = "url", Data = "b.png" }] },
+            new() { Role = "assistant", Content = "answer", Id = "a" },
+        ];
+        List<ChatMessageData> joined = TurnSetupService.JoinUserRuns(kept);
+        Assert.Equal(2, joined.Count);
+        Assert.Equal("user", joined[0].Role);
+        Assert.Equal("[Summary]\n\nnewest question", joined[0].Content);
+        Assert.Equal("s", joined[0].Id);
+        Assert.Equal(["a.png", "b.png"], joined[0].Media.Select(m => m.Data));
+        Assert.Equal("assistant", joined[1].Role);
+    }
+
+    [Fact]
+    public void TheRequestAlternatesRolesAfterTheNoticeIsAdded()
+    {
+        List<ChatMessageData> kept =
+        [
+            new() { Role = "user", Content = "[Summary]", Id = "s" },
+            new() { Role = "user", Content = "question", Id = "q" },
+        ];
+        List<ChatMessageData> withNotice = TurnSetupService.WithOmittedNotice(TurnSetupService.JoinUserRuns(kept), 3);
+        Assert.Single(withNotice);
+        Assert.Contains("[Summary]", withNotice[0].Content);
+        Assert.Contains("question", withNotice[0].Content);
     }
 
     [Fact]
@@ -115,6 +178,20 @@ public class ContextFitTests
         int uncapped = TurnSetupService.MessageTokens(message, 100000);
         Assert.True(capped < uncapped);
         Assert.True(capped >= (40 + 1000) / 4);
+    }
+
+    [Fact]
+    public void AResultTextCountsOnlyWhatTheReplayCarries()
+    {
+        // A call saved with the exact text the model was shown replays that text capped, like any result: the whole text is not counted.
+        ChatMessageData message = new()
+        {
+            Role = "assistant",
+            Content = "",
+            ToolCalls = [new JObject { ["id"] = "c1", ["name"] = "read", ["arguments"] = new JObject(), ["result"] = new JObject { ["success"] = true }, ["resultText"] = new string('r', 5000) }],
+        };
+        int tokens = TurnSetupService.MessageTokens(message, 1000);
+        Assert.True(tokens < 300, $"expected about {(1000 + 14 + 30) / 4} tokens, got {tokens}");
     }
 
     [Fact]
