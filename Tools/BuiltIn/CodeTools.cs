@@ -647,7 +647,13 @@ public sealed class CodeBashTool : CodeToolBase
         {
             return failure;
         }
-        return await Run(workspace, ctx.Args, ctx.Ct, ctx.Output);
+        JObject result = await Run(workspace, ctx.Args, ctx.Ct, ctx.Output);
+        // The last command and how it ended go into the chat's working memory, so the next reply knows where the work stands (see WorkingMemoryService).
+        if (ctx.Session?.User is { } user && !string.IsNullOrEmpty(ctx.ThreadId))
+        {
+            Services.Context.WorkingMemoryService.RecordCommand(user, ctx.ThreadId, ctx.Args["command"]?.ToString(), result["exitCode"]?.Type is JTokenType.Integer ? result["exitCode"].Value<int>() : null, result["success"]?.Value<bool>() == true);
+        }
+        return result;
     }
 
     /// <summary>Does the work in <paramref name="workspace"/>; separate from <see cref="Execute"/> so it can be run without a session. <paramref name="onOutput"/>

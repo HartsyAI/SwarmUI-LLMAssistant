@@ -1,5 +1,6 @@
 using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Services.Context;
 using Hartsy.Extensions.LLMAssistant.Services.Documents;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -40,9 +41,12 @@ public static class CompactionService
         try
         {
             JObject thread = ThreadStorageService.GetThread(session.User, threadId) ?? throw new SwarmReadableErrorException($"Chat '{threadId}' not found.");
-            CompactionRecord record = await SummarizeAsync(thread, session, model, extraInstructions, ct, summarize);
+            (CompactionRecord record, JObject update) = await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize);
             if (record is not null)
             {
+                // The summarizer's working-memory update stays on its own record: it applies only while that record's covered messages do (see
+                // WorkingMemoryService.Get), so an edit or branch that drops them drops the notes they gave too.
+                record = update is null ? record : record with { WorkingMemoryUpdate = update };
                 ThreadStorageService.AddCompaction(session.User, threadId, record.ToJson());
             }
             return record;
@@ -60,6 +64,13 @@ public static class CompactionService
     /// Null when there is nothing to compact.</summary>
     public static async Task<CompactionRecord> SummarizeAsync(JObject thread, Session session, string model, string extraInstructions, CancellationToken ct,
         Summarizer summarize = null)
+        => (await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize)).Record;
+
+    /// <summary>The summary and the working-memory update (null when the model gave none) for the next compaction of <paramref name="thread"/>; neither is saved.
+    /// A summary that does not name every open task and every touched file is asked for once more, with the gaps listed (see <see cref="CompactionChecker"/>). The second
+    /// summary is kept even when it still leaves some out: working memory carries the task list and the touched files whole, so the model still has them.</summary>
+    public static async Task<(CompactionRecord Record, JObject Update)> SummarizeWithUpdateAsync(JObject thread, Session session, string model, string extraInstructions,
+        CancellationToken ct, Summarizer summarize = null)
     {
         List<JObject> path = ThreadStorageService.GetActivePath(thread);
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
@@ -69,20 +80,41 @@ public static class CompactionService
         CompactionPlan plan = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages);
         if (plan is null)
         {
-            return null;
+            return (null, null);
         }
-        ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extraInstructions), CompactionPlanner.SummarizerSystemPrompt, model);
-        input.MaxTokens = profile.SummaryMaxTokens;
-        input.Temperature = SummaryTemperature;
-        input.RequestSession = session;
-        // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
-        input.ConversationId = null;
-        LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
-        string summary = result?.Response?.Trim();
-        if (string.IsNullOrWhiteSpace(summary))
+        List<JObject> openTasks = WorkingMemoryService.OpenTasks(thread);
+        List<string> touchedFiles = WorkingMemoryService.TouchedFiles(session?.User, thread);
+        string summary = null;
+        JObject update = null;
+        string extra = extraInstructions;
+        for (int attempt = 0; ; attempt++)
         {
-            throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."
-                + (result?.FinishReason == LLMGenerateResult.Length ? " It ran out of tokens first; try a model that thinks less." : ""));
+            ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extra), CompactionPlanner.SummarizerSystemPrompt, model);
+            input.MaxTokens = profile.SummaryMaxTokens;
+            input.Temperature = SummaryTemperature;
+            input.RequestSession = session;
+            // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
+            input.ConversationId = null;
+            LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
+            string candidate = WorkingMemory.SplitUpdate(result?.Response, out JObject candidateUpdate);
+            if (attempt > 0 && string.IsNullOrWhiteSpace(candidate))
+            {
+                // The optional gap check must not discard a usable first answer.
+                break;
+            }
+            summary = candidate;
+            update = candidateUpdate ?? update;
+            if (string.IsNullOrWhiteSpace(summary))
+            {
+                throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."
+                    + (result?.FinishReason == LLMGenerateResult.Length ? " It ran out of tokens first; try a model that thinks less." : ""));
+            }
+            List<string> gaps = CompactionChecker.Gaps(summary, openTasks, touchedFiles);
+            if (gaps.Count == 0 || attempt >= 1)
+            {
+                break;
+            }
+            extra = string.IsNullOrWhiteSpace(extraInstructions) ? CompactionChecker.RetryInstruction(gaps) : $"{extraInstructions.Trim()} {CompactionChecker.RetryInstruction(gaps)}";
         }
         // Attached documents count as far as a request would carry them.
         int documentBudget = int.MaxValue;
@@ -92,7 +124,8 @@ public static class CompactionService
             documentBudget = DocumentCaps.From(settings).Budget(ContextWindowService.Resolve(await LLMModelLookup.GetByIdAsync(model, session), settings));
         }
         (long before, _) = CompactionPlanner.EstimateContext(path, active, documentBudget: documentBudget);
-        return new CompactionRecord(Guid.NewGuid().ToString("N"), path[plan.AnchorIndex]["id"]?.ToString(), CompactionPlanner.Fingerprint(path.Take(plan.AnchorIndex + 1)),
+        CompactionRecord record = new(Guid.NewGuid().ToString("N"), path[plan.AnchorIndex]["id"]?.ToString(), CompactionPlanner.Fingerprint(path.Take(plan.AnchorIndex + 1)),
             summary, plan.AnchorIndex + 1, before, model ?? "", DateTime.UtcNow.ToString("o"), path[^1]["id"]?.ToString() ?? "");
+        return (record, update);
     }
 }
