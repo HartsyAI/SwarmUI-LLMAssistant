@@ -244,11 +244,7 @@ public class ExtendedLLMInput
         {
             chars += CharsOf(message);
         }
-        foreach (JObject tool in Tools ?? [])
-        {
-            chars += tool.ToString(Newtonsoft.Json.Formatting.None).Length;
-        }
-        return chars;
+        return chars + Services.ContextWindowService.ToolDefinitionChars(Tools);
     }
 
     /// <summary>The characters one message adds to a request: its text and its calls.</summary>
