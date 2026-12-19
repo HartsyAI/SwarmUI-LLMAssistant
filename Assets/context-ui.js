@@ -121,7 +121,7 @@ class LLMAContextUI {
         }
         let reply = null;
         try {
-            reply = await llmaRequest('LLMAssistantGetContextBudget', { threadId: this.threadId() });
+            reply = await llmaRequest('LLMAssistantGetContextBudget', { threadId: this.threadId(), model: LLMAState.currentModel });
         }
         catch (ex) {
             reply = null;
@@ -404,6 +404,7 @@ class LLMAContextProfiles {
     constructor() {
         /** The model being edited, its profile reply, the draft of unsaved values, and the layer they would write to. */
         this.model = null;
+        this.profileRequest = 0;
         this.data = null;
         this.draft = {};
         this.scope = 'personal';
@@ -439,6 +440,7 @@ class LLMAContextProfiles {
 
     /** Reads the picked model's profile and draws the editor. */
     async select() {
+        let request = ++this.profileRequest;
         let editor = document.getElementById('llma-profile-editor');
         if (!editor || !this.model) {
             return;
@@ -451,7 +453,7 @@ class LLMAContextProfiles {
         catch (ex) {
             reply = null;
         }
-        if (!editor.isConnected) {
+        if (!editor.isConnected || request != this.profileRequest) {
             return;
         }
         if (!reply?.success) {

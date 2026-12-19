@@ -9,6 +9,18 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ContextProfileTests
 {
     [Fact]
+    public void BudgetSlicesExposeNamedValuesDirectly()
+    {
+        JObject budget = TurnSetupService.BuildBudget(8192, ModelContextProfile.Defaults, 0.25, 150, 50, "", [], 0, 0, [], false, 0, false);
+        JArray slices = Assert.IsType<JArray>(budget["slices"]);
+        Assert.Equal(6, slices.Count);
+        Assert.All(slices, slice => Assert.IsType<JObject>(slice));
+        JToken tools = slices.Single(slice => slice.Value<string>("name") == "toolDefinitions");
+        Assert.Equal(50L, tools.Value<long>("wanted"));
+        Assert.Equal(50L, tools.Value<long>("granted"));
+    }
+
+    [Fact]
     public void WithNothingSetEveryModelGetsTheValuesItAlwaysHad()
     {
         ModelContextProfile profile = ContextProfileService.Resolve("any-model", new JObject());

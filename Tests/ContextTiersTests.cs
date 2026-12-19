@@ -189,9 +189,21 @@ public class ContextTiersTests
             Tools = [new JObject { ["name"] = "t" }],
         };
         long before = input.SentChars();
-        Assert.Equal(100 + 50 + new JObject { ["name"] = "t" }.ToString(Newtonsoft.Json.Formatting.None).Length, before);
+        Assert.Equal(100 + 50 + ContextWindowService.ToolDefinitionChars(input.Tools), before);
         long withRound = input.SentChars([new LLMMessage { Role = "tool", Content = new string('r', 30) }]);
         Assert.Equal(before + 30, withRound);
+    }
+
+    [Fact]
+    public void ASystemPromptAlreadyInTheMessagesIsCountedOnce()
+    {
+        // Create and CreateFromHistory put the prompt into Messages as the system message; it must not be counted again from SystemPrompt.
+        ExtendedLLMInput input = new()
+        {
+            SystemPrompt = new string('s', 100),
+            Messages = [new LLMMessage { Role = "system", Content = new string('s', 100) }, new LLMMessage { Role = "user", Content = new string('m', 50) }],
+        };
+        Assert.Equal(150, input.SentChars());
     }
 
     [Fact]

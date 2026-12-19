@@ -238,16 +238,13 @@ public class ExtendedLLMInput
     /// measures a model's tokens against. <paramref name="extra"/> adds messages a round appends to the input.</summary>
     internal long SentChars(IEnumerable<LLMMessage> extra = null)
     {
-        long chars = SystemPrompt?.Length ?? 0;
+        // The prompt is counted once: when the messages already hold it as their system message, it is not counted again.
+        long chars = Messages.Any(m => m.Role == LLMRoles.System) ? 0 : SystemPrompt?.Length ?? 0;
         foreach (LLMMessage message in Messages.Concat(extra ?? []))
         {
             chars += CharsOf(message);
         }
-        foreach (JObject tool in Tools ?? [])
-        {
-            chars += tool.ToString(Newtonsoft.Json.Formatting.None).Length;
-        }
-        return chars;
+        return chars + Services.ContextWindowService.ToolDefinitionChars(Tools);
     }
 
     /// <summary>The characters one message adds to a request: its text and its calls.</summary>
