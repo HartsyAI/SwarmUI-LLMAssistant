@@ -1448,6 +1448,7 @@ function llmaSetupSettingsModal() {
             if (tab.dataset.tab === 'knowledge') llmaKnowledgeSettings.load();
             if (tab.dataset.tab === 'memory') llmaMemorySettings.load();
             if (tab.dataset.tab === 'usage') llmaUsageSettings.load();
+            if (tab.dataset.tab === 'models' && typeof llmaContextProfiles != 'undefined') llmaContextProfiles.load();
             llmaUpdateSettingsFooter();
             llmaRevealSettingsTab();
         });

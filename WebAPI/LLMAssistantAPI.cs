@@ -318,6 +318,14 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(WorkingMemoryEndpoints.LLMAssistantGetWorkingMemory, false, PermThreads);
         API.RegisterAPICall(WorkingMemoryEndpoints.LLMAssistantSetWorkingMemory, true, PermThreads);
         API.RegisterAPICall(WorkingMemoryEndpoints.LLMAssistantPinMessage, true, PermThreads);
+        // Context controller: per-model profile (settings), the reply budget (a chat's dry run), and compaction summaries (a chat's own).
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantGetContextProfile, false, PermSettings);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantSaveContextProfile, true, PermSettings);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantResetContextProfile, true, PermSettings);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantGetContextBudget, false, PermThreads);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantGetCompactions, false, PermThreads);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantUpdateCompaction, true, PermThreads);
+        API.RegisterAPICall(ContextEndpoints.LLMAssistantRemoveCompaction, true, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantDeleteMessage, true, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantEditMessage, true, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantExportThread, false, PermThreads);

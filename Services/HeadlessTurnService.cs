@@ -253,6 +253,8 @@ public static class HeadlessTurnService
             ["contextWindow"] = prepared.ContextWindow,
             ["wouldCompact"] = prepared.WouldCompact,
             ["historyOverflow"] = prepared.HistoryOverflowMessages,
+            // What the window is spent on, slice by slice (the same report LLMAssistantGetContextBudget returns).
+            ["budget"] = prepared.Budget,
             ["warnings"] = warnings,
         };
     }

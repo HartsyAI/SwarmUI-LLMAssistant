@@ -50,6 +50,47 @@ public static class ContextProfileService
         return profile;
     }
 
+    /// <summary>The fields a per-model or chat entry may set, with the range each must be in. Anything outside it is dropped by <see cref="CleanEntry"/>.</summary>
+    public static readonly (string Key, double Min, double Max)[] EntryFields =
+    [
+        ("compactThreshold", 0.0001, 1),
+        ("keepRecentMessages", 1, 64),
+        ("summaryMaxTokens", 200, 8000),
+        ("reserveOutputTokens", 0, 131072),
+        ("toolReplayChars", 200, 100000),
+        ("memoryBudgetChars", 500, 100000),
+    ];
+
+    /// <summary>A copy of <paramref name="values"/> holding only the fields a model entry may set, each in range (<c>autoCompact</c> must be a boolean, the rest
+    /// whole numbers except <c>compactThreshold</c>). Null values and out-of-range ones are dropped, so a bad entry can never reach the profile. The result is
+    /// empty when nothing valid was given.</summary>
+    public static JObject CleanEntry(JObject values)
+    {
+        JObject clean = [];
+        if (values is null)
+        {
+            return clean;
+        }
+        if (values["autoCompact"] is JValue { Type: JTokenType.Boolean } auto)
+        {
+            clean["autoCompact"] = auto.Value<bool>();
+        }
+        foreach ((string key, double min, double max) in EntryFields)
+        {
+            if (values[key] is not JValue { Type: JTokenType.Integer or JTokenType.Float } value)
+            {
+                continue;
+            }
+            double number = value.Value<double>();
+            if (number < min || number > max || (key != "compactThreshold" && number != Math.Truncate(number)))
+            {
+                continue;
+            }
+            clean[key] = key == "compactThreshold" ? Math.Round(number, 4) : (int)number;
+        }
+        return clean;
+    }
+
     /// <summary>One layer laid over <paramref name="profile"/>. The global layer reads the existing <c>parameters</c> names; a per-model or chat layer reads the fields of <see cref="ModelContextProfile"/>.</summary>
     private static ModelContextProfile Apply(ModelContextProfile profile, JObject layer, bool globalLayer = false)
     {

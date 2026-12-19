@@ -127,7 +127,7 @@
 
         <!-- Context Bar -->
         <div class="llma-context-bar">
-            <div class="llma-ctx-left">
+            <div class="llma-ctx-left llma-ctx-open" id="llma-ctx-open" title="How full the chat is, and what the window is spent on">
                 <span id="llma-ctx-label">No active chat</span>
                 <div class="llma-ctx-track"><div class="llma-ctx-fill" id="llma-ctx-fill"></div></div>
             </div>
@@ -371,6 +371,7 @@
             </div>
             <div class="llma-modal-tabs nav nav-tabs" role="tablist">
                 <button class="nav-link llma-modal-tab active translate" data-tab="general" role="tab" aria-selected="true">General</button>
+                <button class="nav-link llma-modal-tab translate" data-tab="models" role="tab" aria-selected="false">Models</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="assistants" role="tab" aria-selected="false">Assistants</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="tools" role="tab" aria-selected="false">Tools</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="hooks" role="tab" aria-selected="false">Hooks</button>
@@ -391,6 +392,11 @@
                     <div id="llma-readiness" class="mt-3"></div>
                     <!-- Running the first-run guide again (onboarding.js) -->
                     <div id="llma-onboarding-settings" class="mt-3"></div>
+                </div>
+
+                <!-- Models: the per-model context profile editor (context-ui.js) -->
+                <div class="llma-modal-panel" id="llma-settings-models" style="display:none;">
+                    <div id="llma-model-profiles"></div>
                 </div>
 
                 <!-- Assistants -->
