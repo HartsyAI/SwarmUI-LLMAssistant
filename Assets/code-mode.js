@@ -365,17 +365,13 @@ class LLMACodeMode {
         if (!body) {
             return;
         }
-        if (this.changesError) {
-            body.innerHTML = `<div class="text-muted p-2">${llmaEscapeHtml(this.changesError)}</div>`;
-            return;
-        }
         let head = this.changeSource == 'head';
         let toggle = `<div class="btn-group btn-group-sm llma-change-source" role="group" aria-label="${translate('What counts as a change')}">`
             + `<button type="button" class="btn btn-outline-secondary${head ? '' : ' active'}" data-change-source="session">${translate('This chat')}</button>`
             + `<button type="button" class="btn btn-outline-secondary${head ? ' active' : ''}" data-change-source="head" title="${translate('Everything that differs from the repository\'s HEAD')}">${translate('vs HEAD')}</button>`
             + `</div>`;
         if (this.changes.length == 0) {
-            let empty = head
+            let empty = this.changesError ? llmaEscapeHtml(this.changesError) : head
                 ? translate('Nothing differs from HEAD.')
                 : translate('No changes. Files the assistant writes or edits show here with what changed, and can be put back.') + '<br><span class="small">' + translate('Changes made by commands it runs are not tracked.') + '</span>';
             body.innerHTML = `<div class="d-flex align-items-center gap-2 border-bottom px-2 py-1">${toggle}<span class="flex-grow-1"></span></div><div class="text-muted p-2">${empty}</div>`;

@@ -183,43 +183,41 @@ public static class WorkspaceGit
         {
             before = head.Stdout;
         }
-        string after = exists ? await ReadHead(full, ct) : "";
-        if (after is null)
+        string after = "";
+        bool binary = before?.Contains('\0') ?? false;
+        bool large = head.Truncated || (before?.Length ?? 0) > ChangeJournalService.MaxDiffBytes;
+        if (exists && !binary && !large)
         {
-            return null;
+            try
+            {
+                using FileStream stream = new(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                long length = stream.Length;
+                large = length > ChangeJournalService.MaxDiffBytes;
+                if (!large)
+                {
+                    // Bound even a concurrent append. Probe for binary data before decoding the file.
+                    byte[] bytes = new byte[(int)length + 1];
+                    int read = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, cancellationToken: ct);
+                    large = read == bytes.Length;
+                    binary = Array.IndexOf(bytes, (byte)0, 0, read) >= 0;
+                    if (!binary && !large)
+                    {
+                        using StreamReader reader = new(new MemoryStream(bytes, 0, read), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                        after = reader.ReadToEnd();
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
-        bool binary = (exists && LooksBinary(full)) || (before?.Contains('\0') ?? false) || after.Contains('\0');
-        bool large = (exists && new FileInfo(full).Length > ChangeJournalService.MaxDiffBytes) || (before?.Length ?? 0) > ChangeJournalService.MaxDiffBytes;
         if (binary || large)
         {
             return new ChangeJournalService.FileChange(entry.Path, entry.Status, null, null, binary, large, false, false, null, false);
         }
         TextDiff.Result diff = TextDiff.Compare(before ?? "", after);
         return new ChangeJournalService.FileChange(entry.Path, entry.Status, diff.Added, diff.Removed, false, false, false, false, withDiff ? diff.Text : null, diff.Truncated);
-    }
-
-    /// <summary>The file's text for a diff, or null when it cannot be read as one.</summary>
-    private static async Task<string> ReadHead(string full, CancellationToken ct)
-    {
-        try
-        {
-            using FileStream stream = new(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using StreamReader reader = new(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            return await reader.ReadToEndAsync(ct);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Whether the start of a file holds a NUL byte.</summary>
-    private static bool LooksBinary(string path)
-    {
-        byte[] head = new byte[8192];
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        int read = stream.Read(head, 0, head.Length);
-        return Array.IndexOf(head, (byte)0, 0, read) >= 0;
     }
 
     /// <summary>The first line of a git error, for a message a person can read.</summary>

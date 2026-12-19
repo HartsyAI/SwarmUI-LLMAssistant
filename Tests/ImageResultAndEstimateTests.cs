@@ -132,9 +132,14 @@ public sealed class ImageResultAndEstimateTests
     [Fact]
     public void ToolDefinitionsAreCountedAsAProviderIsGivenThem()
     {
-        long one = Tool("alpha", new string('d', 400)).ToString(Newtonsoft.Json.Formatting.None).Length;
-        Assert.Equal(one, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400))]));
-        Assert.Equal(one * 2, ContextWindowService.ToolDefinitionChars([Tool("alpha", new string('d', 400)), Tool("bravo", new string('d', 400))]));
+        JObject first = Tool("alpha", new string('d', 400));
+        JObject second = Tool("bravo", new string('d', 400));
+        long one = ContextWindowService.ToolDefinitionChars([first]);
+        Assert.True(one > 400);
+        first["handlerId"] = new string('x', 5000);
+        Assert.Equal(one, ContextWindowService.ToolDefinitionChars([first]));
+        Assert.Equal(one * 2 - 1, ContextWindowService.ToolDefinitionChars([first, second]));
+        Assert.Equal(0L, ContextWindowService.ToolDefinitionChars([]));
     }
 
     private static JObject Chat(int messages, string content = "Short.")

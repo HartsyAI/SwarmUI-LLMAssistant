@@ -207,7 +207,8 @@ public static class ContextEndpoints
         }
         int pruneIndex = CompactionPlanner.PruneIndex(thread, path);
         int prunedMessages = pruneIndex < 0 ? 0 : path.Take(pruneIndex + 1).Count(CompactionPlanner.IsStubbed);
-        JObject memory = WorkingMemoryService.Get(thread);
+        // The editor must never save a branch-specific summary as a permanent user note.
+        JObject memory = WorkingMemoryService.Stored(thread);
         return new JObject
         {
             ["success"] = true,

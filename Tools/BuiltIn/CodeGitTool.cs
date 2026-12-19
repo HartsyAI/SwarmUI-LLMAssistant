@@ -235,7 +235,19 @@ public sealed class CodeGitTool : CodeToolBase
         {
             return Fail("ref cannot start with '-'.");
         }
-        List<string> gitArgs = ["show", "--format=medium", string.IsNullOrEmpty(reference) ? "HEAD" : reference];
+        string revision = string.IsNullOrEmpty(reference) ? "HEAD" : reference;
+        if (revision.Contains(':'))
+        {
+            return Fail("ref must name a commit, not a path.");
+        }
+        // Resolve once and pass only the verified commit ID. A blob or tree would bypass show's path filter.
+        JObject resolved = await Git(workspace, ["rev-parse", "--verify", "--end-of-options", revision + "^{commit}"], ct);
+        string commit = resolved["stdout"]?.ToString().Trim();
+        if (resolved.Value<bool>("success") != true || commit is null || commit.Length is not (40 or 64) || !commit.All(Uri.IsHexDigit))
+        {
+            return Fail("ref must resolve to one commit.");
+        }
+        List<string> gitArgs = ["show", "--format=medium", commit];
         gitArgs.Add("--");
         gitArgs.Add(path ?? ".");
         return await Git(workspace, gitArgs, ct);

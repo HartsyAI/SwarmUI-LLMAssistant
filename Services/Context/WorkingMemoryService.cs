@@ -12,22 +12,52 @@ public static class WorkingMemoryService
     /// <summary>The most touched files the prompt names. The journal keeps up to <see cref="ChangeJournalService.MaxTrackedFiles"/>; the prompt names the newest of them.</summary>
     public const int MaxPromptFiles = 40;
 
-    /// <summary>The memory a chat holds, normalized. An empty one when the chat has none.</summary>
-    public static JObject Get(JObject thread) => WorkingMemory.Normalize(thread?[WorkingMemory.Key]);
+    /// <summary>The notes the chat's owner wrote or the chat's commands and pins left, normalized. An empty one when the chat has none. The summarizer's
+    /// notes are not in it (see <see cref="Get"/>), so writing this back never makes them permanent.</summary>
+    public static JObject Stored(JObject thread) => WorkingMemory.Normalize(thread?[WorkingMemory.Key]);
+
+    /// <summary>The memory the model is given: the stored notes, then the summarizer's updates that still apply to the chat's active path, oldest first.
+    /// An update applies while the messages its summary covers are still the start of the active path (the check <see cref="CompactionPlanner.FindActive"/>
+    /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too.</summary>
+    public static JObject Get(JObject thread)
+    {
+        JObject memory = Stored(thread);
+        foreach (JObject update in AppliedUpdates(thread))
+        {
+            memory = WorkingMemory.Merge(memory, update);
+        }
+        return memory;
+    }
+
+    /// <summary>The summarizer updates of the chat's records that still match its active path, oldest first.</summary>
+    internal static List<JObject> AppliedUpdates(JObject thread)
+    {
+        List<JObject> updates = [];
+        if (thread is null)
+        {
+            return updates;
+        }
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        foreach (CompactionRecord record in CompactionPlanner.Records(thread))
+        {
+            if (record.WorkingMemoryUpdate is null)
+            {
+                continue;
+            }
+            int index = CompactionPlanner.IndexOf(path, record.UpToMessageId);
+            if (index >= 0 && CompactionPlanner.Fingerprint(path.Take(index + 1)) == record.CoverHash)
+            {
+                updates.Add(record.WorkingMemoryUpdate);
+            }
+        }
+        return updates;
+    }
 
     /// <summary>Replaces a chat's working memory with <paramref name="memory"/> (normalized). Returns the chat as it now is, or null when it was not found.</summary>
     public static JObject Save(User user, string threadId, JToken memory)
         => ThreadStorageService.Mutate(user, threadId, t =>
         {
             t[WorkingMemory.Key] = WorkingMemory.Normalize(memory);
-            return true;
-        });
-
-    /// <summary>Applies a summarizer's update (see <see cref="WorkingMemory.Merge"/>) to a chat's memory. Null when the chat was not found.</summary>
-    public static JObject Merge(User user, string threadId, JObject update)
-        => ThreadStorageService.Mutate(user, threadId, t =>
-        {
-            t[WorkingMemory.Key] = WorkingMemory.Merge(Get(t), update);
             return true;
         });
 
@@ -40,7 +70,7 @@ public static class WorkingMemoryService
         }
         ThreadStorageService.Mutate(user, threadId, t =>
         {
-            t[WorkingMemory.Key] = WorkingMemory.WithCommand(Get(t), WorkingMemory.CommandFor(command, exitCode, success));
+            t[WorkingMemory.Key] = WorkingMemory.WithCommand(Stored(t), WorkingMemory.CommandFor(command, exitCode, success));
             return true;
         });
     }
@@ -60,7 +90,7 @@ public static class WorkingMemoryService
             }
             string role = message?["role"]?.ToString() ?? "";
             string text = message?["content"]?.ToString() ?? "";
-            t[WorkingMemory.Key] = WorkingMemory.WithPin(Get(t), messageId ?? "", role, text, pinned);
+            t[WorkingMemory.Key] = WorkingMemory.WithPin(Stored(t), messageId ?? "", role, text, pinned);
             return true;
         });
         error = problem;

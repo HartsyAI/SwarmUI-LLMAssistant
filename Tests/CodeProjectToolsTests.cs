@@ -176,7 +176,7 @@ public sealed class CodeProjectToolsTests : IDisposable
     [Fact]
     public async Task ACheckRunsItsCommandAndParsesWhatItPrints()
     {
-        Put(".llma.json", "{\"checks\": [{\"name\": \"lint\", \"command\": \"echo src\\\\a.cs(3,4): error CS100: broken\"}]}");
+        Put(".llma.json", "{\"checks\": [{\"name\": \"lint\", \"command\": \"echo src/a.cs:3:4: error: CS100: broken\"}]}");
         JObject result = await Check(("name", "lint"));
         Ok(result);
         JObject one = (JObject)((JArray)result["checks"]!).Single();
@@ -186,7 +186,6 @@ public sealed class CodeProjectToolsTests : IDisposable
         Assert.Single(diagnostics);
         Assert.Equal("error", diagnostics[0]!["severity"]!.ToString());
         Assert.Equal(3, diagnostics[0]!["line"]!.Value<int>());
-        // echo prints the backslashes through on Windows cmd; either way the file part is what was echoed.
         Assert.Contains("a.cs", diagnostics[0]!["file"]!.ToString());
     }
 
@@ -283,6 +282,9 @@ public sealed class CodeProjectToolsTests : IDisposable
         JObject show = await Git(("action", "show"));
         Ok(show);
         Assert.Contains("first", show.Value<string>("stdout"));
+        Assert.Contains("commit", Failed(await Git(("action", "show"), ("ref", "HEAD:a.txt"))));
+        Assert.Contains("commit", Failed(await Git(("action", "show"), ("ref", "HEAD^{tree}"))));
+        Ok(await Git(("action", "show"), ("ref", "HEAD"), ("path", "a.txt")));
     }
 
     [Fact]
@@ -362,6 +364,12 @@ public sealed class CodeProjectToolsTests : IDisposable
         WorkspaceGit.HeadChanges one = await WorkspaceGit.HeadChangesAsync(_workspace, CancellationToken.None, withDiff: true, onlyPath: "a.txt");
         Assert.Single(one.Changes);
         Assert.Equal("a.txt", one.Changes[0].Path);
+
+        Put("binary.dat", "a\0b");
+        Put("large.txt", new string('x', (int)ChangeJournalService.MaxDiffBytes + 1));
+        WorkspaceGit.HeadChanges skipped = await WorkspaceGit.HeadChangesAsync(_workspace, CancellationToken.None, withDiff: true);
+        Assert.Contains(skipped.Changes, c => c.Path == "binary.dat" && c.Binary && c.Diff is null);
+        Assert.Contains(skipped.Changes, c => c.Path == "large.txt" && c.Large && c.Diff is null);
     }
 
     // ---- map and read caps ----

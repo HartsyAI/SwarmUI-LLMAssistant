@@ -306,7 +306,7 @@ test('an HTML file previews in a sandboxed frame and goes back to its source', a
 
 test('code_map, code_check and code_git answer a code-mode chat', async ({ llm }) => {
     seed('src/a.cs', 'class A {}\n');
-    seed('.llma.json', '{"checks": [{"name": "lint", "command": "echo src\\\\a.cs(3,4): error CS100: broken"}]}');
+    seed('.llma.json', '{"checks": [{"name": "lint", "command": "echo src/a.cs:3:4: error: CS100: broken"}]}');
     let [folder] = defaultWorkspaces();
     test.skip(repoWithOneCommit() === null, 'git is not installed');
     fs.appendFileSync(path.join(folder, 'src', 'a.cs'), '// changed\n');
