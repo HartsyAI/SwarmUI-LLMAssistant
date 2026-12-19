@@ -96,7 +96,14 @@ public static class CompactionService
             // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
             input.ConversationId = null;
             LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
-            summary = WorkingMemory.SplitUpdate(result?.Response, out update);
+            string candidate = WorkingMemory.SplitUpdate(result?.Response, out JObject candidateUpdate);
+            if (attempt > 0 && string.IsNullOrWhiteSpace(candidate))
+            {
+                // The optional gap check must not discard a usable first answer.
+                break;
+            }
+            summary = candidate;
+            update = candidateUpdate ?? update;
             if (string.IsNullOrWhiteSpace(summary))
             {
                 throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."

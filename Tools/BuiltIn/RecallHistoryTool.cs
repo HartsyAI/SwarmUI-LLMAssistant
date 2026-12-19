@@ -69,22 +69,29 @@ public sealed class RecallHistoryTool : ToolHandler
         }
         JObject thread = ThreadStorageService.GetThread(user, threadId);
         bool pinnedOff = thread?["toolsEnabled"]?.Type == JTokenType.Boolean && !thread["toolsEnabled"].Value<bool>();
-        return thread is not null && !pinnedOff;
+        return thread is not null && !pinnedOff && Available(thread, SettingsService.GetMergedSettings(user)) is not null;
+    }
+
+    /// <summary>Only offer or grant recall for a summary that still covers the active branch.</summary>
+    private static JObject Available(JObject thread, JObject settings)
+    {
+        if ((settings?["tools"] as JObject)?[ToolConstants.RecallHistory] is not JObject definition
+            || definition["enabled"]?.Value<bool>() == false || thread?["compactions"] is not JArray { Count: > 0 })
+        {
+            return null;
+        }
+        return CompactionPlanner.FindActive(thread, ThreadStorageService.GetActivePath(thread)) is null ? null : definition;
     }
 
     /// <summary>The tools of a chat plus this one, when tool calling is on for the chat, the chat has a summary to search, and the tool is not switched off in the
     /// tool list. Otherwise the tools as they were.</summary>
     public static List<JObject> WithRecallTool(List<JObject> enabled, JObject thread, JObject settings, User user, bool toolsOn)
     {
-        if (!toolsOn || thread is null || enabled.Any(t => t["id"]?.ToString() == ToolConstants.RecallHistory) || CompactionPlanner.Records(thread).Count == 0)
+        if (!toolsOn || thread is null || enabled.Any(t => t["id"]?.ToString() == ToolConstants.RecallHistory))
         {
             return enabled;
         }
-        if ((settings?["tools"] as JObject)?[ToolConstants.RecallHistory] is JObject tool && tool["enabled"]?.Value<bool>() == false)
-        {
-            return enabled;
-        }
-        return (settings?["tools"] as JObject)?[ToolConstants.RecallHistory] is JObject definition ? [.. enabled, definition] : enabled;
+        return Available(thread, settings) is JObject definition ? [.. enabled, definition] : enabled;
     }
 
     private static JObject Fail(string error) => new() { ["success"] = false, ["error"] = error };
