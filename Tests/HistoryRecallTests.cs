@@ -79,10 +79,14 @@ public class HistoryRecallTests
         List<JObject> none = RecallHistoryTool.WithRecallTool([], thread, settings, null, true);
         Assert.Empty(none);
 
+        thread["messages"]![1]!["parentId"] = "m0";
         thread["compactions"] = new JArray(new CompactionRecord("c1", "m0", CompactionPlanner.Fingerprint([Message("m0", "user", "a")]), "summary", 1, 0, "model", "").ToJson());
         Assert.Single(RecallHistoryTool.WithRecallTool([], thread, settings, null, true));
         Assert.Empty(RecallHistoryTool.WithRecallTool([], thread, settings, null, false));
 
+        thread["messages"]![0]!["content"] = "edited";
+        Assert.Empty(RecallHistoryTool.WithRecallTool([], thread, settings, null, true));
+        thread["messages"]![0]!["content"] = "a";
         tool["enabled"] = false;
         Assert.Empty(RecallHistoryTool.WithRecallTool([], thread, settings, null, true));
     }

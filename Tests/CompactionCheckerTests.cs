@@ -88,6 +88,22 @@ public class CompactionCheckerTests
         Assert.Equal("ship it", update!["goal"]!.ToString());
     }
 
+    [Theory]
+    [InlineData("", "First summary")]
+    [InlineData("Write calibration tests", "Write calibration tests")]
+    public async Task RetryKeepsUsableSummaryAndMemoryWhenMissingFromSecondAnswer(string retry, string expected)
+    {
+        int calls = 0;
+        (CompactionRecord record, JObject update) = await CompactionService.SummarizeWithUpdateAsync(Thread(20), null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            string answer = calls++ == 0 ? "First summary\nWORKING_MEMORY: {\"goal\":\"ship it\"}" : retry;
+            return Task.FromResult(new LLMGenerateResult(answer, "", LLMGenerateResult.Stop));
+        });
+        Assert.Equal(2, calls);
+        Assert.Equal(expected, record.Summary);
+        Assert.Equal("ship it", update!["goal"]!.ToString());
+    }
+
     [Fact]
     public async Task ASecondSummaryThatStillLeavesOutAGapIsKeptAndNotAskedAThirdTime()
     {
