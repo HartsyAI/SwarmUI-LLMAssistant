@@ -236,6 +236,21 @@ public class CompactionPlannerTests
     }
 
     [Fact]
+    public void EditingAnEarlierMessageInvalidatesOnlyOlderUsageReports()
+    {
+        List<JObject> path = Path(Thread(6));
+        path[0]["content"] = new string('x', 8000);
+        path[0]["editedAt"] = "2026-01-02T00:00:00Z";
+        path[5]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 100 } };
+        path[5]["timestamp"] = "2026-01-01T00:00:00Z";
+        (long tokens, bool reported) = CompactionPlanner.EstimateContext(path, null);
+        Assert.False(reported);
+        Assert.True(tokens >= 2000);
+        path[5]["timestamp"] = "2026-01-03T00:00:00Z";
+        Assert.True(CompactionPlanner.EstimateContext(path, null).Reported);
+    }
+
+    [Fact]
     public void AReportedFigureBeforeTheSummaryIsStaleAndIsNotUsed()
     {
         JObject thread = Thread(12, (i, m) =>

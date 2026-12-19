@@ -72,8 +72,9 @@ public static class TurnSetupService
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         // A chat with skills to offer gets the skill tool and a one-line-per-skill index (see PromptAssetService).
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
-        // A chat that has a summary can search the part it covers (see RecallHistoryTool).
-        enabledTools = RecallHistoryTool.WithRecallTool(enabledTools, thread, settings, session.User, toolsOn);
+        // A chat that has a summary can search the part it covers (see RecallHistoryTool). Kept apart so a compaction in this turn can redo this step.
+        List<JObject> toolsBeforeRecall = enabledTools;
+        enabledTools = RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn);
         // A session the assistant started can use only the tools it was given, whatever its assistant lists, and is told what it is for.
         enabledTools = SessionManager.NarrowTools(enabledTools, thread);
         // The chat-model style for the model answering this turn goes right after the instruction, before anything else is appended; its tools task is on when tools are really sent (see LlmAddendumService).
@@ -101,9 +102,17 @@ public static class TurnSetupService
         }
         else
         {
+            int compactionsBefore = CompactionPlanner.Records(thread).Count;
             thread = await ChatEndpoints.AutoCompactIfDueAsync(notify, session, threadId, thread, model, modelInfo, settings, systemPrompt, ct, toolTokens);
             memorySection = WorkingMemoryService.Section(session.User, thread);
             systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
+            if (CompactionPlanner.Records(thread).Count != compactionsBefore)
+            {
+                // The chat has a summary now, so recall_history is offered from this turn on, not only from the next one; its definition joins the tokens.
+                enabledTools = SessionManager.NarrowTools(RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn), thread);
+                offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId);
+                toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+            }
         }
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
@@ -128,7 +137,7 @@ public static class TurnSetupService
         {
             // The last tier: pruning and summarizing did not make the request fit (or the summary failed). The oldest messages are left out of this request only,
             // never from the chat, and the model is told so; the client is told too.
-            history = WithOmittedNotice(fitted, historyOverflow);
+            history = WithOmittedNotice(JoinUserRuns(fitted), historyOverflow);
             if (notify is not null && !dryRun)
             {
                 await notify(new JObject { ["contextTrimmed"] = historyOverflow });
@@ -152,7 +161,7 @@ public static class TurnSetupService
     /// <summary>The request's window spent slice by slice, for the dry run and the context inspector: the reply's reserve, the instructions (which include the
     /// skills index, project instructions and memory notes, since they share the prompt text), the tools' definitions, the working memory (measured on its own),
     /// the newest messages kept, and the older history a summary or the trim stands in for. Sizes are estimates at the model's calibrated rate.</summary>
-    private static JObject BuildBudget(int window, ModelContextProfile profile, double tokensPerChar, long fixedTokens, int toolTokens, string memorySection,
+    internal static JObject BuildBudget(int window, ModelContextProfile profile, double tokensPerChar, long fixedTokens, int toolTokens, string memorySection,
         List<long> fullSizes, int front, int keptBody, List<ChatMessageData> sent, bool trimmed, int historyOverflow, bool wouldCompact)
     {
         long promptTokens = fixedTokens - toolTokens;
@@ -169,7 +178,7 @@ public static class TurnSetupService
         long recentWanted = body.Count > 0 ? body.Skip(body.Count - keptBody).Sum() : 0;
         long sentHistory = sent.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar));
         long estimated = instructionsTokens + toolTokens + memoryTokens + profile.ReserveOutputTokens + sentHistory;
-        JArray Slice(string name, long wanted, long granted) => [new JObject { ["name"] = name, ["wanted"] = wanted, ["granted"] = granted }];
+        JObject Slice(string name, long wanted, long granted) => new() { ["name"] = name, ["wanted"] = wanted, ["granted"] = granted };
         return new JObject
         {
             ["window"] = window,
@@ -247,6 +256,30 @@ public static class TurnSetupService
         List<ChatMessageData> fitted = front == 1 ? [history[0]] : [];
         fitted.AddRange(body.Skip(body.Count - count));
         return (fitted, budget.Overflow);
+    }
+
+    /// <summary>Joins each run of user messages that a trim left side by side (a summary and the kept user message after it), so the request alternates
+    /// roles as chat templates expect. Content and media are kept in order; the chat itself is not touched.</summary>
+    internal static List<ChatMessageData> JoinUserRuns(List<ChatMessageData> fitted)
+    {
+        List<ChatMessageData> joined = [];
+        foreach (ChatMessageData message in fitted)
+        {
+            if (joined.Count == 0 || joined[^1].Role != LLMRoles.User || message.Role != LLMRoles.User)
+            {
+                joined.Add(message);
+                continue;
+            }
+            ChatMessageData previous = joined[^1];
+            joined[^1] = new ChatMessageData
+            {
+                Role = LLMRoles.User,
+                Content = string.Join("\n\n", new[] { previous.Content, message.Content }.Where(text => !string.IsNullOrEmpty(text))),
+                Id = previous.Id,
+                Media = previous.Media is null && message.Media is null ? null : [.. previous.Media ?? [], .. message.Media ?? []],
+            };
+        }
+        return joined;
     }
 
     /// <summary>The history with a note at its start that <paramref name="omitted"/> earlier messages were left out of this request. The note joins the first

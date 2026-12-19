@@ -13,15 +13,24 @@ const CODE_TOOLS = ['code_read', 'code_write', 'code_edit', 'code_glob', 'code_g
 
 /** Approvals for a coding turn: reads and the task list run unasked, a write of one named file is allowed, everything else is denied. */
 function codeApprovals(allowedWrites: string[] = []) {
+    let approvedScript = '';
     return (approval: Approval): 'allow' | 'deny' => {
         if (['code_read', 'code_glob', 'code_grep', 'code_todo'].includes(approval.name)) {
             return 'allow';
         }
-        if (['code_write', 'code_edit'].includes(approval.name) && allowedWrites.some(path => String(approval.arguments?.path ?? '').includes(path))) {
+        let args = approval.arguments ?? {};
+        if (allowedWrites.includes(args.path) && ['code_write', 'code_edit'].includes(approval.name)) {
+            if (args.path.endsWith('.py')) {
+                if (approval.name === 'code_write' && !args.overwrite && typeof args.content === 'string' && args.content.trim() === 'print(sum(range(1, 11)))') {
+                    approvedScript = args.path;
+                    return 'allow';
+                }
+                return 'deny';
+            }
             return 'allow';
         }
-        // A shell command that only touches the run's own files; anything else is denied.
-        if (approval.name === 'code_bash' && allowedWrites.some(path => String(approval.arguments?.command ?? '').includes(path))) {
+        if (approval.name === 'code_bash' && !args.workingDirectory && allowedWrites.some(path =>
+            path === approvedScript && /^live-sum-[a-z0-9]+\.py$/.test(path) && ['python', 'python3'].some(python => args.command === `${python} -I -S ${path}`))) {
             return 'allow';
         }
         return 'deny';
@@ -95,8 +104,8 @@ test('110. a multi-step task uses the task list and verifies with a shell comman
     let script = `live-sum-${live.runId}.py`;
     try {
         let result = await live.chatTurn(threadId,
-            `Plan this with the task list tool first: two tasks, "write the script" then "run it". Then write a Python file named ${script} that prints the sum of 1 to 10, `
-            + `and run it with the shell tool to check it prints 55. Tell me the output in one sentence.`,
+            `Plan this with the task list tool first: two tasks, "write the script" then "run it". Then write a Python file named ${script} containing exactly print(sum(range(1, 11))) and no other code, `
+            + `and run exactly python -I -S ${script} (or python3 -I -S ${script}) with the shell tool to check it prints 55. Tell me the output in one sentence.`,
             { maxTokens: 2048, requests: MAX_ROUNDS, approve: codeApprovals([script]), estimate: MAX_ROUNDS * (PROMPT_ALLOWANCE.tools + 2048), timeoutMs: config.turnTimeoutMs * 2 });
         live.expectFinished(result);
         let names = callNames(result);
@@ -104,6 +113,7 @@ test('110. a multi-step task uses the task list and verifies with a shell comman
         expect(names, 'it planned with the task list').toContain('code_todo');
         expect(names, 'it wrote the script').toContain('code_write');
         expect(names, 'it verified with the shell').toContain('code_bash');
+        expect(result.toolResults.some(r => r.name === 'code_bash' && r.result?.exitCode === 0 && r.result?.stdout?.trim() === '55'), 'the shell printed 55').toBe(true);
         let todos = (await live.client.ok('LLMAssistantGetThread', { threadId })).thread?.todos ?? [];
         live.note(`Task list now: ${JSON.stringify(todos).slice(0, 300)}.`);
         let scriptFile = await live.client.call('LLMAssistantReadWorkspaceFile', { threadId, path: script });
@@ -193,8 +203,7 @@ test('140. a long coding chat keeps its task list and touched files across a sum
         // this thread so its task list and change journal stay. The padding names neither the task nor the file: after
         // the summary they are only in the working memory the prompt carries verbatim.
         let probe = await live.client.ok('LLMAssistantRunTurn', { threadId, message: 'hello', model: config.chatModel, dryRun: true }, 120_000);
-        let settings = (await live.client.ok('LLMAssistantGetSettings')).settings;
-        let parameters = settings.parameters ?? {};
+        let parameters = (await live.client.ok('LLMAssistantGetContextProfile', { modelId: config.chatModel })).values;
         if (parameters.autoCompact === false) {
             live.skip('Shorten Long Chats is off in your settings, and the suite changes no settings.');
         }
@@ -203,7 +212,8 @@ test('140. a long coding chat keeps its task list and touched files across a sum
             live.skip('No context window is known for the model, so a chat is never summarized on its own.');
         }
         let threshold = parameters.compactThreshold > 0 && parameters.compactThreshold <= 1 ? parameters.compactThreshold : 0.8;
-        let each = Math.ceil(window * threshold * 4 * 1.05 / 4);
+        // Only one message is padded. Use the same calibrated rate as the server.
+        let each = Math.ceil(window * threshold * 1.05 / (probe.budget?.tokensPerChar || 0.25));
         if (each > 400_000) {
             live.skip(`A window of ${window} tokens needs a chat longer than one message can hold here.`);
         }
@@ -216,6 +226,7 @@ test('140. a long coding chat keeps its task list and touched files across a sum
         let question = `In one sentence: what is the pending task, and which file does the chat work on?`;
         let before = await live.client.ok('LLMAssistantRunTurn', { threadId, message: question, model: config.chatModel, dryRun: true }, 120_000);
         live.note(`Window ${window}, threshold ${threshold}, dry run estimate ${before.estimatedPromptTokens} tokens, wouldCompact ${before.wouldCompact}.`);
+        expect(before.wouldCompact, 'the padded chat triggers compaction before spending a live turn').toBe(true);
         let result = await live.chatTurn(threadId, question, {
             maxTokens: 256, requests: MAX_ROUNDS, approve: () => 'deny',
             summary: { tokens: Math.ceil(4 * 6000 / 4) + 2500 },

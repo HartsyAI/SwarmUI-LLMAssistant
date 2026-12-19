@@ -44,12 +44,10 @@ public static class CompactionService
             (CompactionRecord record, JObject update) = await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize);
             if (record is not null)
             {
+                // The summarizer's working-memory update stays on its own record: it applies only while that record's covered messages do (see
+                // WorkingMemoryService.Get), so an edit or branch that drops them drops the notes they gave too.
+                record = update is null ? record : record with { WorkingMemoryUpdate = update };
                 ThreadStorageService.AddCompaction(session.User, threadId, record.ToJson());
-                // The summarizer's working-memory update is kept with the summary, so the notes survive the next compaction too (see WorkingMemory).
-                if (update is not null)
-                {
-                    WorkingMemoryService.Merge(session.User, threadId, update);
-                }
             }
             return record;
         }

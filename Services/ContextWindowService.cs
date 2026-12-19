@@ -24,8 +24,10 @@ public static class ContextWindowService
     /// ask a tokenizer. Counts the text as it would be sent, so it is a little low for code and a little high for prose.</summary>
     public static int EstimateTokens(string text) => string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(text.Length / 4.0);
 
-    /// <summary>How many characters the definitions of the offered tools hold, as a request carries them: each tool's whole JSON definition, as it is
-    /// stored (which counts a little more than the engine sends, so an estimate runs high rather than low). A model reads them as part of its prompt.</summary>
+    /// <summary>Estimate the tool payload from the same function schemas the remote provider sends. Local templates can format them differently.</summary>
     public static long ToolDefinitionChars(IEnumerable<JObject> tools)
-        => (tools ?? []).Sum(tool => (long)(tool?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 0));
+    {
+        JArray definitions = Backends.RemoteOpenAILLMProvider.BuildOpenAITools(tools ?? []);
+        return definitions.Count == 0 ? 0 : definitions.ToString(Newtonsoft.Json.Formatting.None).Length;
+    }
 }
