@@ -189,7 +189,7 @@ public class ContextTiersTests
             Tools = [new JObject { ["name"] = "t" }],
         };
         long before = input.SentChars();
-        Assert.Equal(100 + 50 + new JObject { ["name"] = "t" }.ToString(Newtonsoft.Json.Formatting.None).Length, before);
+        Assert.Equal(100 + 50 + ContextWindowService.ToolDefinitionChars(input.Tools), before);
         long withRound = input.SentChars([new LLMMessage { Role = "tool", Content = new string('r', 30) }]);
         Assert.Equal(before + 30, withRound);
     }
