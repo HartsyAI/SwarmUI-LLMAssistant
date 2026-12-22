@@ -213,7 +213,8 @@ app.MapPost("/v1/chat/completions", async (HttpContext ctx) =>
     string text = round["text"]?.GetValue<string>() ?? "";
     string reasoning = round["reasoning"]?.GetValue<string>() ?? "";
     JsonArray calls = round["toolCalls"] as JsonArray ?? [];
-    int promptTokens = round["usage"]?["prompt_tokens"]?.GetValue<int>() ?? Math.Max(1, messages.ToJsonString().Length / 4);
+    // Like a real endpoint, the prompt is counted with the tool definitions the request carries, not the messages alone.
+    int promptTokens = round["usage"]?["prompt_tokens"]?.GetValue<int>() ?? Math.Max(1, (messages.ToJsonString().Length + (body["tools"] as JsonArray)?.ToJsonString().Length ?? 0) / 4);
     int completionTokens = round["usage"]?["completion_tokens"]?.GetValue<int>() ?? Math.Max(1, (text.Length + reasoning.Length) / 4);
     string finish = calls.Count > 0 ? "tool_calls" : "stop";
     string id = "chatcmpl-mock" + Guid.NewGuid().ToString("N")[..8];

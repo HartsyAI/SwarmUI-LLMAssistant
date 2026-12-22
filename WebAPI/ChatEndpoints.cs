@@ -1405,9 +1405,10 @@ public static class ChatEndpoints
         List<ChatMessageData> history = [];
         // Branch model: the LLM only ever sees the ACTIVE path (root → active leaf), never off-path siblings.
         // A saved summary of the start of the conversation stands in for the messages it covers, when it still applies to this path.
-        List<JObject> activePath = ThreadStorageService.GetActivePath(thread);
-        CompactionRecord summary = CompactionPlanner.FindActive(thread, activePath);
-        List<JObject> sentPath = CompactionPlanner.Apply(activePath, summary);
+        // The summary is matched against the path as saved (its fingerprint is of the saved text); the stubs of an old tool result apply to what is sent.
+        List<JObject> savedPath = ThreadStorageService.GetActivePath(thread);
+        CompactionRecord summary = CompactionPlanner.FindActive(thread, savedPath);
+        List<JObject> sentPath = CompactionPlanner.Apply(CompactionPlanner.Pruned(savedPath, CompactionPlanner.PruneIndex(thread, savedPath)), summary);
         foreach (JObject msg in sentPath)
         {
             ChatMessageData entry = new()
@@ -1464,7 +1465,7 @@ public static class ChatEndpoints
             : TruncateHistory(history, settings, rawInput);
         if (user is not null)
         {
-            ChatDocuments.AddToHistory(user, activePath, summary, sentPath, history, sent, DocumentCaps.From(settings).Budget(contextWindow));
+            ChatDocuments.AddToHistory(user, savedPath, summary, sentPath, history, sent, DocumentCaps.From(settings).Budget(contextWindow));
         }
         return sent;
     }
@@ -1473,7 +1474,7 @@ public static class ChatEndpoints
     /// and writes nothing, which is what lets a dry run say "would compact" without doing it. <paramref name="toolTokens"/> (the offered tools' definitions) counts where no reply has reported
     /// the conversation's size. When only they make the chat due, the instructions and tools must leave room in the window (where they fill it by themselves, no summary would make the request fit),
     /// and what a summary would fold away must be at least as large as a summary may be (<see cref="CompactionService.SummaryMaxTokens"/>): folding less could make the request bigger, again and again.</summary>
-    internal static bool CompactionDue(JObject thread, JObject settings, LLMModelInfo modelInfo, string systemPrompt, int toolTokens = 0)
+    internal static bool CompactionDue(JObject thread, JObject settings, LLMModelInfo modelInfo, string systemPrompt, int toolTokens = 0, User user = null)
     {
         ModelContextProfile profile = ContextProfileService.Resolve(modelInfo?.Id, settings, thread);
         if (!profile.AutoCompact)
@@ -1484,11 +1485,15 @@ public static class ChatEndpoints
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
         int window = ContextWindowService.Resolve(modelInfo, settings);
         int documentBudget = DocumentCaps.From(settings).Budget(window);
-        bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget).Tokens, window, profile.CompactThreshold);
-        int instructionTokens = ContextWindowService.EstimateTokens(systemPrompt);
+        // What this model's text takes per character, as its replies have measured it (see TokenCalibrationService).
+        double ratio = TokenCalibrationService.RatioFor(user, modelInfo?.Id);
+        int pruneIndex = CompactionPlanner.PruneIndex(thread, path);
+        int pruneTipIndex = CompactionPlanner.PruneTipIndex(thread, path);
+        bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget, ratio, pruneIndex, pruneTipIndex).Tokens, window, profile.CompactThreshold);
+        int instructionTokens = (int)CompactionPlanner.Tokens(systemPrompt, ratio);
         int fixedTokens = instructionTokens + toolTokens;
         return Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
-            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars)) >= profile.SummaryMaxTokens);
+            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio)) >= profile.SummaryMaxTokens);
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window
@@ -1498,10 +1503,21 @@ public static class ChatEndpoints
     internal static async Task<JObject> AutoCompactIfDueAsync(Func<JObject, Task> notify, Session session, string threadId, JObject thread, string model, LLMModelInfo modelInfo,
         JObject settings, string systemPrompt, CancellationToken ct, int toolTokens = 0)
     {
-        if (ct.IsCancellationRequested || !CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens))
+        if (ct.IsCancellationRequested || !CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User))
         {
             return thread;
         }
+        // The cheapest tier first: stub the old tool results, which needs no model call. When that brings the conversation back under the trigger, it is done.
+        if (PruneForRoom(session.User, threadId, thread, settings, modelInfo) is { } pruned)
+        {
+            await Notify(notify, new JObject { ["pruned"] = pruned.Changed });
+            thread = pruned.Thread;
+            if (!CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User))
+            {
+                return thread;
+            }
+        }
+        // Then the summary, which needs a model call.
         await Notify(notify, new JObject { ["compacting"] = true });
         try
         {
@@ -1523,6 +1539,30 @@ public static class ChatEndpoints
             await Notify(notify, new JObject { ["compactionFailed"] = ex.Message });
             return thread;
         }
+    }
+
+    /// <summary>What pruning changed: the chat after the watermark moved, and how many messages now carry stubs in place of their tool results.</summary>
+    internal sealed record PruneResult(JObject Thread, int Changed);
+
+    /// <summary>Moves the chat's prune watermark to just before the messages that are kept whole, so that the old tool results before it are stubbed
+    /// (<see cref="CompactionPlanner.Pruned"/>). Null when there is nothing to stub, when the watermark already covers that far, or when the chat cannot
+    /// be cut anywhere. Only moves forward: a watermark is never taken back, so the stubs a chat has been sent stay the same.</summary>
+    internal static PruneResult PruneForRoom(User user, string threadId, JObject thread, JObject settings, LLMModelInfo modelInfo)
+    {
+        ModelContextProfile profile = ContextProfileService.Resolve(modelInfo?.Id, settings, thread);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        CompactionPlan plan = CompactionPlanner.Plan(path, CompactionPlanner.FindActive(thread, path), profile.KeepRecentMessages);
+        if (plan is null || plan.AnchorIndex <= CompactionPlanner.PruneIndex(thread, path))
+        {
+            return null;
+        }
+        List<JObject> pruned = CompactionPlanner.Pruned(path, plan.AnchorIndex);
+        int changed = Enumerable.Range(0, plan.AnchorIndex + 1).Count(i => !ReferenceEquals(pruned[i], path[i]));
+        if (changed == 0 || ThreadStorageService.SetPruneMark(user, threadId, path[plan.AnchorIndex]["id"]?.ToString(), path[^1]["id"]?.ToString()) is not { } updated)
+        {
+            return null;
+        }
+        return new PruneResult(updated, changed);
     }
 
     /// <summary>The part of a compaction record the client needs: what it covers, how big the conversation was, and the summary text.</summary>

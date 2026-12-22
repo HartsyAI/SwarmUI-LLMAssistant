@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services.Context;
 using Hartsy.Extensions.LLMAssistant.Services.Documents;
 using Newtonsoft.Json.Linq;
 
@@ -63,6 +64,9 @@ public static class CompactionPlanner
 {
     /// <summary>How many of the newest messages a compaction leaves as they are, so the model keeps the live thread of the conversation.</summary>
     public const int KeepRecentMessages = 4;
+
+    /// <summary>The shortest a tool result can be, in characters, and still be worth stubbing when the chat is pruned (a shorter one is kept whole).</summary>
+    public const int PruneMinChars = 400;
 
     /// <summary>The share of the window at which a conversation is compacted on its own.</summary>
     public const double DefaultThreshold = 0.8;
@@ -166,23 +170,79 @@ public static class CompactionPlanner
     /// The newest reply after the summary that carries <c>meta.usage</c> is the best figure: what it was sent plus what it wrote, with the
     /// messages after it estimated. Without one, everything that would be sent is estimated, <paramref name="systemPromptTokens"/> (what goes ahead of the conversation: the instructions and the tools' definitions) included. Attached documents' text is counted too, up to
     /// <paramref name="documentBudget"/> quarter-tokens (the most a request carries, however many files there are); those on summarized messages are still sent, so they still count.</summary>
-    public static (long Tokens, bool Reported) EstimateContext(List<JObject> path, CompactionRecord active, int systemPromptTokens = 0, int documentBudget = int.MaxValue)
+    public static (long Tokens, bool Reported) EstimateContext(List<JObject> path, CompactionRecord active, int systemPromptTokens = 0, int documentBudget = int.MaxValue,
+        double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar, int pruneIndex = -1, int pruneTipIndex = -1)
     {
         int anchor = active is null ? -1 : IndexOf(path, active.UpToMessageId);
-        // A reply from before the summary was made reported a size that included what the summary has since replaced.
-        int staleThrough = Math.Max(anchor, active is null ? -1 : IndexOf(path, active.TipMessageId));
+        // A reply from before the summary was made, or before the stubs were, reported a size that included what has since been replaced.
+        int staleThrough = Math.Max(Math.Max(anchor, active is null ? -1 : IndexOf(path, active.TipMessageId)), pruneTipIndex);
         for (int i = path.Count - 1; i > staleThrough; i--)
         {
             long reported = path[i]["meta"]?["usage"]?.Value<long?>("contextTokens") ?? 0;
             if (reported > 0)
             {
                 // The reported size already holds the documents sent up to that reply: only what later ones add to the (bounded) total is new.
-                return (reported + path.Skip(i + 1).Sum(m => (long)EstimateMessage(m)) + EstimateDocuments(path, documentBudget) - EstimateDocuments(path.Take(i + 1), documentBudget), true);
+                return (reported + Pruned(path, pruneIndex).Skip(i + 1).Sum(m => (long)EstimateMessage(m, tokensPerChar)) + EstimateDocuments(path, documentBudget) - EstimateDocuments(path.Take(i + 1), documentBudget), true);
             }
         }
-        long total = systemPromptTokens + (active is null ? 0 : ContextWindowService.EstimateTokens(SummaryText(active.Summary)));
-        return (total + path.Skip(anchor + 1).Sum(m => (long)EstimateMessage(m)) + EstimateDocuments(path, documentBudget), false);
+        long total = systemPromptTokens + (active is null ? 0 : Tokens(SummaryText(active.Summary), tokensPerChar));
+        List<JObject> sent = Pruned(path, pruneIndex);
+        return (total + sent.Skip(anchor + 1).Sum(m => (long)EstimateMessage(m, tokensPerChar)) + EstimateDocuments(path, documentBudget), false);
     }
+
+    /// <summary>The path position of the chat's prune watermark (<c>pruneThrough</c>): every message at or before it has its old tool results stubbed in
+    /// what a request carries. -1 when there is none, or when the message it names is not on this path (another branch).</summary>
+    public static int PruneIndex(JObject thread, List<JObject> path) => IndexOf(path, thread?["pruneThrough"]?.ToString());
+
+    /// <summary>The path position of the newest message the chat had when its watermark was moved (<c>pruneTip</c>). A reply at or before it reported its
+    /// size from before the stubs, so that figure no longer describes what is sent. -1 when unknown.</summary>
+    public static int PruneTipIndex(JObject thread, List<JObject> path) => IndexOf(path, thread?["pruneTip"]?.ToString());
+
+    /// <summary>The path with the tool results of the messages through <paramref name="pruneIndex"/> replaced by one-line stubs, which name the tool and how
+    /// much it returned, so the model knows to run it again if it needs the text. Only results long enough to be worth a stub are replaced
+    /// (<see cref="PruneMinChars"/>). The messages are copies: the saved chat is not changed. A negative <paramref name="pruneIndex"/> returns the path as it is.</summary>
+    public static List<JObject> Pruned(List<JObject> path, int pruneIndex)
+    {
+        if (pruneIndex < 0)
+        {
+            return path;
+        }
+        List<JObject> result = [];
+        for (int i = 0; i < path.Count; i++)
+        {
+            JObject message = path[i];
+            if (i > pruneIndex || !IsStubbed(message))
+            {
+                result.Add(message);
+                continue;
+            }
+            JObject copy = (JObject)message.DeepClone();
+            foreach (JObject call in (copy["toolCalls"] as JArray).OfType<JObject>())
+            {
+                if (call["result"] is not { Type: not JTokenType.Null } || ExtendedLLMInput.ReplayedResultChars(call) <= PruneMinChars)
+                {
+                    continue;
+                }
+                // The stub states the result's real size, which is more than the replay carries: the exact text the model was shown when it was saved
+                // (<c>resultText</c>), else the serialized result. It is read before the copy drops <c>resultText</c>.
+                int shown = call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact ? exact.ToString().Length : RawResultChars(call);
+                call.Remove(Services.ToolTurnRunner.ToolResultTextKey);
+                call["result"] = $"[Result of {call["name"]} removed to save room ({shown:N0} characters). Run the tool again if you need it.]";
+            }
+            result.Add(copy);
+        }
+        return result;
+    }
+
+    /// <summary>The characters a call's result holds as it was saved, before any replay cut.</summary>
+    private static int RawResultChars(JObject call)
+        => call["result"] is { Type: not JTokenType.Null } result
+            ? result.Type == JTokenType.String ? result.ToString().Length : result.ToString(Newtonsoft.Json.Formatting.None).Length
+            : 0;
+
+    /// <summary>Whether any tool result of <paramref name="message"/> is long enough to be stubbed when its messages are pruned.</summary>
+    private static bool IsStubbed(JObject message)
+        => message["toolCalls"] is JArray calls && calls.OfType<JObject>().Any(c => c["result"] is { Type: not JTokenType.Null } && ExtendedLLMInput.ReplayedResultChars(c) > PruneMinChars);
 
     /// <summary>An estimate of the tokens the documents on these messages add to a request.</summary>
     private static long EstimateDocuments(IEnumerable<JObject> messages, int documentBudget)
@@ -190,7 +250,7 @@ public static class CompactionPlanner
 
     /// <summary>An estimate of the tokens of one saved message as a later request carries it: its text and its calls, with each call's result replayed
     /// as <see cref="ExtendedLLMInput.ReplayedResultText"/> replays it under the profile's cap (<paramref name="toolReplayChars"/>). This is what summarizing the message takes out of a request.</summary>
-    public static int EstimateReplayedMessage(JObject message, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
+    public static int EstimateReplayedMessage(JObject message, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars, double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar)
     {
         long chars = message["content"]?.ToString().Length ?? 0;
         foreach (JObject call in (message["toolCalls"] as JArray)?.OfType<JObject>() ?? [])
@@ -198,11 +258,11 @@ public static class CompactionPlanner
             chars += call.Properties().Where(p => p.Name is not ("result" or "resultText")).Sum(p => p.Value.ToString(Newtonsoft.Json.Formatting.None).Length);
             chars += ExtendedLLMInput.ReplayedResultChars(call, toolReplayChars);
         }
-        return (int)((chars + 3) / 4);
+        return (int)Math.Ceiling(chars * tokensPerChar);
     }
 
     /// <summary>An estimate of one saved message's tokens: its text, plus the calls it made and what they returned, as a later request replays them.</summary>
-    public static int EstimateMessage(JObject message)
+    public static int EstimateMessage(JObject message, double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar)
     {
         int chars = message["content"]?.ToString().Length ?? 0;
         if (message["toolCalls"] is JArray calls)
@@ -213,8 +273,12 @@ public static class CompactionPlanner
                 chars += ExtendedLLMInput.ReplayedResultChars(call);
             }
         }
-        return (int)Math.Ceiling(chars / 4.0);
+        return (int)Math.Ceiling(chars * tokensPerChar);
     }
+
+    /// <summary>The tokens a text takes at <paramref name="tokensPerChar"/>.</summary>
+    public static long Tokens(string text, double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar)
+        => string.IsNullOrEmpty(text) ? 0 : (long)Math.Ceiling(text.Length * tokensPerChar);
 
     /// <summary>Whether a conversation of <paramref name="contextTokens"/> in a window of <paramref name="window"/> is due for compaction.
     /// An unknown window (0) is never due, and nor is a threshold outside (0, 1].</summary>

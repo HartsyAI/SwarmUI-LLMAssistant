@@ -559,6 +559,24 @@ public static class ThreadStorageService
         }
     }
 
+    /// <summary>Moves the chat's prune watermark (see <c>CompactionPlanner.Pruned</c>) to <paramref name="throughId"/>, the newest message whose old tool results are
+    /// stubbed, and records <paramref name="tipId"/>, the newest message the chat had then. Returns the updated thread, or null if the chat is gone.</summary>
+    public static JObject SetPruneMark(User user, string threadId, string throughId, string tipId)
+    {
+        lock (ThreadWriteLock)
+        {
+            JObject thread = GetThread(user, threadId);
+            if (thread is null)
+            {
+                return null;
+            }
+            thread["pruneThrough"] = throughId;
+            thread["pruneTip"] = tipId;
+            SaveThread(user, thread);
+            return thread;
+        }
+    }
+
     /// <summary>Adds <paramref name="newMessage"/> as a sibling of <paramref name="refMessageId"/> (same
     /// parent) and makes it the active leaf — creating a new branch alongside the existing one. Backs the
     /// "edit a message into a new branch" flow. Returns the updated thread, or null if the ref isn't found.</summary>

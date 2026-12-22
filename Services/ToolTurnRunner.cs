@@ -5,6 +5,7 @@ using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.ToolCalling;
 using ToolDefinition = HartsyInference.Engine.Requests.ToolDefinition;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services.Context;
 using Hartsy.Extensions.LLMAssistant.Services.Hooks;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -179,11 +180,13 @@ public static class ToolTurnRunner
             roundText.Clear();
             roundCallIds.Clear();
         }
+        // The size in characters of the request the current round sent, so the usage it reports can calibrate the model's tokens (see TokenCalibrationService).
+        long roundChars = input.SentChars();
         try
         {
             requests = runsTools ? 0 : 1;
             IAsyncEnumerable<TextChunk> chunks = runsTools
-                ? ToolLoop.Create(MakeRoundStream(input, provider, replay, () => requests++), SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
+                ? ToolLoop.Create(MakeRoundStream(input, provider, replay, size => { requests++; roundChars = size; }), SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
                 : provider.StreamAsync(input, linked.Token);
             await foreach (TextChunk chunk in chunks.WithCancellation(linked.Token))
             {
@@ -249,7 +252,7 @@ public static class ToolTurnRunner
                         await sink.Status(status.Phase);
                         break;
                     case TextChunkKind.Usage when chunk.Usage is { } reported:
-                        usage.Add(reported);
+                        usage.Add(reported, roundChars);
                         // A report that arrives after a Stop is what the endpoint had counted so far.
                         reports += linked.IsCancellationRequested ? 0 : 1;
                         break;
@@ -301,6 +304,11 @@ public static class ToolTurnRunner
         }
         spokenText.Append(speech.Flush());
         usage.Incomplete = usage.Any && (reports < requests || stopReason == "error");
+        // A reply whose counts are whole teaches the model's tokenizer rate (the last round's prompt tokens over what that round sent).
+        if (usage.Any && !usage.Incomplete && usage.LastSentChars > 0)
+        {
+            TokenCalibrationService.Observe(input.RequestSession?.User, input.Model, usage.LastPromptTokens, usage.LastSentChars);
+        }
         ToolTurnOutcome outcome = new(fullText.ToString(), truncated ? null : stopReason, truncated, truncated ? "max_iterations" : null, toolEvents,
             spokenText.ToString(), rounds, roundLimit, error, usage.Any ? usage : null);
         if (fullText.Length > 0 || toolEvents.Count > 0)
@@ -455,13 +463,14 @@ public static class ToolTurnRunner
 
     /// <summary>One model round: the input's own messages plus whatever the loop appended, through the provider's stream.</summary>
     private static Func<TextRequest, CancellationToken, IAsyncEnumerable<TextChunk>> MakeRoundStream(ExtendedLLMInput input, ILLMProvider provider,
-        ReasoningReplay replay, Action sending)
+        ReasoningReplay replay, Action<long> sending)
     {
         int baseCount = input.Messages.Count;
         return (request, token) =>
         {
-            sending();
             List<LLMMessage> appended = replay.Carry([.. request.Messages.Skip(baseCount).Select(LLMMessageMapping.FromAppendedTextMessage)]);
+            // The round's request is the input plus what the loop appended, so its size is measured with the appended messages in it.
+            sending(input.SentChars(appended));
             return provider.StreamAsync(input.CloneForRound(appended, request.ForceToolId), token);
         };
     }

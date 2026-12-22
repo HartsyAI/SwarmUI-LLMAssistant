@@ -25,6 +25,10 @@ public sealed class LLMUsage
     /// <summary>How many rounds reported usage.</summary>
     public int Rounds;
 
+    /// <summary>The characters the last round's request carried (its instructions, messages and tool definitions), or 0 when not measured. With
+    /// <see cref="LastPromptTokens"/> it calibrates how many tokens this model's text takes (see <see cref="Services.Context.TokenCalibrationService"/>).</summary>
+    public long LastSentChars;
+
     /// <summary>A request of the turn did not report in full (the turn was stopped or failed during it, or the endpoint skipped it), so the turn cost more than the counts say.</summary>
     public bool Incomplete;
 
@@ -34,19 +38,20 @@ public sealed class LLMUsage
     /// <summary>Tokens the conversation holds after this turn: the last prompt plus the reply the model wrote on top of it.</summary>
     public long ContextTokens => LastPromptTokens + LastCompletionTokens;
 
-    /// <summary>Adds one round's report.</summary>
-    public void Add(long promptTokens, long completionTokens, long cachedTokens = 0)
+    /// <summary>Adds one round's report. <paramref name="sentChars"/> is the size of that round's request in characters, when it was measured.</summary>
+    public void Add(long promptTokens, long completionTokens, long cachedTokens = 0, long sentChars = 0)
     {
         PromptTokens += Math.Max(0, promptTokens);
         CompletionTokens += Math.Max(0, completionTokens);
         CachedTokens += Math.Max(0, cachedTokens);
         LastPromptTokens = Math.Max(0, promptTokens);
         LastCompletionTokens = Math.Max(0, completionTokens);
+        LastSentChars = Math.Max(0, sentChars);
         Rounds++;
     }
 
     /// <summary>Adds one engine usage report.</summary>
-    public void Add(TextUsage usage) => Add(usage.PromptTokens, usage.CompletionTokens, usage.CachedPromptTokens);
+    public void Add(TextUsage usage, long sentChars = 0) => Add(usage.PromptTokens, usage.CompletionTokens, usage.CachedPromptTokens, sentChars);
 
     /// <summary>The JSON a message saves in <c>meta.usage</c> and a <c>done</c> frame carries; <c>incomplete</c> is present only when true.</summary>
     public JObject ToJson()
@@ -59,6 +64,11 @@ public sealed class LLMUsage
             ["contextTokens"] = ContextTokens,
             ["rounds"] = Rounds,
         };
+        if (LastSentChars > 0)
+        {
+            json["lastPromptTokens"] = LastPromptTokens;
+            json["sentChars"] = LastSentChars;
+        }
         if (Incomplete)
         {
             json["incomplete"] = true;
@@ -79,7 +89,8 @@ public sealed class LLMUsage
             PromptTokens = obj.Value<long?>("promptTokens") ?? 0,
             CompletionTokens = obj.Value<long?>("completionTokens") ?? 0,
             CachedTokens = obj.Value<long?>("cachedTokens") ?? 0,
-            LastPromptTokens = context,
+            LastPromptTokens = obj.Value<long?>("lastPromptTokens") ?? context,
+            LastSentChars = obj.Value<long?>("sentChars") ?? 0,
             Rounds = obj.Value<int?>("rounds") ?? 1,
             Incomplete = obj.Value<bool?>("incomplete") ?? false,
         };

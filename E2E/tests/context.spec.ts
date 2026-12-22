@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, api } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, api, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // How full a chat is (token usage and the model's window), and shortening a long chat with a summary. The mock states a 4000-token window for
@@ -51,6 +51,14 @@ async function exchangeWith(page: Page, text: string, replyContains: string) {
     await expect(page.locator('#llma-send-btn')).toBeVisible();
 }
 
+// The built-in tools' definitions cost about 4,200 tokens, more than the mock's 4,000-token window, so these specs (which script their own usage
+// against that window) run with the built-in tools off. The ones that were on are turned back on afterwards.
+let toolsWereOn: any[] = [];
+
+test.beforeEach(async ({ llm }) => {
+    toolsWereOn = await switchOffBuiltInTools(llm);
+});
+
 test.afterEach(async ({ llm }) => {
     // Choosing a model saves the page's own copy of the settings, so that goes first; the resets then have the last word.
     // The chosen model is remembered, and two specs pick the one with no stated window.
@@ -59,6 +67,7 @@ test.afterEach(async ({ llm }) => {
     // Saving from the dialog writes the shared layer for an admin, so both layers are put back.
     await api(llm, 'LLMAssistantResetSettings', { scope: 'shared' });
     await api(llm, 'LLMAssistantResetSettings');
+    await restoreTools(llm, toolsWereOn);
 });
 
 test('the bar shows the tokens the model reported against its window', async ({ llm }) => {
@@ -196,7 +205,7 @@ test('a summary that fails leaves the reply to go ahead with the whole chat, and
         await exchangeWith(llm, text, reply);
     }
     await send(llm, 'turn four');
-    await expect(llm.locator('.llma-toast')).toContainText('Could not shorten the chat');
+    await expect(llm.locator('.llma-toast')).toContainText('Could not summarize the chat');
     await expect(lastAssistant(llm)).toContainText('Reply four.');
     let [chat] = await requestsFor('turn four');
     expect(JSON.stringify(conversation(chat))).toContain('turn one');
