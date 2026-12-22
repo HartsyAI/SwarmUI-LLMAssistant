@@ -71,14 +71,14 @@ public sealed class CodeGitTool : CodeToolBase
         {
             return Fail($"action is required: one of {string.Join(", ", Actions)}.");
         }
-        (_, _, string repoError) = await WorkspaceGit.RepoInfo(workspace, ct);
+        (string repoTop, string repoPrefix, string repoError) = await WorkspaceGit.RepoInfo(workspace, ct);
         if (repoError is not null)
         {
             return Fail(repoError);
         }
         return action switch
         {
-            "status" => await Status(workspace, args, ct),
+            "status" => await Status(workspace, args, repoTop, repoPrefix, ct),
             "diff" => await Diff(workspace, args, ct),
             "log" => await Log(workspace, args, ct),
             "show" => await Show(workspace, args, ct),
@@ -128,7 +128,7 @@ public sealed class CodeGitTool : CodeToolBase
     }
 
     /// <summary><c>status</c>: the branch and every file that differs from HEAD, workspace-relative.</summary>
-    private static async Task<JObject> Status(Workspace workspace, JObject args, CancellationToken ct)
+    private static async Task<JObject> Status(Workspace workspace, JObject args, string repoTop, string repoPrefix, CancellationToken ct)
     {
         if (!TryPathArg(workspace, args, out string requested, out JObject failure))
         {
@@ -158,6 +158,9 @@ public sealed class CodeGitTool : CodeToolBase
         {
             ["success"] = true,
             ["branch"] = string.IsNullOrWhiteSpace(branch) ? null : branch.Trim(),
+            ["repositoryRoot"] = repoTop,
+            ["workspacePrefix"] = repoPrefix,
+            ["warning"] = repoPrefix.Length == 0 ? null : "This workspace is inside an ancestor repository. The branch, commits, and remotes belong to that repository, not an independent workspace repository. Verify the repository root before changing Git state or publishing.",
             ["files"] = files,
             ["count"] = entries.Count,
             ["counts"] = counts,

@@ -44,9 +44,28 @@ public static class WorkspaceGit
             return (null, null, "The workspace is not inside a git repository.");
         }
         ProcessResult prefix = await Run(workspace, ["rev-parse", "--show-prefix"], ct, maxOutputChars: 8_000);
-        string topPath = top.Stdout.Trim();
+        return ParseRepoInfo(top, prefix);
+    }
+
+    /// <summary>Interprets the repository location only when the workspace prefix was obtained completely.</summary>
+    internal static (string Top, string Prefix, string Error) ParseRepoInfo(ProcessResult top, ProcessResult prefix)
+    {
+        if (top.Truncated)
+        {
+            return (null, null, "Could not determine the repository root: git output was truncated.");
+        }
+        if (prefix.StartError is not null)
+        {
+            return (null, null, $"Could not determine the workspace's repository prefix: {prefix.StartError}");
+        }
+        if (prefix.TimedOut || prefix.Cancelled || prefix.ExitCode != 0 || prefix.Truncated)
+        {
+            string reason = prefix.TimedOut ? "git timed out" : prefix.Cancelled ? "git was cancelled" : prefix.Truncated ? "git output was truncated" : FirstLine(prefix.Stderr);
+            return (null, null, $"Could not determine the workspace's repository prefix: {reason}");
+        }
+        string topPath = top.Stdout.TrimEnd('\r', '\n');
         // Git prints the top with forward slashes; on Windows it may differ in case from the workspace's own spelling.
-        string prefixPath = prefix.ExitCode == 0 ? prefix.Stdout.Trim().Replace('\\', '/').TrimEnd('/') : "";
+        string prefixPath = prefix.Stdout.TrimEnd('\r', '\n').Replace('\\', '/').TrimEnd('/');
         return (topPath, prefixPath, null);
     }
 

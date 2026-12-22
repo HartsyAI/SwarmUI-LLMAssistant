@@ -258,6 +258,66 @@ public sealed class CodeProjectToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task GitStatusIdentifiesAnAncestorRepository()
+    {
+        await InitRepoAsync();
+        if (!GitAvailable())
+        {
+            return;
+        }
+        JObject rootStatus = await Git(("action", "status"));
+        Ok(rootStatus);
+        Assert.Equal("", rootStatus.Value<string>("workspacePrefix"));
+        Assert.Null(rootStatus.Value<string>("warning"));
+
+        Workspace nested = new("user:nested", "nested", Full("dir"), true);
+        File.AppendAllText(Full("dir/b.txt"), "changed\n");
+        File.AppendAllText(Full("a.txt"), "outside\n");
+        JObject status = await CodeGitTool.Run(nested, Args(("action", "status")), CancellationToken.None);
+        Ok(status);
+        Assert.Equal(Path.GetFullPath(_workspace.Root), Path.GetFullPath(status.Value<string>("repositoryRoot")!),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        Assert.Equal("dir", status.Value<string>("workspacePrefix"));
+        Assert.Contains("ancestor repository", status.Value<string>("warning"));
+        Assert.Equal(rootStatus.Value<string>("branch"), status.Value<string>("branch"));
+        JArray files = (JArray)status["files"]!;
+        Assert.Single(files);
+        Assert.Equal("b.txt", files[0]!.Value<string>("path"));
+    }
+
+    [Fact]
+    public void GitRepositoryDiscoveryRejectsAnUnavailablePrefix()
+    {
+        ProcessResult top = new(0, "/repo\n", "", false, false, false);
+        ProcessResult[] failures =
+        [
+            new(-1, "", "", false, false, false, "start failed"),
+            new(-1, "", "", true, false, false),
+            new(-1, "", "", false, true, false),
+            new(1, "", "git error", false, false, false),
+            new(0, "partial", "", false, false, true),
+        ];
+        foreach (ProcessResult failure in failures)
+        {
+            (string repo, string prefix, string error) = WorkspaceGit.ParseRepoInfo(top, failure);
+            Assert.Null(repo);
+            Assert.Null(prefix);
+            Assert.Contains("Could not determine the workspace's repository prefix", error);
+        }
+    }
+
+    [Fact]
+    public void GitRepositoryDiscoveryPreservesWhitespaceInPaths()
+    {
+        ProcessResult top = new(0, "/repo with space \n", "", false, false, false);
+        ProcessResult prefix = new(0, " /\n", "", false, false, false);
+        (string repo, string path, string error) = WorkspaceGit.ParseRepoInfo(top, prefix);
+        Assert.Null(error);
+        Assert.Equal("/repo with space ", repo);
+        Assert.Equal(" ", path);
+    }
+
+    [Fact]
     public async Task GitStatusDiffLogShowAgainstARealRepo()
     {
         await InitRepoAsync();
