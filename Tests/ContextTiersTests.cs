@@ -9,8 +9,15 @@ using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
 
+/// <summary>These tests temporarily replace the process-wide calibration file resolver.</summary>
+[CollectionDefinition("Token calibration storage", DisableParallelization = true)]
+public sealed class TokenCalibrationStorageCollection
+{
+}
+
 /// <summary>The tiers of context control: a model's measured token rate, pruning old tool results to stubs (which keeps the reused prefix stable), and the
 /// last tier that leaves the oldest messages out of one request with a notice.</summary>
+[Collection("Token calibration storage")]
 public class ContextTiersTests
 {
     private static JObject Msg(int i, string role = "user", string content = "", JArray calls = null) => new()
