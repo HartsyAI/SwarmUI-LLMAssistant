@@ -97,15 +97,17 @@ public static class TurnSetupService
         // Everything here is sized at this model's measured rate for its text (see TokenCalibrationService), so the trigger and the fit agree.
         double tokensPerChar = TokenCalibrationService.RatioFor(session.User, model);
         int toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+        JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
+        int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
         bool wouldCompact = false;
         if (dryRun)
         {
-            wouldCompact = ChatEndpoints.CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User);
+            wouldCompact = ChatEndpoints.CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User, rawInput, replyTokens, model);
         }
         else
         {
             int compactionsBefore = CompactionPlanner.Records(thread).Count;
-            thread = await ChatEndpoints.AutoCompactIfDueAsync(notify, session, threadId, thread, model, modelInfo, settings, systemPrompt, ct, toolTokens);
+            thread = await ChatEndpoints.AutoCompactIfDueAsync(notify, session, threadId, thread, model, modelInfo, settings, systemPrompt, ct, toolTokens, rawInput, replyTokens);
             memorySection = WorkingMemoryService.Section(session.User, thread);
             systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
             if (CompactionPlanner.Records(thread).Count != compactionsBefore)
@@ -120,8 +122,6 @@ public static class TurnSetupService
         // Attached documents go in as quoted data, fitted to this model's window.
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
-        JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
-        int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
         profile = ContextProfileService.WithReplyReservation(profile, model, settings, thread, replyTokens);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);

@@ -179,12 +179,13 @@ public static class CompactionPlanner
     /// messages after it estimated. Without one, everything that would be sent is estimated, <paramref name="systemPromptTokens"/> (what goes ahead of the conversation: the instructions and the tools' definitions) included. Attached documents' text is counted too, up to
     /// <paramref name="documentBudget"/> quarter-tokens (the most a request carries, however many files there are); those on summarized messages are still sent, so they still count.</summary>
     public static (long Tokens, bool Reported) EstimateContext(List<JObject> path, CompactionRecord active, int systemPromptTokens = 0, int documentBudget = int.MaxValue,
-        double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar, int pruneIndex = -1, int pruneTipIndex = -1)
+        double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar, int pruneIndex = -1, int pruneTipIndex = -1, bool useReported = true,
+        int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
         int anchor = active is null ? -1 : IndexOf(path, active.UpToMessageId);
         // A reply from before the summary was made, or before the stubs were, reported a size that included what has since been replaced.
         int staleThrough = Math.Max(Math.Max(anchor, active is null ? -1 : IndexOf(path, active.TipMessageId)), pruneTipIndex);
-        for (int i = path.Count - 1; i > staleThrough; i--)
+        for (int i = path.Count - 1; useReported && i > staleThrough; i--)
         {
             long reported = path[i]["meta"]?["usage"]?.Value<long?>("contextTokens") ?? 0;
             if (reported > 0)
@@ -197,12 +198,12 @@ public static class CompactionPlanner
                     break;
                 }
                 // The reported size already holds the documents sent up to that reply: only what later ones add to the (bounded) total is new.
-                return (reported + Pruned(path, pruneIndex).Skip(i + 1).Sum(m => (long)EstimateMessage(m, tokensPerChar)) + EstimateDocuments(path, documentBudget) - EstimateDocuments(path.Take(i + 1), documentBudget), true);
+                return (reported + Pruned(path, pruneIndex).Skip(i + 1).Sum(m => (long)EstimateReplayedMessage(m, toolReplayChars, tokensPerChar)) + EstimateDocuments(path, documentBudget) - EstimateDocuments(path.Take(i + 1), documentBudget), true);
             }
         }
         long total = systemPromptTokens + (active is null ? 0 : Tokens(SummaryText(active.Summary), tokensPerChar));
         List<JObject> sent = Pruned(path, pruneIndex);
-        return (total + sent.Skip(anchor + 1).Sum(m => (long)EstimateMessage(m, tokensPerChar)) + EstimateDocuments(path, documentBudget), false);
+        return (total + sent.Skip(anchor + 1).Sum(m => (long)EstimateReplayedMessage(m, toolReplayChars, tokensPerChar)) + EstimateDocuments(path, documentBudget), false);
     }
 
     /// <summary>The path position of the chat's prune watermark (<c>pruneThrough</c>): every message at or before it has its old tool results stubbed in

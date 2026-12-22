@@ -20,6 +20,7 @@ function summarizer(text: string) {
 async function setContext(page: Page, options: { window?: number; auto?: boolean; threshold?: number }) {
     await page.locator('#llma-settings-btn').click();
     await expect(page.locator('#llma-settings-overlay')).toBeVisible();
+    await page.locator('.llma-modal-tab[data-tab="general"]').click();
     if (options.window !== undefined) {
         await page.locator('#llma-s-context-window').fill(String(options.window));
     }
@@ -174,6 +175,61 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
     let index = thread.messages.findIndex((m: any) => m.id === record.upToMessageId);
     expect(index + 1).toBe(record.messageCount);
     expect(record.messageCount).toBeGreaterThan(2);
+});
+
+test('auto-shortening recovers a long chat after a trimmed reply reports low usage', async ({ llm }) => {
+    test.setTimeout(120_000);
+    await setContext(llm, { auto: false, window: 100000 });
+    await setScenarios([
+        summarizer('SUMMARY: the earlier long conversation.'),
+        ...Array.from({ length: 7 }, (_, i) => exchange('history turn ' + i, 'history reply ' + i + ' ' + 'r'.repeat(5000), 300)),
+        exchange('trimmed turn', 'Trimmed reply.', 400),
+        exchange('recover context', 'Recovered reply.', 400),
+    ]);
+    for (let i = 0; i < 7; i++) {
+        await exchangeWith(llm, 'history turn ' + i + ' ' + 'x'.repeat(5000), 'history reply ' + i);
+    }
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-s-max-tokens').fill('256');
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-profile-model').selectOption('mock-model');
+    await llm.locator('#llma-profile-contextWindow').fill('8192');
+    await llm.locator('.llma-profile-save').click();
+    await llm.locator('#llma-settings-save').click();
+    await exchangeWith(llm, 'trimmed turn', 'Trimmed reply.');
+    let [trimmed] = await requestsFor('trimmed turn');
+    expect(JSON.stringify(conversation(trimmed))).not.toContain('history turn 0');
+    await expect(llm.locator('#llma-ctx-tokens')).toContainText('500 / 8,192');
+    await setContext(llm, { auto: true });
+    await exchangeWith(llm, 'recover context', 'Recovered reply.');
+    let summaryCalls = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('Conversation to summarize:') || JSON.stringify(r.messages).includes('Summary so far:'));
+    expect(summaryCalls.length).toBeGreaterThan(0);
+    let [chat] = await requestsFor('recover context');
+    expect(JSON.stringify(conversation(chat))).toContain('SUMMARY: the earlier long conversation.');
+    await expect(llm.locator('.llma-compaction-marker')).toHaveCount(1);
+});
+
+test('a deliberate message limit alone does not trigger automatic shortening', async ({ llm }) => {
+    test.setTimeout(120_000);
+    await setContext(llm, { auto: true, window: 8192 });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-s-context').fill('2');
+    await llm.locator('#llma-s-max-tokens').fill('256');
+    await llm.locator('#llma-settings-save').click();
+    await setScenarios([
+        summarizer('SUMMARY: unexpected shortening.'),
+        ...Array.from({ length: 6 }, (_, i) => exchange('limited turn ' + i, 'limited reply ' + i + ' ' + 'r'.repeat(4000), 300)),
+        exchange('limited last', 'Limited complete.', 300),
+    ]);
+    for (let i = 0; i < 6; i++) {
+        await exchangeWith(llm, 'limited turn ' + i + ' ' + 'x'.repeat(4000), 'limited reply ' + i);
+    }
+    await exchangeWith(llm, 'limited last', 'Limited complete.');
+    let [chat] = await requestsFor('limited last');
+    expect(JSON.stringify(conversation(chat))).not.toContain('limited turn 0');
+    let summaryCalls = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('Conversation to summarize:') || JSON.stringify(r.messages).includes('Summary so far:'));
+    expect(summaryCalls).toHaveLength(0);
+    await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
 });
 
 test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }) => {
