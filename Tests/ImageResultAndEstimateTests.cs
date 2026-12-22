@@ -206,4 +206,67 @@ public sealed class ImageResultAndEstimateTests
         chat["messages"][7]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 1000 } };
         Assert.False(ChatEndpoints.CompactionDue(chat, Window(4000), null, "You are helpful.", 3300));
     }
+
+    [Fact]
+    public void TrimmedReportedContextDoesNotHideAnOversizedSavedHistory()
+    {
+        JObject chat = Chat(20, new string('w', 2000));
+        chat["messages"][19]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 2700 } };
+        JObject settings = Window(8000);
+        Assert.True(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful."));
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", rawInput: new JObject { ["maxContextMessages"] = 4 }));
+        settings["parameters"]["maxContextMessages"] = 4;
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful."));
+        settings["parameters"]["maxContextMessages"] = 0;
+        settings["parameters"]["autoCompact"] = false;
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful."));
+    }
+
+    [Fact]
+    public void OverflowRecountReservesTheActualReplyBudget()
+    {
+        JObject chat = Chat(20, new string('w', 1000));
+        chat[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8000 };
+        chat["messages"][19]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 2700 } };
+        JObject settings = Window(8000);
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", replyTokens: 512));
+        Assert.True(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", replyTokens: 4096));
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", replyTokens: 8000));
+    }
+
+    [Fact]
+    public void ActiveSummaryPreventsRepeatCompactionWhenRemainingHistoryFits()
+    {
+        JObject chat = Chat(24, new string('w', 1200));
+        chat[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8000, ["summaryMaxTokens"] = 200 };
+        chat["messages"][23]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 2700 } };
+        JObject settings = Window(8000);
+        Assert.True(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", replyTokens: 4096));
+        List<JObject> path = ThreadStorageService.GetActivePath(chat);
+        CompactionRecord record = new("summary", "m15", CompactionPlanner.Fingerprint(path.Take(16)), "Earlier events.", 16, 0, "model-a", "");
+        chat["compactions"] = new JArray(record.ToJson());
+        Assert.NotNull(CompactionPlanner.FindActive(chat, path));
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", replyTokens: 4096));
+    }
+
+    [Fact]
+    public void RecountHonorsPlannedHeadroomAndToolReplayLimit()
+    {
+        JObject chat = Chat(20, new string('w', 1200));
+        chat["messages"][19]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 2700 } };
+        JObject settings = Window(8192);
+        Assert.True(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", 5000));
+        Assert.False(ChatEndpoints.CompactionDue(chat, settings, null, "You are helpful.", 7400));
+
+        JObject withTools = ChatWithBigResults(2);
+        foreach (JObject call in (JArray)withTools["messages"][1]["toolCalls"])
+        {
+            call["resultText"] = new string('r', 40_000);
+        }
+        withTools["messages"][7]["meta"] = new JObject { ["usage"] = new JObject { ["contextTokens"] = 500 } };
+        withTools[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8000, ["summaryMaxTokens"] = 200, ["toolReplayChars"] = 1000 };
+        Assert.False(ChatEndpoints.CompactionDue(withTools, Window(8000), null, "You are helpful.", replyTokens: 256));
+        withTools[ContextProfileService.ThreadKey]["toolReplayChars"] = 20000;
+        Assert.True(ChatEndpoints.CompactionDue(withTools, Window(8000), null, "You are helpful.", replyTokens: 256));
+    }
 }

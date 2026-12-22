@@ -1512,9 +1512,10 @@ public static class ChatEndpoints
     /// and writes nothing, which is what lets a dry run say "would compact" without doing it. <paramref name="toolTokens"/> (the offered tools' definitions) counts where no reply has reported
     /// the conversation's size. When only they make the chat due, the instructions and tools must leave room in the window (where they fill it by themselves, no summary would make the request fit),
     /// and what a summary would fold away must be at least as large as a summary may be (<see cref="CompactionService.SummaryMaxTokens"/>): folding less could make the request bigger, again and again.</summary>
-    internal static bool CompactionDue(JObject thread, JObject settings, LLMModelInfo modelInfo, string systemPrompt, int toolTokens = 0, User user = null)
+    internal static bool CompactionDue(JObject thread, JObject settings, LLMModelInfo modelInfo, string systemPrompt, int toolTokens = 0, User user = null, JObject rawInput = null, int replyTokens = 0, string modelId = null)
     {
-        ModelContextProfile profile = ContextProfileService.Resolve(modelInfo?.Id, settings, thread);
+        modelId ??= modelInfo?.Id;
+        ModelContextProfile profile = ContextProfileService.Resolve(modelId, settings, thread);
         if (!profile.AutoCompact)
         {
             return false;
@@ -1530,8 +1531,24 @@ public static class ChatEndpoints
         bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget, ratio, pruneIndex, pruneTipIndex).Tokens, window, profile.CompactThreshold);
         int instructionTokens = (int)CompactionPlanner.Tokens(systemPrompt, ratio);
         int fixedTokens = instructionTokens + toolTokens;
-        return Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
-            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio)) >= profile.SummaryMaxTokens);
+        bool worthwhile = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
+            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio)) >= profile.SummaryMaxTokens;
+        if (Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && worthwhile))
+        {
+            return true;
+        }
+        // A recent reply can report only the trimmed request, not the older unsummarized messages still on this path.
+        // Recount that path when it would overflow the working window; a deliberate message limit is not overflow.
+        int limit = rawInput?["maxContextMessages"]?.Value<int>() ?? 0;
+        if (limit <= 0)
+        {
+            limit = (settings?["parameters"] as JObject)?["maxContextMessages"]?.Value<int>() ?? 0;
+        }
+        ModelContextProfile fittingProfile = ContextProfileService.WithReplyReservation(profile, modelId, settings, thread, replyTokens);
+        long plannedWindow = (long)Math.Floor(window * (1 - TurnSetupService.FitHeadroom));
+        return limit <= 0 && worthwhile && ContextBudget.FixedFits(plannedWindow, (long)fixedTokens + fittingProfile.ReserveOutputTokens)
+            && CompactionPlanner.EstimateContext(path, active, fixedTokens, documentBudget, ratio, pruneIndex, pruneTipIndex, useReported: false, toolReplayChars: profile.ToolReplayChars).Tokens
+                + fittingProfile.ReserveOutputTokens > plannedWindow;
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window
@@ -1539,9 +1556,9 @@ public static class ChatEndpoints
     /// A model with no known window, a short conversation or a switched-off setting does nothing. A failed summary never fails the reply: the
     /// chat goes on with its full history and the client is told (<c>compactionFailed</c>). Returns the thread as it should now be read.</summary>
     internal static async Task<JObject> AutoCompactIfDueAsync(Func<JObject, Task> notify, Session session, string threadId, JObject thread, string model, LLMModelInfo modelInfo,
-        JObject settings, string systemPrompt, CancellationToken ct, int toolTokens = 0)
+        JObject settings, string systemPrompt, CancellationToken ct, int toolTokens = 0, JObject rawInput = null, int replyTokens = 0)
     {
-        if (ct.IsCancellationRequested || !CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User))
+        if (ct.IsCancellationRequested || !CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User, rawInput, replyTokens, model))
         {
             return thread;
         }
@@ -1550,7 +1567,7 @@ public static class ChatEndpoints
         {
             await Notify(notify, new JObject { ["pruned"] = pruned.Changed });
             thread = pruned.Thread;
-            if (!CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User))
+            if (!CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User, rawInput, replyTokens, model))
             {
                 return thread;
             }
