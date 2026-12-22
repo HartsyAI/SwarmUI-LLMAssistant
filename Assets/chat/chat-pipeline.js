@@ -540,7 +540,7 @@
                     else {
                         llmaA11y.announce(data.stopReason === 'length' ? translate('Reply cut off at the max token limit') : translate('Reply complete'));
                     }
-                    llmaFinishStreamState(!data.failure && data.stopReason != 'length');
+                    llmaFinishStreamState(!data.failure && !data.truncated && data.stopReason != 'length');
                     if (onComplete) onComplete(cleanFinal);
                 }
             }, 0, (err, data) => {

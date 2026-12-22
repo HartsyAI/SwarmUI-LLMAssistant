@@ -117,6 +117,15 @@ public class ContextProfileTests
         Assert.Equal(2048, clean["reserveOutputTokens"].Value<int>());
         Assert.Equal(8000, clean["toolReplayChars"].Value<int>());
         Assert.Equal(12000, clean["memoryBudgetChars"].Value<int>());
+        JObject settings = new() { [ContextProfileService.ModelsKey] = new JObject { ["test"] = clean } };
+        ModelContextProfile resolved = ContextProfileService.Resolve("test", settings);
+        Assert.False(resolved.AutoCompact);
+        Assert.Equal(0.42, resolved.CompactThreshold);
+        Assert.Equal(8, resolved.KeepRecentMessages);
+        Assert.Equal(4000, resolved.SummaryMaxTokens);
+        Assert.Equal(2048, resolved.ReserveOutputTokens);
+        Assert.Equal(8000, resolved.ToolReplayChars);
+        Assert.Equal(12000, resolved.MemoryBudgetChars);
     }
 
     [Theory]

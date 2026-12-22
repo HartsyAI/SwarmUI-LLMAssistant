@@ -86,7 +86,7 @@ public static class ContextProfileService
             {
                 continue;
             }
-            clean[key] = key == "compactThreshold" ? Math.Round(number, 4) : (int)number;
+            clean[key] = key == "compactThreshold" ? new JValue(Math.Round(number, 4)) : new JValue((int)number);
         }
         return clean;
     }
