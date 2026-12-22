@@ -107,3 +107,33 @@ test('the per-chat parameters popover applies to the next request', async ({ llm
     expect(last.temperature).toBeCloseTo(0.3);
     expect(last.max_tokens ?? last.max_completion_tokens).toBe(777);
 });
+
+test('parameters applied in a draft follow its first message and stay with that chat', async ({ llm }, testInfo) => {
+    await setScenarios([{ match: 'draft parameters', rounds: [{ text: 'Draft ready.' }] }]);
+    await llm.locator('#llma-params-btn').click();
+    await llm.locator('#llma-p-max-tokens').fill('2048');
+    await llm.locator('#llma-p-temperature').fill('0');
+    await llm.locator('#llma-p-temperature').dispatchEvent('input');
+    await llm.locator('#llma-params-apply').click();
+    await llm.locator('#llma-params-btn').click();
+    await expect(llm.locator('#llma-p-max-tokens')).toHaveValue('2048');
+    await llm.screenshot({ path: testInfo.outputPath('draft-parameters.png') });
+    await llm.locator('#llma-params-btn').click();
+    await send(llm, 'draft parameters');
+    await expect(llm.locator('.llma-msg-row.assistant').last()).toContainText('Draft ready.');
+    let requests = await mockRequests();
+    let request = requests.find(r => r.messages?.some((m: any) => m.role === 'user' && String(m.content).includes('draft parameters')));
+    expect(request.max_tokens ?? request.max_completion_tokens).toBe(2048);
+    expect(request.temperature).toBe(0);
+    let id = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.locator('#llma-params-btn').click();
+    await expect(llm.locator('#llma-p-max-tokens')).toHaveValue('2048');
+    await llm.locator('#llma-params-btn').click();
+    await llm.locator('#llma-new-thread-btn').click();
+    await llm.locator('#llma-params-btn').click();
+    await expect(llm.locator('#llma-p-max-tokens')).not.toHaveValue('2048');
+    await llm.locator('#llma-params-btn').click();
+    await llm.locator(`.llma-thread-item[data-id="${id}"]`).click();
+    await llm.locator('#llma-params-btn').click();
+    await expect(llm.locator('#llma-p-max-tokens')).toHaveValue('2048');
+});
