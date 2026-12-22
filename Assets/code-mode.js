@@ -19,6 +19,7 @@ class LLMACodeMode {
         /** The workspace id saved on the chat showing, or '' for the user's default. */
         this.workspaceId = '';
         this.scopeVersion = 0;
+        this.workspaceChange = null;
         this.readVersion = 0;
         this.changeVersion = 0;
         this.treeVersion = 0;
@@ -252,6 +253,7 @@ class LLMACodeMode {
             options.push(`<option value="__open__">${translate('Open existing folder…')}</option>`);
         }
         picker.innerHTML = options.join('');
+        picker.disabled = !!this.workspaceChange || LLMAState.isGenerating;
         picker.value = this.workspaces.some(w => w.id == current) ? current : (this.workspaces[0]?.id || '');
         picker.title = picker.selectedOptions[0]?.textContent || translate('Workspace');
     }
@@ -342,6 +344,7 @@ class LLMACodeMode {
 
     /** The dropdown changed: switch workspace, or make a new one. */
     async onPickWorkspace(value) {
+        let threadId = LLMAState.activeThreadId;
         if (value == '__open__') {
             this.fillPicker();
             if (this.canManageRoots) {
@@ -366,6 +369,10 @@ class LLMACodeMode {
                 llmaShowToast(reply.warning, 'error');
             }
             await this.loadWorkspaces();
+            if (threadId != LLMAState.activeThreadId || LLMAState.isGenerating) {
+                this.fillPicker();
+                return;
+            }
             value = reply.id;
         }
         await this.setWorkspace(value);
@@ -392,9 +399,28 @@ class LLMACodeMode {
             this.fillPicker();
             return;
         }
-        let version = this.scopeVersion;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadWorkspace', { threadId: LLMAState.activeThreadId, workspaceId: id }), translate('Could not change the workspace'));
-        if (version != this.scopeVersion) {
+        let threadId = LLMAState.activeThreadId;
+        while (this.workspaceChange) {
+            await this.workspaceChange;
+        }
+        if (threadId != LLMAState.activeThreadId) {
+            return;
+        }
+        this.workspaceChange = this.saveWorkspace(threadId, id);
+        this.fillPicker();
+        try {
+            await this.workspaceChange;
+        }
+        finally {
+            this.workspaceChange = null;
+            this.fillPicker();
+        }
+    }
+
+    /** Serialize writes so the last selection and the server agree, even when responses are delayed. */
+    async saveWorkspace(threadId, id) {
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id }), translate('Could not change the workspace'));
+        if (threadId != LLMAState.activeThreadId) {
             return;
         }
         if (reply) {
@@ -415,7 +441,6 @@ class LLMACodeMode {
             this.diffs.clear();
             this.refreshChanges();
         }
-        this.fillPicker();
         this.renderPanel();
     }
 

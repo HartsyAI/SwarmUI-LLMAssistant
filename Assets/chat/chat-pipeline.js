@@ -89,6 +89,10 @@
             queueFollowup();
             return;
         }
+        if (llmaCodeMode.workspaceChange) {
+            llmaShowToast(translate('Wait for the workspace change to finish before sending.'), 'info');
+            return;
+        }
         if (llmaChatDocuments.isReading()) {
             llmaShowToast(translate('Still reading the attached document. Send again in a moment.'), 'info');
             return;
@@ -667,6 +671,10 @@
 
     function llmaSetStreaming(active, completed = false) {
         LLMAState.isGenerating = active;
+        let picker = document.getElementById('llma-workspace-select');
+        if (picker) {
+            picker.disabled = active || !!llmaCodeMode.workspaceChange;
+        }
         const sendBtn = document.getElementById('llma-send-btn');
         const stopBtn = document.getElementById('llma-stop-btn');
         if (sendBtn) sendBtn.style.display = active ? 'none' : '';
