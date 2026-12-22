@@ -242,7 +242,7 @@ public static class ChatDocuments
         int smallest = 0;
         foreach (string model in models.Where(m => !string.IsNullOrEmpty(m)))
         {
-            int window = ContextWindowService.Resolve(await LLMModelLookup.GetByIdAsync(model, session), settings);
+            int window = ContextWindowService.Resolve(await LLMModelLookup.GetByIdAsync(model, session), settings, thread);
             if (window > 0 && (smallest == 0 || window < smallest))
             {
                 smallest = window;

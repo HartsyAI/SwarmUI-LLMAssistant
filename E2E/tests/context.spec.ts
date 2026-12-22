@@ -113,6 +113,34 @@ test('the Context Window setting overrides what the model states', async ({ llm 
     await expect(llm.locator('#llma-ctx-tokens')).toHaveText('Last context: 1,200 / 10,000 tokens');
 });
 
+test('model working window applies with shortening off and warns when old turns are omitted', async ({ llm }) => {
+    test.setTimeout(120_000);
+    await setContext(llm, { auto: false });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-s-max-tokens').fill('256');
+    await llm.locator('#llma-settings-save').click();
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-profile-model').selectOption('mock-model');
+    await llm.locator('#llma-profile-contextWindow').fill('2000');
+    await llm.locator('.llma-profile-save').click();
+    await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
+    await llm.locator('#llma-settings-close').click();
+    expect((await api(llm, 'LLMAssistantGetSettings')).settings.parameters.maxTokens).toBe(256);
+    await setScenarios([
+        ...Array.from({length: 6}, (_, i) => exchange('context turn ' + i, 'A'.repeat(1200), 300)),
+        exchange('last short', 'Finished.', 500)
+    ]);
+    for (let i = 0; i < 6; i++) {
+        await exchangeWith(llm, 'context turn ' + i + ' ' + 'x'.repeat(350), 'AAAA');
+    }
+    await exchangeWith(llm, 'last short', 'Finished.');
+    await expect(llm.locator('.llma-toast')).toContainText('oldest messages were left out');
+    let [request] = await requestsFor('last short');
+    expect(JSON.stringify(conversation(request))).not.toContain('context turn 0');
+    await expect(llm.locator('#llma-ctx-tokens')).toContainText('/ 2,000 tokens');
+});
+
 test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }) => {
     await setScenarios([
         summarizer('SUMMARY: the user greeted and counted to two.'),

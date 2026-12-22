@@ -741,6 +741,7 @@ async function llmaCreateThread(assistantId) {
     });
 
     LLMAState.activeThreadId    = thread.id;
+    LLMAState.activeThreadContextProfile = thread.contextProfile || null;
     LLMAState.activeThreadAssistantId = thread.assistantId || null;
     rewriteCreation.threadId    = thread.id;
     llmaContext.activeCompaction = null;
@@ -806,6 +807,7 @@ async function llmaSwitchThread(threadId) {
         if (!thread) { llmaShowToast('Chat not found', 'error'); return; }
 
         LLMAState.activeThreadId    = thread.id;
+        LLMAState.activeThreadContextProfile = thread.contextProfile || null;
         LLMAState.activeThreadAssistantId = thread.assistantId || null;
         llmaIngestThread(thread); // sets allNodes / activeLeafId / messages (active path)
         // The summary standing in for the start of this chat on the branch showing; the marker is drawn with the messages.
@@ -890,6 +892,7 @@ async function llmaReloadActiveThread(canAdopt = null) {
     } catch { /* fall through */ }
     // Another chat may have been opened while this one was read: its screen is not drawn over.
     if (!thread || LLMAState.activeThreadId !== threadId) return;
+    LLMAState.activeThreadContextProfile = thread.contextProfile || null;
     // An unsolicited task reply must not interrupt an edit, a newer branch or a generation begun during the read.
     if (canAdopt && !canAdopt(thread)) {
         return;

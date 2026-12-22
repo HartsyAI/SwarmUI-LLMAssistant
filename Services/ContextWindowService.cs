@@ -9,9 +9,14 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 public static class ContextWindowService
 {
     /// <summary>The window in tokens for <paramref name="model"/>, or 0 when neither the settings nor the model say.
-    /// <c>parameters.contextWindow</c> in <paramref name="settings"/> overrides the model's own figure when positive.</summary>
-    public static int Resolve(LLMModelInfo model, JObject settings)
+    /// A chat or model profile takes precedence over the global context window and the model's advertised figure.</summary>
+    public static int Resolve(LLMModelInfo model, JObject settings, JObject thread = null)
     {
+        int profileWindow = ContextProfileService.Resolve(model?.Id, settings, thread).ContextWindow;
+        if (profileWindow > 0)
+        {
+            return profileWindow;
+        }
         int overrideTokens = (settings?["parameters"] as JObject)?.Value<int?>("contextWindow") ?? 0;
         if (overrideTokens > 0)
         {

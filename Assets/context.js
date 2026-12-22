@@ -16,6 +16,13 @@ class LLMAContext {
 
     /** The context window, in tokens, for the model in use: the Settings override, else the model's own figure, else 0 (unknown). */
     windowTokens() {
+        let chat = LLMAState.activeThreadId ? LLMAState.activeThreadContextProfile?.contextWindow : 0;
+        let perModel = LLMAState.settings?.modelContext?.[LLMAState.currentModel]?.contextWindow;
+        for (let candidate of [chat, perModel]) {
+            if (Number.isInteger(candidate) && candidate >= 1 && candidate <= 2000000) {
+                return candidate;
+            }
+        }
         let override = parseInt(LLMAState.settings?.parameters?.contextWindow, 10) || 0;
         if (override > 0) {
             return override;

@@ -15,7 +15,7 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="ToolReplayChars">How many characters of a tool result a later request replays.</param>
 /// <param name="MemoryBudgetChars">How many characters of long-term memory notes a turn's prompt may carry.</param>
 public sealed record ModelContextProfile(bool AutoCompact, double CompactThreshold, int KeepRecentMessages, int SummaryMaxTokens,
-    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedResultTextChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars)
+    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedResultTextChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars, int ContextWindow = 0)
 {
     /// <summary>The profile with nothing set: what every model had before per-model settings existed.</summary>
     public static ModelContextProfile Defaults { get; } = new(true, CompactionPlanner.DefaultThreshold, CompactionPlanner.KeepRecentMessages, CompactionService.SummaryMaxTokens);
@@ -32,6 +32,17 @@ public static class ContextProfileService
 
     /// <summary>The thread key of a chat's own override, with the same fields as a model's entry.</summary>
     public const string ThreadKey = "contextProfile";
+
+    /// <summary>A model or chat-specific working window is an opt-in budget for both prompt and reply.</summary>
+    internal static bool HasWorkingWindow(string modelId, JObject settings, JObject thread)
+    {
+        bool valid(JToken token) => token?.Type == JTokenType.Integer && token.Value<int>() is >= 1 and <= 2000000;
+        return valid(thread?[ThreadKey]?["contextWindow"]) || (!string.IsNullOrEmpty(modelId) && valid(settings?[ModelsKey]?[modelId]?["contextWindow"]));
+    }
+
+    /// <summary>Reserve the actual maximum reply when a model or chat has an explicit working window.</summary>
+    internal static ModelContextProfile WithReplyReservation(ModelContextProfile profile, string modelId, JObject settings, JObject thread, int maxTokens)
+        => HasWorkingWindow(modelId, settings, thread) ? profile with { ReserveOutputTokens = Math.Max(profile.ReserveOutputTokens, maxTokens > 0 ? maxTokens : LLMs.ExtendedLLMInput.DefaultMaxTokens) } : profile;
 
     /// <summary>The profile for <paramref name="modelId"/> in <paramref name="thread"/>, given the caller's merged <paramref name="settings"/>. A null model id, settings or thread
     /// leaves that layer out.</summary>
@@ -59,6 +70,7 @@ public static class ContextProfileService
         ("reserveOutputTokens", 0, 131072),
         ("toolReplayChars", 200, 100000),
         ("memoryBudgetChars", 500, 100000),
+        ("contextWindow", 0, 2000000),
     ];
 
     /// <summary>A copy of <paramref name="values"/> holding only the fields a model entry may set, each in range (<c>autoCompact</c> must be a boolean, the rest
@@ -105,6 +117,8 @@ public static class ContextProfileService
         int reserve = profile.ReserveOutputTokens;
         int replay = profile.ToolReplayChars;
         int memory = profile.MemoryBudgetChars;
+        int window = profile.ContextWindow;
+        window = Integer(layer, "contextWindow") is int w && w >= 1 && w <= 2000000 ? w : window;
         if (!globalLayer)
         {
             keep = Integer(layer, "keepRecentMessages") is int k && k >= 1 && k <= 64 ? k : keep;
@@ -113,7 +127,7 @@ public static class ContextProfileService
             replay = Integer(layer, "toolReplayChars") is int c && c >= 200 && c <= 100000 ? c : replay;
             memory = Integer(layer, "memoryBudgetChars") is int m && m >= 500 && m <= 100000 ? m : memory;
         }
-        return new ModelContextProfile(auto, threshold, keep, summary, reserve, replay, memory);
+        return new ModelContextProfile(auto, threshold, keep, summary, reserve, replay, memory, window);
     }
 
     /// <summary>A boolean field, or null when it is missing or not a boolean.</summary>
