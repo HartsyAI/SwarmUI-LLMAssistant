@@ -205,8 +205,7 @@ test('140. a long coding chat keeps its task list and touched files across a sum
         }
 
         // Pad that message to just past the compaction threshold, the way scenario 60 builds a long chat, but inside
-        // this thread so its task list and change journal stay. The padding names neither the task nor the file: after
-        // the summary they are only in the working memory the prompt carries verbatim.
+        // this thread so its task list and change journal stay. Tool arguments can also survive in the summary.
         let probe = await live.client.ok('LLMAssistantRunTurn', { threadId, message: 'hello', model: config.chatModel, dryRun: true }, 120_000);
         let parameters = (await live.client.ok('LLMAssistantGetContextProfile', { modelId: config.chatModel })).values;
         if (parameters.autoCompact === false) {
@@ -242,7 +241,11 @@ test('140. a long coding chat keeps its task list and touched files across a sum
         expect(failed?.compactionFailed, 'the summary was written').toBeUndefined();
         expect(result.frames.some(f => f.compacting), 'a compacting frame').toBe(true);
         live.expectFinished(result);
-        // What must survive is in the working memory the prompt carries verbatim, never in the summary's judgment.
+        // Check the actual memory section independently of what the model learned from the transcript.
+        let context = await live.client.ok('LLMAssistantGetCompactions', { threadId });
+        expect(context.activeCompactionId, 'the new summary is active').toBeTruthy();
+        expect(context.memorySection.toLowerCase()).toContain(task.toLowerCase());
+        expect(context.memorySection).toContain(file);
         expect(result.visible.toLowerCase(), 'the task survived').toContain(task.toLowerCase());
         expect(result.visible, 'the file name survived').toContain(file);
     }
