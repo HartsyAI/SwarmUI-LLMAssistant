@@ -18,7 +18,7 @@ public static class ContextEndpoints
     private static readonly (string Key, string Label, string Hint)[] ProfileFields =
     [
         ("autoCompact", "Shorten Long Chats", "Summarize the start of a chat on its own when it nears the limit."),
-        ("contextWindow", "Working Context Window", "Practical context budget for this model in tokens. Leave blank to use the global or model limit."),
+        ("contextWindow", "Working Context Window", "Practical context budget for this model in tokens, including the maximum reply. Use inherited to follow the global or model limit. The legacy global window does not automatically reserve reply tokens."),
         ("compactThreshold", "Shorten At", "The share of the window that triggers shortening, 0 to 1."),
         ("keepRecentMessages", "Keep Recent Messages", "How many of the newest messages a summary leaves as they are, 1 to 64."),
         ("summaryMaxTokens", "Summary Max Tokens", "The most tokens a summary may take, 200 to 8000."),

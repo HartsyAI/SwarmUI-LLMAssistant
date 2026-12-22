@@ -33,13 +33,16 @@ public static class ContextProfileService
     /// <summary>The thread key of a chat's own override, with the same fields as a model's entry.</summary>
     public const string ThreadKey = "contextProfile";
 
-    /// <summary>Reserve the actual maximum reply when a model or chat has an explicit working window.</summary>
-    internal static ModelContextProfile WithReplyReservation(ModelContextProfile profile, string modelId, JObject settings, JObject thread, int maxTokens)
+    /// <summary>A model or chat-specific working window is an opt-in budget for both prompt and reply.</summary>
+    internal static bool HasWorkingWindow(string modelId, JObject settings, JObject thread)
     {
         bool valid(JToken token) => token?.Type == JTokenType.Integer && token.Value<int>() is >= 1 and <= 2000000;
-        bool explicitWindow = valid(thread?[ThreadKey]?["contextWindow"]) || (!string.IsNullOrEmpty(modelId) && valid(settings?[ModelsKey]?[modelId]?["contextWindow"])) || valid(settings?["parameters"]?["contextWindow"]);
-        return explicitWindow ? profile with { ReserveOutputTokens = Math.Max(profile.ReserveOutputTokens, maxTokens > 0 ? maxTokens : LLMs.ExtendedLLMInput.DefaultMaxTokens) } : profile;
+        return valid(thread?[ThreadKey]?["contextWindow"]) || (!string.IsNullOrEmpty(modelId) && valid(settings?[ModelsKey]?[modelId]?["contextWindow"]));
     }
+
+    /// <summary>Reserve the actual maximum reply when a model or chat has an explicit working window.</summary>
+    internal static ModelContextProfile WithReplyReservation(ModelContextProfile profile, string modelId, JObject settings, JObject thread, int maxTokens)
+        => HasWorkingWindow(modelId, settings, thread) ? profile with { ReserveOutputTokens = Math.Max(profile.ReserveOutputTokens, maxTokens > 0 ? maxTokens : LLMs.ExtendedLLMInput.DefaultMaxTokens) } : profile;
 
     /// <summary>The profile for <paramref name="modelId"/> in <paramref name="thread"/>, given the caller's merged <paramref name="settings"/>. A null model id, settings or thread
     /// leaves that layer out.</summary>

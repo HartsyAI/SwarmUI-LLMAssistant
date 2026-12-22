@@ -92,7 +92,7 @@ public static class CompactionService
             ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extra), CompactionPlanner.SummarizerSystemPrompt, model);
             input.MaxTokens = profile.SummaryMaxTokens;
             input.Temperature = SummaryTemperature;
-            if (profile.ContextWindow > 0)
+            if (ContextProfileService.HasWorkingWindow(model, profileSettings, thread))
             {
                 double ratio = TokenCalibrationService.RatioFor(session?.User, model);
                 if (!SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
