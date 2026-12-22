@@ -394,6 +394,9 @@
     min-height: 0;
     overflow-y: auto;
 }
+.llma-ctx-summary {
+    color: var(--text);
+}
 .llma-ctx-stacked {
     display: flex;
     height: 14px;
