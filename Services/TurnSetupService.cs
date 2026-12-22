@@ -143,7 +143,14 @@ public static class TurnSetupService
         long newestTokens = history.Count > 0 ? MessageTokens(history[^1], profile.ToolReplayChars, tokensPerChar) : 0;
         if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newestTokens + profile.ReserveOutputTokens) && !dryRun)
         {
-            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Lower Max Tokens or increase the window.");
+            if (ContextProfileService.HasWorkingWindow(model, settings, thread))
+            {
+                throw new InvalidOperationException($"The instructions, tools, newest message and reply reserve exceed the working context window. Estimated input {fixedTokens + newestTokens}, reply reserve {profile.ReserveOutputTokens}, window {window} tokens. Lower Max Tokens or increase the window.");
+            }
+            if (notify is not null)
+            {
+                await notify(new JObject { ["windowTooSmall"] = new JObject { ["window"] = window, ["fixedTokens"] = fixedTokens + newestTokens } });
+            }
         }
         if (historyOverflow > 0)
         {
@@ -155,7 +162,7 @@ public static class TurnSetupService
                 await notify(new JObject { ["contextTrimmed"] = historyOverflow });
             }
         }
-        if (!dryRun && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + history.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar))))
+        if (!dryRun && ContextProfileService.HasWorkingWindow(model, settings, thread) && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + history.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar))))
         {
             throw new InvalidOperationException("The instructions, retained conversation and reply reserve exceed the working context window. Reduce them or increase the window.");
         }

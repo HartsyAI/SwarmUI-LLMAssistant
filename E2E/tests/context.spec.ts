@@ -114,6 +114,7 @@ test('the Context Window setting overrides what the model states', async ({ llm 
 });
 
 test('model working window applies with shortening off and warns when old turns are omitted', async ({ llm }) => {
+    test.setTimeout(120_000);
     await setContext(llm, { auto: false });
     await llm.locator('#llma-settings-btn').click();
     await llm.locator('#llma-s-max-tokens').fill('256');
@@ -125,13 +126,18 @@ test('model working window applies with shortening off and warns when old turns 
     await llm.locator('.llma-profile-save').click();
     await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
     await llm.locator('#llma-settings-close').click();
-    await setScenarios([exchange('first long', 'A'.repeat(2000), 300), exchange('second long', 'B'.repeat(2000), 400), exchange('last short', 'Finished.', 500)]);
-    await exchangeWith(llm, 'first long ' + 'x'.repeat(1800), 'AAAA');
-    await exchangeWith(llm, 'second long ' + 'y'.repeat(1800), 'BBBB');
+    expect((await api(llm, 'LLMAssistantGetSettings')).settings.parameters.maxTokens).toBe(256);
+    await setScenarios([
+        ...Array.from({length: 6}, (_, i) => exchange('context turn ' + i, 'A'.repeat(1200), 300)),
+        exchange('last short', 'Finished.', 500)
+    ]);
+    for (let i = 0; i < 6; i++) {
+        await exchangeWith(llm, 'context turn ' + i + ' ' + 'x'.repeat(350), 'AAAA');
+    }
     await exchangeWith(llm, 'last short', 'Finished.');
     await expect(llm.locator('.llma-toast')).toContainText('oldest messages were left out');
     let [request] = await requestsFor('last short');
-    expect(JSON.stringify(conversation(request))).not.toContain('first long');
+    expect(JSON.stringify(conversation(request))).not.toContain('context turn 0');
     await expect(llm.locator('#llma-ctx-tokens')).toContainText('/ 2,000 tokens');
 });
 

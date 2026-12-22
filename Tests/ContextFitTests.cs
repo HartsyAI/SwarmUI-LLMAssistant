@@ -25,14 +25,15 @@ public class ContextFitTests
         Assert.Equal(10, history.Count);
         Assert.Contains(history[^1].Content, small[^1].Content);
         Assert.Same(history, big);
-        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, false, 100, profile, 100, 0.25));
+        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, false, 100, profile, 100, 0.25, enforceWindow: true));
+        Assert.NotNull(ChatEndpoints.FitCompareHistory(history, false, 100, profile, 100, 0.25).History);
     }
 
     [Fact]
     public void CompareRefusesWhenSummaryAndNewestCannotFitTogether()
     {
         List<ChatMessageData> history = [Msg(0), Msg(1)];
-        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, true, 150, ModelContextProfile.Defaults, 0, 0.25));
+        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, true, 150, ModelContextProfile.Defaults, 0, 0.25, enforceWindow: true));
     }
     // Each message is 400 characters, which is 100 tokens. Its first two characters name it, so a test can tell which were kept.
     private static ChatMessageData Msg(int i, string role = "user") => new() { Role = role, Content = $"{i:D2}" + new string('x', 398) };

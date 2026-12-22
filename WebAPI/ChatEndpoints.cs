@@ -1318,7 +1318,7 @@ public static class ChatEndpoints
                 double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
                 long fixedTokens = CompactionPlanner.Tokens(systemPrompt, ratio) + (long)Math.Ceiling(ContextWindowService.ToolDefinitionChars(OfferedTools(enabledTools, session, assistantId)) * ratio);
                 List<ChatMessageData> laneHistory = CodeModePromptService.WithTurnNote(baseHistory, laneNote);
-                (List<ChatMessageData> fittedHistory, int omitted) = FitCompareHistory(laneHistory, TurnSetupService.LeadsWithSummary(thread), laneWindow, laneProfile, fixedTokens, ratio);
+                (List<ChatMessageData> fittedHistory, int omitted) = FitCompareHistory(laneHistory, TurnSetupService.LeadsWithSummary(thread), laneWindow, laneProfile, fixedTokens, ratio, ContextProfileService.HasWorkingWindow(L.Model, settings, thread));
                 laneHistory = fittedHistory;
                 if (omitted > 0)
                 {
@@ -1416,10 +1416,10 @@ public static class ChatEndpoints
     /// <see cref="LLMMediaAttachment"/>s and propagated so vision-capable backends can pass them.
     /// <para>With a <paramref name="user"/>, the text of attached documents is put in front of the messages that carry them, as quoted data, within the room a window of
     /// <paramref name="contextWindow"/> tokens leaves (see <see cref="ChatDocuments.AddToHistory"/>).</para></summary>
-    internal static (List<ChatMessageData> History, int Omitted) FitCompareHistory(List<ChatMessageData> history, bool summary, int window, ModelContextProfile profile, long fixedTokens, double ratio)
+    internal static (List<ChatMessageData> History, int Omitted) FitCompareHistory(List<ChatMessageData> history, bool summary, int window, ModelContextProfile profile, long fixedTokens, double ratio, bool enforceWindow = false)
     {
         long newest = history.Count > 0 ? TurnSetupService.MessageTokens(history[^1], profile.ToolReplayChars, ratio) : 0;
-        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newest + profile.ReserveOutputTokens))
+        if (enforceWindow && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newest + profile.ReserveOutputTokens))
         {
             throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Lower Max Tokens or increase the window.");
         }
@@ -1431,7 +1431,7 @@ public static class ChatEndpoints
             omitted = history.Count - fitted.Count;
         }
         List<ChatMessageData> result = omitted > 0 ? TurnSetupService.WithOmittedNotice(TurnSetupService.JoinUserRuns(fitted), omitted) : history;
-        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + result.Sum(m => (long)TurnSetupService.MessageTokens(m, profile.ToolReplayChars, ratio))))
+        if (enforceWindow && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + result.Sum(m => (long)TurnSetupService.MessageTokens(m, profile.ToolReplayChars, ratio))))
         {
             throw new InvalidOperationException("The instructions, retained conversation and reply reserve exceed the working context window. Reduce them or increase the window.");
         }
