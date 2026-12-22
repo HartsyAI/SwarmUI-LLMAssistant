@@ -13,7 +13,7 @@ class LLMASettingsForms {
                 this.number('llma-s-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
                 this.slider('llma-s-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0, 1, 0.05),
                 this.number('llma-s-seed', 'Seed', 'Makes replies repeatable on providers that support it. -1 means random.', -1, -1, 2147483647, 1),
-                this.number('llma-s-context', 'Context Messages', 'How many earlier messages are sent with each request. 0 sends the whole chat.', 0, 0, 200, 1),
+                this.number('llma-s-context', 'Context Messages', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. 0 sets no message count limit; the token budget may still shorten the history.', 0, 0, 200, 1),
                 this.number('llma-s-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory, 1 to 4. 0 means not set. Other models ignore it.', 0, 0, 4, 1),
                 this.checkbox('llma-s-stream', 'Stream', 'Show a reply as it is written instead of all at once.', true),
                 this.slider('llma-s-image-max', 'Vision Image Max Size', 'Longest edge, in pixels, an attached image is shrunk to before it is sent. Lower means fewer vision tokens.', 1536, 256, 2048, 128)
@@ -65,7 +65,7 @@ class LLMASettingsForms {
             this.slider('llma-p-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', 0.8, 0, 2, 0.05),
             this.number('llma-p-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
             this.slider('llma-p-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0, 1, 0.05),
-            this.number('llma-p-context', 'Context', 'How many earlier messages are sent with each request. 0 sends the whole chat.', 0, 0, 200, 1),
+            this.number('llma-p-context', 'Message limit', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. This is not a token limit. 0 uses the general Context Messages setting. The token budget may still shorten the history; configure it under Settings > Models > Working Context Window.', 0, 0, 200, 1),
             this.number('llma-p-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory. 0 means not set. Other models ignore it.', 0, 0, 4, 1)
         ]);
     }

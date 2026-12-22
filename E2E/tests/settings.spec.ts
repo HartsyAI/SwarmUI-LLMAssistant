@@ -90,6 +90,12 @@ test('the per-chat parameters popover applies to the next request', async ({ llm
     await expect(llm.locator('.llma-msg-row.assistant').last()).toContainText('one');
     await llm.locator('#llma-params-btn').click();
     await expect(llm.locator('#llma-params-form .auto-input')).toHaveCount(5);
+    await expect(llm.locator('#llma-params-form')).toContainText('Message limit');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('not a token limit');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('including the current message');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('0 uses the general Context Messages setting');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('Settings > Models > Working Context Window');
+    await expect(llm.locator('#llma-p-context')).toHaveAttribute('max', '200');
     await llm.locator('#llma-p-temperature').fill('0.3');
     await llm.locator('#llma-p-temperature').dispatchEvent('input');
     await llm.locator('#llma-p-max-tokens').fill('777');
