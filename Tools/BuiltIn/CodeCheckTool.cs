@@ -120,7 +120,7 @@ public sealed class CodeCheckTool : CodeToolBase
         {
             list.Add(new JObject
             {
-                ["file"] = Relativize(workspace, diagnostic.File),
+                ["file"] = Relativize(workspace, diagnostic.File, folder),
                 ["line"] = diagnostic.Line,
                 ["column"] = diagnostic.Column,
                 ["severity"] = diagnostic.Severity,
@@ -172,7 +172,7 @@ public sealed class CodeCheckTool : CodeToolBase
     }
 
     /// <summary>A diagnostic's path made relative to the workspace when it is inside it (tools often print absolute paths); else kept as printed.</summary>
-    internal static string Relativize(Workspace workspace, string file)
+    internal static string Relativize(Workspace workspace, string file, string folder = null)
     {
         if (string.IsNullOrEmpty(file) || file.StartsWith("http", StringComparison.OrdinalIgnoreCase))
         {
@@ -180,7 +180,7 @@ public sealed class CodeCheckTool : CodeToolBase
         }
         try
         {
-            string full = Path.GetFullPath(file, workspace.Root);
+            string full = Path.GetFullPath(file, folder ?? workspace.Root);
             string relative = PathSandbox.Relative(workspace.Root, full);
             return relative == file ? file : relative;
         }
