@@ -126,7 +126,12 @@ class LLMAContext {
         let body = document.createElement('div');
         body.className = 'llma-compaction-text pt-1';
         body.textContent = c.summary;
-        marker.append(summary, body);
+        let review = document.createElement('button');
+        review.type = 'button';
+        review.className = 'basic-button btn-sm llma-compaction-review';
+        review.textContent = translate('Review or edit summary');
+        review.addEventListener('click', () => llmaContextUI.openInspector('summaries'));
+        marker.append(summary, body, review);
         anchorEl.after(marker);
     }
 

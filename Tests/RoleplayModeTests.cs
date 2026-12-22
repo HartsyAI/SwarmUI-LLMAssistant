@@ -55,5 +55,8 @@ public class RoleplayModeTests
         Assert.Contains("possessions", prompt);
         Assert.Contains("claims, theories and disputed details", prompt);
         Assert.Contains("user character", prompt);
+        Assert.Contains("Leave unspecified locations, conditions, purposes and other details unspecified", prompt);
+        Assert.Contains("retracted theories labeled as retracted", prompt);
+        Assert.Contains("Apply these rules to the working-memory update too", prompt);
     }
 }

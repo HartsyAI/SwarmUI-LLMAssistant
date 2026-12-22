@@ -357,7 +357,8 @@ public static class CompactionPlanner
 
     /// <summary>Return the continuity guidance for a roleplay summary while keeping the standard headings and memory-update contract.</summary>
     public static string SummaryPrompt(bool roleplay) => roleplay
-        ? SummarizerSystemPrompt + " For a roleplay, use these headings to preserve scene continuity: identify characters, their relationships and locations; track possessions and whether they changed hands; record confirmed events and unresolved questions. Label character claims, theories and disputed details as such, not established fact. Preserve the user character's choices and boundaries without inventing their thoughts, speech or actions."
+        ? SummarizerSystemPrompt + " For a roleplay, use these headings to preserve scene continuity: identify characters, their relationships and locations; track possessions and whether they changed hands; record confirmed events and unresolved questions. Label character claims, theories and disputed details as such, not established fact. Preserve the user character's choices and boundaries without inventing their thoughts, speech or actions. "
+            + "Include only details established in the conversation or earlier summary, and let later corrections supersede earlier statements. Leave unspecified locations, conditions, purposes and other details unspecified; do not infer a goal or condition from an object's presence. Keep retracted theories labeled as retracted, and respect the user's exclusions. Apply these rules to the working-memory update too; use None or an empty value when a detail is unknown."
         : SummarizerSystemPrompt;
 
     /// <summary>The text cut to <paramref name="max"/> characters, with a marker when something was dropped.</summary>

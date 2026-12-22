@@ -34,7 +34,7 @@ class LLMAContextUI {
     }
 
     /** Opens the inspector on a chat's context, on the budget section. Does nothing without a chat. */
-    openInspector() {
+    openInspector(tab = 'budget') {
         if (!LLMAState.activeThreadId) {
             llmaShowToast(translate('Open a chat first.'), 'info');
             return;
@@ -44,7 +44,7 @@ class LLMAContextUI {
         }
         this.overlay.style.display = '';
         this.overlay.querySelector('.llma-modal-close').focus();
-        this.showTab('budget');
+        this.showTab(tab);
     }
 
     /** Builds the dialog once: a header, three section tabs and a body the loaders fill. */

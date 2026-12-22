@@ -291,6 +291,14 @@ test('a chat that nears the window is summarized before the next reply, and the 
     await expect(marker.locator('.llma-compaction-text')).toContainText('SUMMARY: the user greeted');
     // The bar now reflects the shorter chat: the last reply reported 700 tokens.
     await expect(llm.locator('#llma-ctx-tokens')).toHaveText('Last context: 700 / 4,000 tokens');
+    await marker.locator('.llma-compaction-review').click();
+    let record = llm.locator('#llma-context-body [data-compaction]').first();
+    await expect(record).toContainText('SUMMARY: the user greeted');
+    await record.locator('.llma-ctx-edit').click();
+    await record.locator('.llma-ctx-summary-edit').fill('SUMMARY: corrected continuity.');
+    await record.locator('.llma-ctx-save').click();
+    await expect(llm.locator('#llma-context-body [data-compaction]').first()).toContainText('SUMMARY: corrected continuity.');
+    await expect(llm.locator('.llma-compaction-marker .llma-compaction-text')).toContainText('SUMMARY: corrected continuity.');
 });
 
 test('the marker and the summary come back when the chat is reopened', async ({ llm }) => {
