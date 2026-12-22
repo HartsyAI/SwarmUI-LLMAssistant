@@ -193,6 +193,9 @@ class LLMATaskEditor {
                 box.addEventListener('change', () => {
                     this.toolIds = this.selectedTools();
                     update();
+                    if (this.visible) {
+                        this.drawBranches();
+                    }
                 });
                 label.append(box, ' ' + (tool.name || tool.id));
                 row.appendChild(label);
@@ -221,7 +224,10 @@ class LLMATaskEditor {
             task.mode = mode;
             this.drawTools();
         }).id = 'llma-task-mode';
-        this.select(row, 'Chat', this.threads, task.threadId, id => task.threadId = id);
+        this.select(row, 'Chat', this.threads, task.threadId, id => {
+            task.threadId = id;
+            this.draw();
+        });
         let workspaces = (this.data.workspaces || []).map(w => [w.id, w.name || w.label || w.id]);
         this.select(row, 'Workspace', [['', translate('No workspace')], ...workspaces], task.workspace, id => {
             task.workspace = id;
@@ -261,7 +267,14 @@ class LLMATaskEditor {
         }).classList.add('llma-task-trigger');
         if (trigger.kind == 'event') {
             let options = ['message', 'reply'].includes(trigger.event) ? this.threads.slice(1) : ['task', 'state'].includes(trigger.event) ? this.references : null;
-            if (options) {
+            if (this.task.threadId && ['message', 'reply'].includes(trigger.event)) {
+                let linked = trigger.sourceId == this.task.threadId ? trigger.sourceId : '';
+                this.select(row, 'Source', [[linked, translate('Selected chat')]], trigger.sourceId, () => {
+                    delete trigger.sourceId;
+                    this.draw();
+                }).disabled = !trigger.sourceId || trigger.sourceId == this.task.threadId;
+            }
+            else if (options) {
                 this.select(row, 'Source', [['', translate('Any')], ...options], trigger.sourceId, id => trigger.sourceId = id);
             }
             else if (!['batch', 'workspace'].includes(trigger.event) || trigger.sourceId) {
@@ -333,7 +346,10 @@ class LLMATaskEditor {
         let group = box.appendChild(createDiv(null, 'llma-task-condition'));
         let row = this.row(group);
         let kind = ['all', 'any', 'not', 'ai'].find(k => k in condition) || 'field';
-        let kinds = { field: 'Compare', ai: 'Ask AI' };
+        let kinds = { field: 'Compare' };
+        if (this.task.mode != 'silent') {
+            kinds.ai = 'Ask AI';
+        }
         if (depth < 6) {
             Object.assign(kinds, { all: 'All (AND)', any: 'Any (OR)', not: 'Not' });
         }
@@ -413,7 +429,16 @@ class LLMATaskEditor {
         }
         else if (kind == 'tool') {
             let options = (this.tools || []).map(t => [t.id, t.name || t.id]);
-            this.select(row, 'Tool', [['', translate('Select tool')], ...options], action.toolId, id => action.toolId = id);
+            this.select(row, 'Tool', [['', translate('Select tool')], ...options], action.toolId, id => {
+                action.toolId = id;
+                this.drawBranches();
+            });
+            if (action.toolId && options.some(([id]) => id == action.toolId) && !this.selectedTools().includes(action.toolId)) {
+                this.button(row, 'Allow tool for this task', () => {
+                    let boxes = document.querySelectorAll('#llma-task-tools input');
+                    [...boxes].find(box => box.value == action.toolId)?.click();
+                });
+            }
             this.input(row, 'Arguments (JSON)', action, 'args', 'json');
         }
         else if (kind == 'run') {
@@ -426,6 +451,23 @@ class LLMATaskEditor {
             this.button(row, 'Move earlier', () => actions.splice(step - 1, 0, ...actions.splice(step, 1)));
         }
         this.button(row, 'Remove action', () => actions.splice(step, 1), actions.length == 1);
+    }
+
+    /** Catch mismatched sources and missing tool grants before either simulation or save. */
+    validate() {
+        if (!this.visible) {
+            return;
+        }
+        let chat = this.task.threadId;
+        if (chat && this.task.triggers.some(t => ['message', 'reply'].includes(t.event) && t.sourceId && t.sourceId != chat)) {
+            throw new Error(translate('Message and reply triggers must use the selected chat. Change the trigger source or clear Chat.'));
+        }
+        let allowed = this.selectedTools();
+        for (let branch of this.task.branches) {
+            if (branch.actions.some(action => action.kind == 'tool' && !allowed.includes(action.toolId))) {
+                throw new Error(translate('Choose an available tool for each tool action and allow it under Allowed tools.'));
+            }
+        }
     }
 
     /** Parse nested tool arguments on a copy so failures preserve exactly the user's input. */
@@ -453,6 +495,7 @@ class LLMATaskEditor {
     async preview() {
         let out = document.getElementById('llma-sched-preview-out');
         try {
+            this.validate();
             let schedule = this.manager.definition();
             let facts = JSON.parse(this.facts.sample || '{}');
             let reply = await llmaRequest('LLMAssistantPreviewSchedule', { schedule, facts });

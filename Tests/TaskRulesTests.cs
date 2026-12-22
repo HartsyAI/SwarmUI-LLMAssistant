@@ -147,6 +147,8 @@ public class TaskRulesTests
     [InlineData("{conditions:[]}")]
     [InlineData("{branches:[{if:{ai:'Run?'},actions:[{kind:'run'}]}]}")]
     [InlineData("{triggers:[{kind:'event',event:'other'}]}")]
+    [InlineData("{threadId:'chat1',triggers:[{kind:'event',event:'message',sourceId:'chat2'}]}")]
+    [InlineData("{threadId:'chat1',triggers:[{kind:'event',event:'reply',sourceId:'chat2'}]}")]
     [InlineData("{triggers:[{kind:'event',event:'workspace'}]}")]
     [InlineData("{triggers:[{kind:'idle',minutes:1}]}")]
     [InlineData("{triggers:[{kind:'every',everyMinutes:4}]}")]

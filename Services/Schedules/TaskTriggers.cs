@@ -19,7 +19,7 @@ public static partial class TaskRules
     private static bool IsTimer(JObject trigger) => trigger["kind"]?.ToString()?.Trim().ToLowerInvariant() is ScheduleTrigger.Every or ScheduleTrigger.Cron or ScheduleTrigger.At;
 
     /// <summary>Only the chosen trigger's fields are valid. A stray event field must not turn another kind into a subscription.</summary>
-    private static string TriggerError(JObject trigger, bool hasChat)
+    private static string TriggerError(JObject trigger, JObject task)
     {
         string kind = trigger["kind"]?.ToString();
         foreach (JProperty field in trigger.Properties())
@@ -51,13 +51,22 @@ public static partial class TaskRules
             case "manual":
                 return null;
             case "idle":
-                return !hasChat ? "An idle trigger needs a linked chat." : MinutesError(trigger);
+                return !HasChat(task) ? "An idle trigger needs a linked chat." : MinutesError(trigger);
             case "event":
                 if (trigger["event"]?.ToString() is not ("message" or "reply" or "batch" or "session" or "task" or "state" or "external" or "workspace"))
                 {
                     return "Unknown task event.";
                 }
-                return trigger["sourceId"] is not null && !Text(trigger["sourceId"], 256, optional: true) ? "Invalid event source id." : null;
+                if (trigger["sourceId"] is not null && !Text(trigger["sourceId"], 256, optional: true))
+                {
+                    return "Invalid event source id.";
+                }
+                if (trigger["event"].ToString() is "message" or "reply" && HasChat(task)
+                    && trigger.Value<string>("sourceId") is { Length: > 0 } source && source != task.Value<string>("threadId"))
+                {
+                    return "Message and reply triggers must use the selected chat.";
+                }
+                return null;
             default:
                 return "Unknown trigger. Choose a timer, event, idle or manual trigger.";
         }
@@ -77,7 +86,7 @@ public static partial class TaskRules
         foreach (JObject input in Triggers(schedule))
         {
             // The top-level trigger shorthand has to pass the same checks as task.triggers.
-            if (task is not null && TriggerError(input, HasChat(task)) is string invalid)
+            if (task is not null && TriggerError(input, task) is string invalid)
             {
                 return invalid;
             }

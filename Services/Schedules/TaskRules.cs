@@ -76,7 +76,7 @@ public static partial class TaskRules
             }
             foreach (JObject trigger in triggers.OfType<JObject>())
             {
-                if (TriggerError(trigger, HasChat(task)) is string error)
+                if (TriggerError(trigger, task) is string error)
                 {
                     return error;
                 }

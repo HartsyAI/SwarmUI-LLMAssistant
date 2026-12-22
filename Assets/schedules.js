@@ -542,6 +542,7 @@ class LLMASchedulesSettings {
         let button = document.getElementById('llma-sched-save');
         button.disabled = true;
         try {
+            this.advanced.validate();
             let schedule = this.definition();
             if (!schedule) {
                 return;
