@@ -21,6 +21,17 @@ public static class CompactionService
     /// <summary>Threads being compacted now, so two requests (an auto-compaction and a <c>/compact</c>) cannot summarize the same chat at once.</summary>
     private static readonly HashSet<string> Running = [];
 
+    /// <summary>Match the assistant selection used for an ordinary chat, including an empty stored id.</summary>
+    internal static bool SummaryUsesRoleplay(JObject thread, User user, JObject settings)
+    {
+        string assistantId = thread["assistantId"]?.ToString();
+        if (string.IsNullOrEmpty(assistantId))
+        {
+            assistantId = AssistantService.GetActiveAssistantId(settings, user);
+        }
+        return thread["mode"]?.ToString() != "code" && AssistantResolver.Resolve(assistantId, user, settings).Roleplay;
+    }
+
     /// <summary>Runs the summarizer for a request; replaced in tests.</summary>
     public delegate Task<LLMGenerateResult> Summarizer(ExtendedLLMInput input, CancellationToken ct);
 
@@ -78,6 +89,8 @@ public static class CompactionService
         // The chat's model and its user's settings decide the profile. With no user (a bare summary, as in a test) only the defaults and the chat's own override apply.
         JObject profileSettings = session?.User is null ? new JObject() : SettingsService.GetMergedSettings(session.User);
         ModelContextProfile profile = ContextProfileService.Resolve(model, profileSettings, thread);
+        bool roleplay = session?.User is not null && SummaryUsesRoleplay(thread, session.User, profileSettings);
+        string summarizerPrompt = CompactionPlanner.SummaryPrompt(roleplay);
         CompactionPlan plan = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages);
         if (plan is null)
         {
@@ -105,7 +118,7 @@ public static class CompactionService
                     continue;
                 }
                 CompactionPlan candidate = new(plan.AnchorIndex - plan.ToSummarize.Count + end, previous, plan.ToSummarize.Skip(offset).Take(count).ToList());
-                ExtendedLLMInput probe = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(candidate, extraInstructions, preserveFullText: true), CompactionPlanner.SummarizerSystemPrompt, model);
+                ExtendedLLMInput probe = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(candidate, extraInstructions, preserveFullText: true), summarizerPrompt, model);
                 if (bounded && !SummaryFitsWindow(profile.ContextWindow, probe.SentChars(), ratio, profile.SummaryMaxTokens))
                 {
                     break;
@@ -122,7 +135,7 @@ public static class CompactionService
             for (int attempt = 0; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
-                ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(chunk, extra, preserveFullText: bounded), CompactionPlanner.SummarizerSystemPrompt, model);
+                ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(chunk, extra, preserveFullText: bounded), summarizerPrompt, model);
                 input.MaxTokens = profile.SummaryMaxTokens;
                 input.Temperature = SummaryTemperature;
                 if (bounded && !SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))

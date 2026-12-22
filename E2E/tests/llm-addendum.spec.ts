@@ -372,3 +372,71 @@ test('the chat-model section fits a phone width without scrolling sideways', asy
     await llm.screenshot({ path: 'test-results/llm-addendum-phone.png' });
     await llm.setViewportSize({ width: 1280, height: 720 });
 });
+
+test('roleplay editor choice adds agency guidance to the actual model prompt', async ({ llm }) => {
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
+    await llm.locator('#llma-create-asst-btn').click();
+    await llm.locator('#llma-asst-name').fill('Roleplay agency test');
+    await llm.locator('#llma-asst-roleplay').check();
+    await llm.locator('#llma-asst-roleplay').scrollIntoViewIfNeeded();
+    await llm.screenshot({ path: 'test-results/roleplay-editor.png' });
+    await llm.locator('#llma-asst-save').click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetAssistants')).assistants.some((a: any) => a.name == 'Roleplay agency test')).toBe(true);
+    let assistant = (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.name == 'Roleplay agency test');
+    expect(assistant.roleplay).toBe(true);
+    expect(assistant._effectiveRoleplay).toBe(true);
+    let prompt = await systemPromptFor(llm, A, { assistantId: assistant.id });
+    expect(prompt).toContain('Do not decide the user character');
+    expect(prompt).toContain('distinguish observations from claims and speculation');
+    let normal = await systemPromptFor(llm, A);
+    expect(normal).not.toContain('Roleplay collaboratively.');
+    await clearRequests();
+    await setScenarios([{ regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'A concise scene summary.' }] }]);
+    let first = await api(llm, 'LLMAssistantRunTurn', { message: 'Scene one', model: A, assistantId: assistant.id });
+    expect(first.success).toBe(true);
+    for (let text of ['Scene two', 'Scene three']) {
+        expect((await api(llm, 'LLMAssistantRunTurn', { message: text, model: A, threadId: first.threadId })).success).toBe(true);
+    }
+    let compact = await api(llm, 'LLMAssistantCompactThread', { threadId: first.threadId, model: A });
+    expect(compact.success).toBe(true);
+    expect(compact.compacted).toBe(true);
+    let summary = (await mockRequests()).find(r => JSON.stringify(r.messages).includes('Conversation to summarize:'));
+    expect(summary.messages.find((m: any) => m.role == 'system').content).toContain('claims, theories and disputed details');
+    expect(summary.messages.find((m: any) => m.role == 'system').content).toContain('possessions');
+    await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: assistant.id });
+});
+
+test('roleplay editor follows parent changes until explicitly overridden', async ({ llm }) => {
+    await saveAssistant(llm, PARENT, { roleplay: true });
+    await llm.evaluate(async () => { await (window as any).llmaLoadAssistants?.(); });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
+    await llm.locator('#llma-create-asst-btn').click();
+    await llm.locator('#llma-asst-name').fill('Roleplay inherited test');
+    let parent = llm.locator('#llma-asst-extends');
+    let box = llm.locator('#llma-asst-roleplay');
+    await parent.selectOption(PARENT);
+    await expect(box).toBeChecked();
+    await parent.selectOption('');
+    await expect(box).not.toBeChecked();
+    await parent.selectOption(PARENT);
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await parent.selectOption('');
+    await parent.selectOption(PARENT);
+    await expect(box).not.toBeChecked();
+    await llm.locator('#llma-asst-save').click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.name == 'Roleplay inherited test')?.roleplay).toBe(false);
+    let made = (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.name == 'Roleplay inherited test');
+    await llm.evaluate(async () => { await (window as any).llmaLoadAssistants?.(); });
+    await llm.evaluate((id) => { (0, eval)('llmaShowAssistantEditor')((0, eval)('LLMAState').assistants.find((a: any) => a.id == id)); }, made.id);
+    await expect(box).not.toBeChecked();
+    await llm.locator('#llma-asst-roleplay-inherit').click();
+    await expect(box).toBeChecked();
+    await llm.locator('#llma-asst-save').click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.id == made.id)?._effectiveRoleplay).toBe(true);
+    let reset = (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.id == made.id);
+    expect(reset.roleplay == null).toBe(true);
+    await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: made.id });
+});

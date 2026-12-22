@@ -45,6 +45,9 @@ public class ResolvedAssistant
     /// ("this assistant never saves memories"); child wins when explicitly set, like <see cref="ToolsEnabled"/>. The master switch in Settings is a separate, off-by-default switch above it.</summary>
     public bool MemoryExtraction = true;
 
+    /// <summary>Whether this assistant uses roleplay-specific player-agency and continuity guidance.</summary>
+    public bool Roleplay = false;
+
     /// <summary>This assistant's switch for automatic prompt rewriting (see <c>RewritePolicy</c>): true, false, or null when it says nothing (<c>autoEnhance</c> absent or null all the way up the chain). Child wins
     /// when explicitly set.</summary>
     public bool? AutoEnhance;
@@ -236,6 +239,11 @@ public static class AssistantResolver
         if (layer["memoryExtraction"]?.Type == JTokenType.Boolean)
         {
             target.MemoryExtraction = layer["memoryExtraction"].Value<bool>();
+        }
+        // Roleplay — child wins iff explicitly present.
+        if (layer["roleplay"]?.Type == JTokenType.Boolean)
+        {
+            target.Roleplay = layer["roleplay"].Value<bool>();
         }
         // AutoEnhance — child wins iff explicitly present, like ToolsEnabled.
         if (layer["autoEnhance"]?.Type == JTokenType.Boolean)
