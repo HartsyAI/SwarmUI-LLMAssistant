@@ -9,6 +9,21 @@
 
     /** One unsent plain-text message, held in memory during the current turn. */
     let followup = null;
+    /** Text interrupted by switching chats is held until the user explicitly starts another draft. */
+    let interruptedDraft = '';
+
+    function rememberInterruptedDraft(text, error = '') {
+        interruptedDraft = interruptedDraft ? interruptedDraft + '\n' + text : text;
+        llmaShowToast((error ? error + '. ' : '') + translate('Your unsent message is held until you start a new chat; it will be lost if you reload this page.'), error ? 'error' : 'info');
+    }
+
+    function restoreInterruptedDraft() {
+        if (interruptedDraft) {
+            let text = interruptedDraft;
+            interruptedDraft = '';
+            llmaPutBackText(text);
+        }
+    }
 
     /** A queued message is valid only for the chat and execution settings the user saw. */
     function followupTarget() {
@@ -146,12 +161,19 @@
 
         // Create thread if needed
         if (!LLMAState.activeThreadId) {
-            await llmaCreateThread(LLMAState.activeAssistantId);
+            let created = await llmaCreateThread(LLMAState.activeAssistantId);
             // No chat could be made (it said why): nothing is sent, and the message stays in the composer with its attachments.
-            if (!LLMAState.activeThreadId) {
-                llmaPutBackText(typed);
+            if (!created || created?.navigated || !LLMAState.activeThreadId) {
+                if (created === null || created?.navigated) rememberInterruptedDraft(typed, created?.error);
+                else llmaPutBackText(typed);
                 return;
             }
+        }
+        let threadId = LLMAState.activeThreadId;
+        if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) {
+            if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed);
+            else llmaPutBackText(typed);
+            return;
         }
 
         // Hide welcome, show chat. Sending always means "take me to the latest"; re-arm auto-follow
@@ -677,6 +699,7 @@
 
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaSendMessage    = llmaSendMessage;
+    window.llmaRestoreInterruptedDraft = restoreInterruptedDraft;
     window.llmaDropUnstored   = llmaDropUnstored;
     window.llmaTakeBack       = llmaTakeBack;
     window.llmaPutBackText    = llmaPutBackText;

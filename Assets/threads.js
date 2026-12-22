@@ -717,18 +717,24 @@ async function llmaCreateThread(assistantId) {
     const initialTitle = assistant ? `Chat with ${assistant.name}` : 'New Chat';
 
     let thread;
+    let creationScope = llmaCodeMode.scopeVersion;
+    let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion;
     const rewriteCreation = llmaRewriteControls.onThreadCreating();
     try {
         const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
         if (!result?.success || !result.thread) {
-            llmaShowToast(result?.error || 'Failed to create chat', 'error');
-            return;
+            let error = result?.error || 'Failed to create chat';
+            llmaShowToast(error, 'error');
+            return stillInDraft() ? false : { navigated: true, error };
         }
         thread = typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread;
     } catch {
         llmaShowToast('Failed to create chat', 'error');
-        return;
+        return stillInDraft() ? false : { navigated: true, error: 'Failed to create chat' };
     }
+
+    // The user may have left the draft while the server was creating its thread.
+    if (!stillInDraft()) return null;
 
     LLMAState.threads.unshift({
         id:           thread.id,
@@ -762,16 +768,19 @@ async function llmaCreateThread(assistantId) {
             await llmaRequest('LLMAssistantSetThreadToolsEnabled', { threadId: thread.id, enabled: LLMAState.activeThreadToolsEnabled });
         } catch { /* best-effort — worst case this send falls back to the assistant default */ }
     }
+    if (LLMAState.activeThreadId != thread.id) return null;
     if (typeof llmaUpdateToolsToggleBtn === 'function') llmaUpdateToolsToggleBtn();
     // "Don't remember this chat", flipped before the chat existed, was sent with the creation itself (rememberChat), so there is no second call that could fail and leave the chat remembered.
     if (typeof llmaUpdateMemoryToggleBtn === 'function') llmaUpdateMemoryToggleBtn();
     // The rewrite switch chosen before the chat existed was sent with the creation too; one changed while it was on its way is saved here.
     await llmaRewriteControls.onThreadCreated(thread, rewriteCreation);
+    if (LLMAState.activeThreadId != thread.id) return null;
 
     const titleEl = document.getElementById('llma-thread-title');
     if (titleEl) titleEl.textContent = thread.title;
 
-    await llmaCodeMode.onThreadCreated(thread);
+    let workspaceReady = await llmaCodeMode.onThreadCreated(thread);
+    if (LLMAState.activeThreadId != thread.id) return null;
     llmaShowChatPanel();
     llmaRenderThreadList(LLMAState.threads);
     llmaUpdateContextBar();
@@ -786,6 +795,7 @@ async function llmaCreateThread(assistantId) {
 
     // Focus input
     setTimeout(() => document.getElementById('llma-input')?.focus(), 100);
+    return workspaceReady && LLMAState.activeThreadId == thread.id;
 }
 
 // -- Switch Thread --

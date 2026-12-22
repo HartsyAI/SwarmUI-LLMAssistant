@@ -161,6 +161,7 @@ class LLMACodeMode {
     /** Called when a chat is loaded or created: its mode, workspace and task list become what shows. */
     onThreadLoaded(thread) {
         this.invalidateWorkspace();
+        this.pendingWorkspace = '';
         this.savedMode = thread?.mode == 'code' ? 'code' : 'chat';
         this.mode = this.savedMode == 'code' && this.canUse ? 'code' : 'chat';
         this.workspaceId = thread?.workspace || '';
@@ -184,12 +185,33 @@ class LLMACodeMode {
 
     /** Called right after a new chat was created: the workspace picked before it existed is saved on it. */
     async onThreadCreated(thread) {
-        this.onThreadLoaded(thread);
-        if (this.isCode && this.pendingWorkspace) {
-            let id = this.pendingWorkspace;
-            this.pendingWorkspace = '';
-            await this.setWorkspace(id);
+        if (thread.id != LLMAState.activeThreadId) {
+            return false;
         }
+        let pending = this.pendingWorkspace;
+        this.onThreadLoaded(thread);
+        if (this.isCode && pending) {
+            this.pendingWorkspace = pending;
+            return await this.ensurePendingWorkspace();
+        }
+        return true;
+    }
+
+    /** Retry assigning a draft's chosen workspace before any action can use the new chat. */
+    async ensurePendingWorkspace() {
+        if (!this.isCode || !this.pendingWorkspace || !LLMAState.activeThreadId) {
+            return true;
+        }
+        return await this.setWorkspace(this.pendingWorkspace);
+    }
+
+    /** Carry the visible workspace into a fresh draft, where it will be saved when the first message creates the chat. */
+    onNewChat() {
+        this.pendingWorkspace = this.workspaceId || this.pendingWorkspace;
+        this.workspaceId = '';
+        this.invalidateWorkspace();
+        this.fillPicker();
+        this.renderPanel();
     }
 
     /** The mode the next chat should be created with. */
@@ -429,19 +451,19 @@ class LLMACodeMode {
         if (!LLMAState.activeThreadId) {
             this.pendingWorkspace = id;
             this.fillPicker();
-            return;
+            return true;
         }
         let threadId = LLMAState.activeThreadId;
         while (this.workspaceChange) {
             await this.workspaceChange;
         }
         if (threadId != LLMAState.activeThreadId) {
-            return;
+            return false;
         }
         this.workspaceChange = this.saveWorkspace(threadId, id);
         this.fillPicker();
         try {
-            await this.workspaceChange;
+            return await this.workspaceChange;
         }
         finally {
             this.workspaceChange = null;
@@ -451,15 +473,22 @@ class LLMACodeMode {
 
     /** Serialize writes so the last selection and the server agree, even when responses are delayed. */
     async saveWorkspace(threadId, id) {
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id }), translate('Could not change the workspace'));
+        let reply = await llmaUserAction(async () => {
+            let result = await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id });
+            if (!result?.success) {
+                throw new Error(result?.error || translate('Workspace assignment failed'));
+            }
+            return result;
+        }, translate('Could not change the workspace'));
         if (threadId != LLMAState.activeThreadId) {
-            return;
+            return false;
         }
-        if (reply) {
+        if (reply && reply.success !== false) {
             let stale = this.reverted || (this.workspaceId || 'user:default') != (id || 'user:default');
             this.invalidateWorkspace();
             this.reverted = stale;
             this.workspaceId = id;
+            this.pendingWorkspace = '';
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {
                 meta.workspace = id;
@@ -476,6 +505,7 @@ class LLMACodeMode {
             this.refreshChanges();
         }
         this.renderPanel();
+        return !!reply && reply.success !== false;
     }
 
     // ---- the panel ----------------------------------------------------------------------------------------

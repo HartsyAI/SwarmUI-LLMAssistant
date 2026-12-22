@@ -77,7 +77,9 @@ class LLMARewriteControls {
         if (this.creation == creation) {
             this.creation = null;
         }
-        this.onThreadLoaded(thread);
+        if (LLMAState.activeThreadId == thread.id) {
+            this.onThreadLoaded(thread);
+        }
     }
 
     /** Asks the server what applies to the chat showing, for an image model (empty for the one the image tool would default to). */
