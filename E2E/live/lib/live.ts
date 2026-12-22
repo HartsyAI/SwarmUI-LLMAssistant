@@ -51,12 +51,16 @@ export type TurnOptions = {
     /** Model requests to hold under the cap (1 when left out). */
     requests?: number;
     /** A summary the turn may write first: it is a request of its own, and its tokens are not in the turn's usage. */
-    summary?: { tokens: number };
+    summary?: { requests?: number; tokens: number };
     /** The chat's Thinking switch: true or false, or 'auto' to send none (the model's default). False when left out. */
     thinking?: boolean | 'auto';
     /** Attachments the page uploaded first (<c>{ url, mediaType }</c>), with the message id they were uploaded under. */
     media?: { url: string; mediaType: string }[];
     userMessageId?: string;
+    /** The model to answer with, when not the suite's chat model (the weak-model scenario). */
+    model?: string;
+    /** The approval mode to send with the turn; 'ask' when left out (the page's own default). */
+    approvalMode?: string;
 };
 
 export const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
@@ -169,7 +173,7 @@ export class Live {
     /** One reply over the chat WebSocket, the way the page sends it. Every approval the caller does not allow is denied. */
     async chatTurn(threadId: string, message: string, options: TurnOptions = {}): Promise<TurnResult> {
         let maxTokens = options.maxTokens ?? config.maxReplyTokens;
-        let summary = options.summary ? { requests: 1, tokens: options.summary.tokens } : { requests: 0, tokens: 0 };
+        let summary = options.summary ? { requests: options.summary.requests ?? 1, tokens: options.summary.tokens } : { requests: 0, tokens: 0 };
         let held = this.reserve((options.requests ?? 1) + summary.requests, (options.estimate ?? roughTokens(message) + PROMPT_ALLOWANCE.plain + maxTokens) + summary.tokens);
         let result: TurnResult = { frames: [], text: '', visible: '', chunks: 0, done: null, errors: [], toolCalls: [], toolResults: [], approvals: [], seconds: 0, firstChunkSeconds: null, stoppedForRounds: false };
         let thinking = options.thinking ?? false;
@@ -177,7 +181,7 @@ export class Live {
         try {
             await this.client.stream('LLMAssistantSendMessageWS',
                 {
-                    threadId, message, model: config.chatModel, approvalMode: 'ask', maxTokens,
+                    threadId, message, model: options.model ?? config.chatModel, approvalMode: options.approvalMode ?? 'ask', maxTokens,
                     ...(thinking === 'auto' ? {} : { enableThinking: thinking }),
                     ...(options.forceToolId ? { forceToolId: options.forceToolId } : {}),
                     ...(options.media ? { media: options.media, userMessageId: options.userMessageId } : {})
