@@ -249,7 +249,7 @@ public static class CompactionPlanner
             : 0;
 
     /// <summary>Whether any tool result of <paramref name="message"/> is long enough to be stubbed when its messages are pruned.</summary>
-    private static bool IsStubbed(JObject message)
+    internal static bool IsStubbed(JObject message)
         => message["toolCalls"] is JArray calls && calls.OfType<JObject>().Any(c => c["result"] is { Type: not JTokenType.Null } && ExtendedLLMInput.ReplayedResultChars(c) > PruneMinChars);
 
     /// <summary>An estimate of the tokens the documents on these messages add to a request.</summary>

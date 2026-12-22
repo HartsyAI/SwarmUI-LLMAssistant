@@ -370,6 +370,65 @@
     transition: width 0.4s ease;
     width: 0%;
 }
+/* The bar opens the context inspector (context-ui.js). */
+.llma-ctx-open {
+    cursor: pointer;
+    border-radius: 6px;
+    padding: 2px 6px;
+    margin: -2px -6px;
+}
+.llma-ctx-open:hover {
+    background: var(--hover-background, rgba(127, 127, 127, 0.08));
+}
+
+/* ── Context inspector (context-ui.js) ─────────────────────────── */
+.llma-modal.llma-context-modal {
+    width: min(640px, 94%);
+    max-height: 88%;
+}
+.llma-context-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+.llma-context-body .llma-modal-tabs {
+    padding: 0 12px;
+    border-bottom: 1px solid var(--light-border);
+}
+.llma-ctx-stacked {
+    display: flex;
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--light-border);
+    margin-bottom: 8px;
+}
+.llma-ctx-slice {
+    height: 100%;
+    min-width: 2px;
+}
+.llma-ctx-slice-trimmed {
+    opacity: 0.55;
+}
+.llma-ctx-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+.llma-mem-section {
+    background: var(--background);
+    border: 1px solid var(--light-border);
+    border-radius: 6px;
+    padding: 8px;
+    white-space: pre-wrap;
+    max-height: 220px;
+    overflow-y: auto;
+}
+.llma-mem-json {
+    font-family: monospace;
+    font-size: 12px;
+}
 
 /* ── Content Area ───────────────────────────────────────────── */
 .llma-content {

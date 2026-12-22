@@ -9,6 +9,18 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ContextProfileTests
 {
     [Fact]
+    public void BudgetSlicesExposeNamedValuesDirectly()
+    {
+        JObject budget = TurnSetupService.BuildBudget(8192, ModelContextProfile.Defaults, 0.25, 150, 50, "", [], 0, 0, [], false, 0, false);
+        JArray slices = Assert.IsType<JArray>(budget["slices"]);
+        Assert.Equal(6, slices.Count);
+        Assert.All(slices, slice => Assert.IsType<JObject>(slice));
+        JToken tools = slices.Single(slice => slice.Value<string>("name") == "toolDefinitions");
+        Assert.Equal(50L, tools.Value<long>("wanted"));
+        Assert.Equal(50L, tools.Value<long>("granted"));
+    }
+
+    [Fact]
     public void WithNothingSetEveryModelGetsTheValuesItAlwaysHad()
     {
         ModelContextProfile profile = ContextProfileService.Resolve("any-model", new JObject());
@@ -79,5 +91,57 @@ public class ContextProfileTests
             [ContextProfileService.ModelsKey] = new JObject { ["m"] = new JObject { ["keepRecentMessages"] = "six" } },
         };
         Assert.Equal(ModelContextProfile.Defaults, ContextProfileService.Resolve("m", settings));
+    }
+
+    [Fact]
+    public void CleanEntryKeepsOnlyKnownFieldsInRange()
+    {
+        JObject values = new()
+        {
+            ["autoCompact"] = false,
+            ["compactThreshold"] = 0.42,
+            ["keepRecentMessages"] = 8,
+            ["summaryMaxTokens"] = 4000,
+            ["reserveOutputTokens"] = 2048,
+            ["toolReplayChars"] = 8000,
+            ["memoryBudgetChars"] = 12000,
+            ["nonsense"] = 1,
+            ["compactThreshold2"] = 0.9,
+        };
+        JObject clean = ContextProfileService.CleanEntry(values);
+        Assert.Equal(7, clean.Count);
+        Assert.Equal(false, clean["autoCompact"].Value<bool>());
+        Assert.Equal(0.42, clean["compactThreshold"].Value<double>());
+        Assert.Equal(8, clean["keepRecentMessages"].Value<int>());
+        Assert.Equal(4000, clean["summaryMaxTokens"].Value<int>());
+        Assert.Equal(2048, clean["reserveOutputTokens"].Value<int>());
+        Assert.Equal(8000, clean["toolReplayChars"].Value<int>());
+        Assert.Equal(12000, clean["memoryBudgetChars"].Value<int>());
+    }
+
+    [Theory]
+    [InlineData("autoCompact", "yes")]
+    [InlineData("compactThreshold", 0)]
+    [InlineData("compactThreshold", 1.5)]
+    [InlineData("keepRecentMessages", 0)]
+    [InlineData("keepRecentMessages", 65)]
+    [InlineData("summaryMaxTokens", 199)]
+    [InlineData("summaryMaxTokens", 8001)]
+    [InlineData("reserveOutputTokens", -1)]
+    [InlineData("toolReplayChars", 199)]
+    [InlineData("memoryBudgetChars", 499)]
+    public void CleanEntryDropsOutOfRangeAndWrongTypedValues(string key, object value)
+    {
+        JObject clean = ContextProfileService.CleanEntry(new JObject { [key] = value is string s ? s : JToken.FromObject(value) });
+        Assert.Empty(clean);
+    }
+
+    [Fact]
+    public void CleanEntryRoundsTheThresholdAndRejectsNull()
+    {
+        JObject clean = ContextProfileService.CleanEntry(new JObject { ["compactThreshold"] = 0.123456789, ["keepRecentMessages"] = JValue.CreateNull() });
+        Assert.Equal(0.1235, clean["compactThreshold"].Value<double>());
+        Assert.Single(clean);
+        Assert.Empty(ContextProfileService.CleanEntry(null));
     }
 }

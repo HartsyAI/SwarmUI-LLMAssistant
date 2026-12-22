@@ -66,6 +66,8 @@ public class LLMAssistantExtension : Extension
         ScriptFiles.Add("Assets/onboarding.js");
         // The context bar, the marker where a long chat was summarized, and /compact.
         ScriptFiles.Add("Assets/context.js");
+        // The context inspector, the message pin and the per-model profile editor (needs context.js's bar and threads.js's state).
+        ScriptFiles.Add("Assets/context-ui.js");
         // Tokens and cost under replies and in the context bar, and the Usage settings tab
         ScriptFiles.Add("Assets/usage.js");
         ScriptFiles.Add("Assets/assets.js");
