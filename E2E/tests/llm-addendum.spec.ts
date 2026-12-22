@@ -395,6 +395,10 @@ test('roleplay editor choice adds agency guidance to the actual model prompt', a
     await setScenarios([{ regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'A concise scene summary.' }] }]);
     let first = await api(llm, 'LLMAssistantRunTurn', { message: 'Scene one', model: A, assistantId: assistant.id });
     expect(first.success).toBe(true);
+    let turn = (await mockRequests()).find(r => r.messages?.some((m: any) => m.role == 'user' && String(m.content).includes('Scene one')));
+    expect(turn.messages.find((m: any) => m.role == 'user').content).toContain('[Roleplay reminder, not written by the user:');
+    let saved = await api(llm, 'LLMAssistantGetThread', { threadId: first.threadId });
+    expect(saved.thread.messages.find((m: any) => m.role == 'user').content).toBe('Scene one');
     for (let text of ['Scene two', 'Scene three']) {
         expect((await api(llm, 'LLMAssistantRunTurn', { message: text, model: A, threadId: first.threadId })).success).toBe(true);
     }
@@ -404,6 +408,25 @@ test('roleplay editor choice adds agency guidance to the actual model prompt', a
     let summary = (await mockRequests()).find(r => JSON.stringify(r.messages).includes('Conversation to summarize:'));
     expect(summary.messages.find((m: any) => m.role == 'system').content).toContain('claims, theories and disputed details');
     expect(summary.messages.find((m: any) => m.role == 'system').content).toContain('possessions');
+    await llm.locator('#llma-settings-close').click();
+    await llm.evaluate((id: string) => (window as any).llmaStartChatWithAssistant(id, { persist: false }), assistant.id);
+    await setScenarios([
+        { match: 'compare roleplay', model: A, rounds: [{ text: 'Story A.' }] },
+        { match: 'compare roleplay', model: B, rounds: [{ text: 'Story B.' }] }
+    ]);
+    await clearRequests();
+    await llm.locator('#llma-compare-toggle').click();
+    await llm.locator('#llma-model-select-b').selectOption(B);
+    await send(llm, 'compare roleplay');
+    await expect(llm.locator('body')).toContainText('Story A.');
+    await expect(llm.locator('body')).toContainText('Story B.');
+    let lanes = (await mockRequests()).filter(r => [A, B].includes(r.model));
+    expect(lanes).toHaveLength(2);
+    for (let lane of lanes) {
+        expect(lane.messages.find((m: any) => m.role == 'system').content).toContain('Roleplay collaboratively.');
+        let userText = lane.messages.find((m: any) => m.role == 'user').content;
+        expect(userText.match(/\[Roleplay reminder/g)).toHaveLength(1);
+    }
     await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: assistant.id });
 });
 
