@@ -9,6 +9,26 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ContextProfileTests
 {
     [Fact]
+    public void ExplicitWorkingWindowsReserveTheActualReplyButLegacyWindowsDoNot()
+    {
+        ModelContextProfile initial = ModelContextProfile.Defaults;
+        JObject explicitGlobal = new() { ["parameters"] = new JObject { ["contextWindow"] = 8192 } };
+        JObject explicitModel = new() { [ContextProfileService.ModelsKey] = new JObject { ["small"] = new JObject { ["contextWindow"] = 8192 } } };
+        Assert.Equal(0, ContextProfileService.WithReplyReservation(initial, "small", new JObject(), null, 4096).ReserveOutputTokens);
+        Assert.Equal(4096, ContextProfileService.WithReplyReservation(initial, "small", explicitGlobal, null, 4096).ReserveOutputTokens);
+        Assert.Equal(2048, ContextProfileService.WithReplyReservation(initial, "small", explicitModel, null, 2048).ReserveOutputTokens);
+        Assert.Equal(4096, ContextProfileService.WithReplyReservation(initial, "small", explicitModel, null, 0).ReserveOutputTokens);
+        Assert.Equal(5000, ContextProfileService.WithReplyReservation(initial with { ReserveOutputTokens = 5000 }, "small", explicitModel, null, 2048).ReserveOutputTokens);
+    }
+
+    [Fact]
+    public void SummaryRequestAccountsForInputAndOutputWithinConfiguredWindow()
+    {
+        Assert.True(CompactionService.SummaryFitsWindow(0, 10000, 0.25, 1500));
+        Assert.True(CompactionService.SummaryFitsWindow(4096, 8000, 0.25, 1500));
+        Assert.False(CompactionService.SummaryFitsWindow(2000, 8000, 0.25, 1500));
+    }
+    [Fact]
     public void WorkingWindowUsesChatThenModelThenGlobalThenAdvertised()
     {
         LLMs.LLMModelInfo model = new() { Id = "small", ContextLength = 262144 };

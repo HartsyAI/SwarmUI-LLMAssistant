@@ -1312,6 +1312,8 @@ public static class ChatEndpoints
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
                 ModelContextProfile laneProfile = ContextProfileService.Resolve(L.Model, settings, thread);
+                int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+                laneProfile = ContextProfileService.WithReplyReservation(laneProfile, L.Model, settings, thread, replyTokens);
                 int laneWindow = ContextWindowService.Resolve(modelInfo, settings, thread);
                 double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
                 long fixedTokens = CompactionPlanner.Tokens(systemPrompt, ratio) + (long)Math.Ceiling(ContextWindowService.ToolDefinitionChars(OfferedTools(enabledTools, session, assistantId)) * ratio);
@@ -1419,7 +1421,7 @@ public static class ChatEndpoints
         long newest = history.Count > 0 ? TurnSetupService.MessageTokens(history[^1], profile.ToolReplayChars, ratio) : 0;
         if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newest + profile.ReserveOutputTokens))
         {
-            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Reduce them or increase the window.");
+            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Lower Max Tokens or increase the window.");
         }
         List<ChatMessageData> fitted = TurnSetupService.FitHistory(history, summary, window, profile, fixedTokens, ratio);
         int omitted = history.Count - fitted.Count;

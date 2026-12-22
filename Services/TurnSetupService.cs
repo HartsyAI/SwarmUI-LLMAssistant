@@ -120,6 +120,9 @@ public static class TurnSetupService
         // Attached documents go in as quoted data, fitted to this model's window.
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
+        JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
+        int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        profile = ContextProfileService.WithReplyReservation(profile, model, settings, thread, replyTokens);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
@@ -140,7 +143,7 @@ public static class TurnSetupService
         long newestTokens = history.Count > 0 ? MessageTokens(history[^1], profile.ToolReplayChars, tokensPerChar) : 0;
         if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newestTokens + profile.ReserveOutputTokens) && !dryRun)
         {
-            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Reduce them or increase the window.");
+            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Lower Max Tokens or increase the window.");
         }
         if (historyOverflow > 0)
         {
@@ -163,7 +166,6 @@ public static class TurnSetupService
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
-        JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);

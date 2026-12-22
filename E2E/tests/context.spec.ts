@@ -116,6 +116,9 @@ test('the Context Window setting overrides what the model states', async ({ llm 
 test('model working window applies with shortening off and warns when old turns are omitted', async ({ llm }) => {
     await setContext(llm, { auto: false });
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-s-max-tokens').fill('256');
+    await llm.locator('#llma-settings-save').click();
+    await llm.locator('#llma-settings-btn').click();
     await llm.locator('.llma-modal-tab[data-tab="models"]').click();
     await llm.locator('#llma-profile-model').selectOption('mock-model');
     await llm.locator('#llma-profile-contextWindow').fill('2000');

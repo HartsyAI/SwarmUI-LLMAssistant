@@ -92,6 +92,14 @@ public static class CompactionService
             ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extra), CompactionPlanner.SummarizerSystemPrompt, model);
             input.MaxTokens = profile.SummaryMaxTokens;
             input.Temperature = SummaryTemperature;
+            if (profile.ContextWindow > 0)
+            {
+                double ratio = TokenCalibrationService.RatioFor(session?.User, model);
+                if (!SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
+                {
+                    throw new InvalidOperationException("The conversation to summarize and summary reply exceed the working context window. Increase the window, reduce Summary Max Tokens, or shorten the conversation manually.");
+                }
+            }
             input.RequestSession = session;
             // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
             input.ConversationId = null;
@@ -128,4 +136,7 @@ public static class CompactionService
             summary, plan.AnchorIndex + 1, before, model ?? "", DateTime.UtcNow.ToString("o"), path[^1]["id"]?.ToString() ?? "");
         return (record, update);
     }
+
+    internal static bool SummaryFitsWindow(int window, long sentChars, double ratio, int outputTokens)
+        => window <= 0 || ContextBudget.FixedFits(window, (long)Math.Ceiling(sentChars * ratio) + outputTokens);
 }
