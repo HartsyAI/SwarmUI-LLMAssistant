@@ -190,6 +190,16 @@ public sealed class CodeProjectToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckDiagnosticsAreRelativeToTheCommandDirectory()
+    {
+        Put("frontend/src/a.cs", "");
+        Put(".llma.json", "{\"checks\": [\"echo src/a.cs:3:4: error: CS100: broken\"]}");
+        JObject result = await Check(("workingDirectory", "frontend"));
+        Ok(result);
+        Assert.Equal("frontend/src/a.cs", result["checks"][0]["diagnostics"][0]["file"].ToString());
+    }
+
+    [Fact]
     public async Task NoChecksIsAGuidedFailureAndAnUnknownNameListsTheChoices()
     {
         Assert.Contains(".llma.json", Failed(await Check()));

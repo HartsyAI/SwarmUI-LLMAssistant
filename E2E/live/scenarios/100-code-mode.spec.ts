@@ -9,7 +9,6 @@ import type { Approval, TurnResult } from '../lib/live';
 // model are not there.
 
 /** The code tools a chat in code mode offers when they are switched on (Settings > Tools). */
-const CODE_TOOLS = ['code_read', 'code_write', 'code_edit', 'code_glob', 'code_grep', 'code_bash', 'code_todo'];
 
 /** Approvals for a coding turn: reads and the task list run unasked, a write of one named file is allowed, everything else is denied. */
 function codeApprovals(allowedWrites: string[] = []) {
@@ -38,7 +37,7 @@ function codeApprovals(allowedWrites: string[] = []) {
 }
 
 /** A chat in code mode with the code tools offered, or a skip with the reason. Returns the thread id. */
-async function codeChat(live: import('../lib/live').Live, label: string): Promise<string> {
+async function codeChat(live: import('../lib/live').Live, label: string, required: string[]): Promise<string> {
     let threadId = await live.createChat(label, { tools: true });
     let mode = await live.client.call('LLMAssistantSetThreadMode', { threadId, mode: 'code' });
     if (mode?.success === false) {
@@ -46,8 +45,9 @@ async function codeChat(live: import('../lib/live').Live, label: string): Promis
     }
     let offered = await live.offeredTools(threadId);
     live.refuseUnaskedMcp(offered);
-    if (!offered.includes('code_read') || !offered.includes('code_write')) {
-        live.skip('The code tools are not offered to this chat; switch code_read, code_write and the rest on in Settings > Tools.');
+    let missing = required.filter(tool => !offered.includes(tool));
+    if (missing.length) {
+        live.skip(`Enable these tools under Settings > Tools before running ${label}: ${missing.join(', ')}.`);
     }
     return threadId;
 }
@@ -65,7 +65,7 @@ function resultText(result: any): string {
 
 test('100. a read-then-edit task lands in the workspace and the change journal', async ({ live }) => {
     await live.whenIdle();
-    let threadId = await codeChat(live, 'code read-edit');
+    let threadId = await codeChat(live, 'code read-edit', ['code_read', 'code_write']);
     let file = `live-edit-${live.runId}.js`;
     try {
         // Turn 1: the fixture file, created through the tools like any other file.
@@ -100,7 +100,7 @@ test('100. a read-then-edit task lands in the workspace and the change journal',
 
 test('110. a multi-step task uses the task list and verifies with a shell command', async ({ live }) => {
     await live.whenIdle();
-    let threadId = await codeChat(live, 'code todo bash');
+    let threadId = await codeChat(live, 'code todo bash', ['code_todo', 'code_write', 'code_bash']);
     let script = `live-sum-${live.runId}.py`;
     try {
         let result = await live.chatTurn(threadId,
@@ -126,7 +126,7 @@ test('110. a multi-step task uses the task list and verifies with a shell comman
 
 test('120. malformed tool calls are answered with an error, never a crash', async ({ live }) => {
     await live.whenIdle();
-    let threadId = await codeChat(live, 'code malformed');
+    let threadId = await codeChat(live, 'code malformed', ['code_glob', 'code_read']);
     let result = await live.chatTurn(threadId,
         `Use the workspace tools to look around: list the files, read the instructions file if there is one, and tell me in one sentence what kind of project this is. `
         + `If a tool call fails or its arguments are rejected, read the error and call the tool again with corrected arguments.`,
@@ -144,7 +144,7 @@ test('120. malformed tool calls are answered with an error, never a crash', asyn
 
 test('130. plan mode refuses writes; ask mode runs them', async ({ live }) => {
     await live.whenIdle();
-    let threadId = await codeChat(live, 'code plan gate');
+    let threadId = await codeChat(live, 'code plan gate', ['code_write']);
     let file = `live-plan-${live.runId}.txt`;
     try {
         let planned = await live.chatTurn(threadId,
@@ -184,7 +184,7 @@ test('140. a long coding chat keeps its task list and touched files across a sum
     // Two model turns plus the padding edit; the summary is a request of its own.
     test.setTimeout(config.idleTimeoutMs + 2 * config.turnTimeoutMs + 300_000);
     await live.whenIdle();
-    let threadId = await codeChat(live, 'code compaction');
+    let threadId = await codeChat(live, 'code compaction', ['code_todo', 'code_write']);
     let file = `live-compact-${live.runId}.js`;
     let task = 'rotate the API keys';
     try {
@@ -233,7 +233,8 @@ test('140. a long coding chat keeps its task list and touched files across a sum
         expect(before.wouldCompact, 'the padded chat triggers compaction before spending a live turn').toBe(true);
         let result = await live.chatTurn(threadId, question, {
             maxTokens: 256, requests: MAX_ROUNDS, approve: () => 'deny',
-            summary: { tokens: Math.ceil(4 * 6000 / 4) + 2500 },
+            // A coverage gap triggers one retry. Neither summary is included in the reported chat usage.
+            summary: { requests: 2, tokens: 2 * (Math.ceil(4 * 6000 * (probe.budget?.tokensPerChar || 0.25)) + 1500 + (parameters.summaryMaxTokens ?? 1500)) },
             estimate: Math.ceil(before.estimatedPromptTokens * 1.2) + PROMPT_ALLOWANCE.tools + config.maxReplyTokens,
             timeoutMs: 2 * config.turnTimeoutMs
         });
@@ -263,7 +264,7 @@ test('150. a model that cannot call tools is held to ask, and told so', async ({
         live.skip('No listed model says supports_tools=false, so there is no weak tool-caller to hold to Ask.');
     }
     live.note(`Testing Ask fallback with ${weak.id} (supports_tools=false).`);
-    let threadId = await codeChat(live, 'weak model');
+    let threadId = await codeChat(live, 'weak model', ['code_write']);
     // Ask for Auto on the chat: the reply must still run under Ask, and the socket must say the model was offered tools it cannot use.
     await live.client.ok('LLMAssistantSetThreadApprovalMode', { threadId, mode: 'auto' });
     let unsupported: any[] = [];
