@@ -113,13 +113,14 @@ public static class AssistantService
     }
 
     /// <summary>Attaches the resolver-derived effective view (<c>_effectiveToolIds</c>,
-    /// <c>_effectiveToolsEnabled</c>, <c>_hasSharedCounterpart</c>) so the frontend shares one source of truth.</summary>
+    /// <c>_effectiveToolsEnabled</c>, <c>_effectiveParameters</c>, <c>_hasSharedCounterpart</c>) so the frontend shares one source of truth.</summary>
     private static void AnnotateEffective(JObject entry, string id, JObject settings, User user, JObject sharedAssistants)
     {
         ResolvedAssistant resolved = AssistantResolver.Resolve(id, user, settings);
         entry["_effectiveToolIds"] = new JArray(resolved.EnabledToolIds.OrderBy(t => t).Cast<object>().ToArray());
         entry["_effectiveToolsEnabled"] = resolved.ToolsEnabled;
         entry["_effectivePromptAddendum"] = resolved.PromptAddendum;
+        entry["_effectiveParameters"] = resolved.Parameters.DeepClone();
         entry["_effectiveMemoryExtraction"] = resolved.MemoryExtraction;
         entry["_effectiveRoleplay"] = resolved.Roleplay;
         entry["_effectiveAutoEnhance"] = resolved.AutoEnhance;

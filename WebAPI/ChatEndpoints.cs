@@ -1330,7 +1330,7 @@ public static class ChatEndpoints
                 input.BackendId = L.BackendId;
                 input.Device = L.Device;
                 input.EnableThinking = enableThinking;
-                ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
+                ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ReadTopP(rawInput));
                 AttachTools(input, enabledTools, session, assistantId, forceToolId);
                 if (cts.IsCancellationRequested)
                 {
@@ -1855,12 +1855,13 @@ public static class ChatEndpoints
     /// <paramref name="seed"/> <c>-1</c> means "random, let the backend pick"; any non-negative
     /// value pins the seed (only providers that honor <c>ExtendedLLMInput.Seed</c> will use it).
     /// <paramref name="loops"/> <c>0</c> means "not set by this request": the saved <c>loops</c> parameter applies when
-    /// positive, else the provider's own default (the checkpoint's for a looped model, ignored by every other model).</summary>
-    public static void ApplyParameters(ExtendedLLMInput input, JObject parameters, double temperature, int maxTokens, long seed = -1, int loops = 0)
+    /// positive, else the provider's own default (the checkpoint's for a looped model, ignored by every other model).
+    /// A null <paramref name="topP"/> inherits the resolved assistant or user value.</summary>
+    public static void ApplyParameters(ExtendedLLMInput input, JObject parameters, double temperature, int maxTokens, long seed = -1, int loops = 0, double? topP = null)
     {
         input.Temperature = temperature >= 0 ? temperature : parameters?["temperature"]?.Value<double>() ?? ExtendedLLMInput.DefaultTemperature;
         input.MaxTokens = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
-        input.TopP = parameters?["topP"]?.Value<double>() ?? ExtendedLLMInput.DefaultTopP;
+        input.TopP = topP ?? parameters?["topP"]?.Value<double>() ?? ExtendedLLMInput.DefaultTopP;
         int resolvedLoops = loops > 0 ? loops : ReadPositiveInt(parameters, "loops");
         input.Loops = resolvedLoops > 0 ? resolvedLoops : null;
         if (seed < 0)
@@ -1869,6 +1870,18 @@ public static class ChatEndpoints
             seed = parameters?["seed"]?.Value<long>() ?? -1;
         }
         input.Seed = seed;
+    }
+
+    /// <summary>Reads a finite per-turn nucleus probability in (0,1], or null to inherit the configured value.</summary>
+    internal static double? ReadTopP(JObject rawInput)
+    {
+        JToken value = rawInput?["topP"];
+        if (value?.Type is not (JTokenType.Integer or JTokenType.Float))
+        {
+            return null;
+        }
+        double number = value.Value<double>();
+        return double.IsFinite(number) && number > 0 && number <= 1 ? number : null;
     }
 
     /// <summary>Counts tokens for a block of text or a chat history array (accepts <c>text</c> or a

@@ -1,4 +1,4 @@
-import { test, expect, send, setScenarios, mockRequests, api } from './fixtures';
+import { test, expect, send, setScenarios, mockRequests, api, reopen } from './fixtures';
 
 // The settings dialog and the per-chat parameters popover are built from SwarmUI's own input helpers and groups.
 
@@ -136,4 +136,54 @@ test('parameters applied in a draft follow its first message and stay with that 
     await llm.locator(`.llma-thread-item[data-id="${id}"]`).click();
     await llm.locator('#llma-params-btn').click();
     await expect(llm.locator('#llma-p-max-tokens')).toHaveValue('2048');
+});
+
+for (let compare of [false, true]) {
+    test(`per-chat Top P reaches ${compare ? 'both comparison models' : 'the model'}`, async ({ llm }) => {
+        await setScenarios([{ match: 'sampling check', rounds: [{ text: 'Sampling done.' }] }]);
+        await llm.locator('#llma-params-btn').click();
+        await llm.locator('#llma-p-top-p').fill('0.4');
+        await llm.locator('#llma-p-top-p').dispatchEvent('input');
+        await llm.locator('#llma-params-apply').click();
+        await llm.locator('#llma-params-btn').click();
+        await expect(llm.locator('#llma-p-top-p')).toHaveValue('0.4');
+        await llm.locator('#llma-p-max-tokens').fill('777');
+        await llm.locator('#llma-params-apply').click();
+        if (compare) {
+            await llm.locator('#llma-compare-toggle').click();
+            await llm.locator('#llma-model-select-b').selectOption('mock-model-b');
+        }
+        await send(llm, 'sampling check');
+        await expect(llm.locator('#llma-messages')).toContainText('Sampling done.');
+        let isTurn = (r: any) => r.stream === true && r.messages?.some((m: any) => m.role === 'user' && m.content === 'sampling check');
+        await expect.poll(async () => (await mockRequests()).filter(isTurn).length).toBe(compare ? 2 : 1);
+        let requests = (await mockRequests()).filter(isTurn);
+        expect(requests.map(r => r.top_p)).toEqual(compare ? [0.4, 0.4] : [0.4]);
+    });
+}
+
+test('applying another parameter keeps the assistant Top P', async ({ llm }) => {
+    let current = (await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant;
+    try {
+        let saved = await api(llm, 'LLMAssistantSaveAssistant', { assistant: { ...current, parameters: { ...current.parameters, topP: 0.35 } }, scope: 'personal' });
+        expect(saved.success).toBe(true);
+        await reopen(llm);
+        await setScenarios([{ match: 'inherit sampling', rounds: [{ text: 'Inherited.' }] }]);
+        await llm.locator('#llma-params-btn').click();
+        await expect(llm.locator('#llma-p-top-p')).toHaveValue('0.35');
+        await llm.locator('#llma-p-max-tokens').fill('777');
+        await llm.locator('#llma-params-apply').click();
+        await send(llm, 'inherit sampling');
+        await expect(llm.locator('#llma-messages')).toContainText('Inherited.');
+        let requests = await mockRequests();
+        let request = requests.find(r => r.stream === true && r.messages?.some((m: any) => m.role === 'user' && m.content === 'inherit sampling'));
+        expect(request.top_p).toBe(0.35);
+        // Legacy threads without an assistant ID use the selected assistant on the server.
+        await llm.evaluate(() => { (0, eval)('LLMAState').activeThreadAssistantId = null; });
+        await llm.locator('#llma-params-btn').click();
+        await expect(llm.locator('#llma-p-top-p')).toHaveValue('0.35');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveAssistant', { assistant: current, scope: 'personal' });
+    }
 });
