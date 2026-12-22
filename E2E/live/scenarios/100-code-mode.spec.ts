@@ -181,13 +181,32 @@ test('130. plan mode refuses writes; ask mode runs them', async ({ live }) => {
 const FILLER = 'We went over the garden plan again: the beds along the south wall, the order of planting, and who waters on which day. ';
 
 test('140. a long coding chat keeps its task list and touched files across a summary', async ({ live }) => {
-    // Two model turns plus the padding edit; the summary is a request of its own.
-    test.setTimeout(config.idleTimeoutMs + 2 * config.turnTimeoutMs + 300_000);
+    // Four chat turns, plus a summary and at most one retry.
+    test.setTimeout(config.idleTimeoutMs + 6 * config.turnTimeoutMs + 300_000);
     await live.whenIdle();
     let threadId = await codeChat(live, 'code compaction', ['code_todo', 'code_write']);
     let file = `live-compact-${live.runId}.js`;
     let task = 'rotate the API keys';
     try {
+        let probe = await live.client.ok('LLMAssistantRunTurn', { threadId, message: 'hello', model: config.chatModel, dryRun: true }, 120_000);
+        let parameters = (await live.client.ok('LLMAssistantGetContextProfile', { modelId: config.chatModel })).values;
+        if (parameters.autoCompact === false) {
+            live.skip('Shorten Long Chats is off in your settings, and the suite changes no settings.');
+        }
+        // Three completed turns plus the last question must leave both coding messages eligible for summary.
+        if (parameters.keepRecentMessages > 5) {
+            live.skip('This bounded scenario needs a keep-recent window of five messages or fewer.');
+        }
+        let window = probe.contextWindow as number;
+        if (!window) {
+            live.skip('No context window is known for the model, so a chat is never summarized on its own.');
+        }
+        let threshold = parameters.compactThreshold > 0 && parameters.compactThreshold <= 1 ? parameters.compactThreshold : 0.8;
+        // Only one message is padded. Use the same calibrated rate as the server.
+        let each = Math.ceil(window * threshold * 1.05 / (probe.budget?.tokensPerChar || 0.25));
+        if (each > 400_000) {
+            live.skip(`A window of ${window} tokens needs a chat longer than one message can hold here.`);
+        }
         // Turn 1: a small real coding step, so the task list and the change journal have something in them.
         let step = await live.chatTurn(threadId,
             `Use the task list tool to add one pending task: "${task}". Then create a file named ${file} containing exactly:\n\nconst KEY = 'PLACEHOLDER';\n`,
@@ -206,21 +225,6 @@ test('140. a long coding chat keeps its task list and touched files across a sum
 
         // Pad that message to just past the compaction threshold, the way scenario 60 builds a long chat, but inside
         // this thread so its task list and change journal stay. Tool arguments can also survive in the summary.
-        let probe = await live.client.ok('LLMAssistantRunTurn', { threadId, message: 'hello', model: config.chatModel, dryRun: true }, 120_000);
-        let parameters = (await live.client.ok('LLMAssistantGetContextProfile', { modelId: config.chatModel })).values;
-        if (parameters.autoCompact === false) {
-            live.skip('Shorten Long Chats is off in your settings, and the suite changes no settings.');
-        }
-        let window = probe.contextWindow as number;
-        if (!window) {
-            live.skip('No context window is known for the model, so a chat is never summarized on its own.');
-        }
-        let threshold = parameters.compactThreshold > 0 && parameters.compactThreshold <= 1 ? parameters.compactThreshold : 0.8;
-        // Only one message is padded. Use the same calibrated rate as the server.
-        let each = Math.ceil(window * threshold * 1.05 / (probe.budget?.tokensPerChar || 0.25));
-        if (each > 400_000) {
-            live.skip(`A window of ${window} tokens needs a chat longer than one message can hold here.`);
-        }
         let opening = 'CODING SESSION NOTES. ';
         let closing = ' END OF NOTES.';
         let padded = `${opening}${FILLER.repeat(Math.ceil(each / FILLER.length)).slice(0, Math.max(0, each - opening.length - closing.length - 2))}${closing}`;
