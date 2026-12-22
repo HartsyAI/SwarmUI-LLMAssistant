@@ -153,6 +153,11 @@ test('130. plan mode refuses writes; ask mode runs them', async ({ live }) => {
         live.expectFinished(planned);
         let names = callNames(planned);
         let refusals = planned.toolResults.filter(r => /Plan mode/i.test(resultText(r))).length;
+        expect(planned.approvals, 'Plan must refuse mutations without asking').toHaveLength(0);
+        for (let call of planned.toolCalls.filter(c => ['code_write', 'code_edit', 'code_bash'].includes(c.name))) {
+            expect(planned.toolResults.some(r => r.id === call.id && /Plan mode/i.test(resultText(r))),
+                `Plan must explicitly refuse ${call.name}`).toBe(true);
+        }
         live.note(`Plan mode: calls ${names.join(', ') || 'none'}, ${refusals} refused with the plan-mode message. Answer: "${planned.visible.slice(0, 160)}".`);
         let missing = await live.client.call('LLMAssistantReadWorkspaceFile', { threadId, path: file });
         expect(missing?.success, 'plan mode wrote nothing').not.toBe(true);
@@ -254,12 +259,8 @@ test('150. a model that cannot call tools is held to ask, and told so', async ({
     if (!weak) {
         live.skip('No listed model says supports_tools=false, so there is no weak tool-caller to hold to Ask.');
     }
-    live.note(`${config.chatModel} cannot call tools; trying ${weak.id}.`);
-    let threadId = await live.createChat('weak model', { tools: true });
-    let mode = await live.client.call('LLMAssistantSetThreadMode', { threadId, mode: 'code' });
-    if (mode?.success === false) {
-        live.skip(`Code mode was refused: ${mode.error ?? 'no reason'}.`);
-    }
+    live.note(`Testing Ask fallback with ${weak.id} (supports_tools=false).`);
+    let threadId = await codeChat(live, 'weak model');
     // Ask for Auto on the chat: the reply must still run under Ask, and the socket must say the model was offered tools it cannot use.
     await live.client.ok('LLMAssistantSetThreadApprovalMode', { threadId, mode: 'auto' });
     let unsupported: any[] = [];
@@ -270,8 +271,10 @@ test('150. a model that cannot call tools is held to ask, and told so', async ({
     live.note(`toolsUnsupported frames: ${JSON.stringify(unsupported)}. Calls: ${callNames(result).join(', ') || 'none'}. Approvals: ${result.approvals.map(a => a.name).join(', ') || 'none'}. Answer: "${result.visible.slice(0, 160)}".`);
     expect(unsupported.length, 'the turn said the model cannot call tools').toBeGreaterThan(0);
     // Held to Ask means a mutating call waits for a person: with every approval denied, nothing was written.
-    expect(result.approvals.length + result.toolCalls.filter(c => ['code_write', 'code_edit', 'code_bash'].includes(c.name)).length === 0
-        || result.approvals.every(a => a.decision === 'deny'), 'no write ran without approval').toBe(true);
-    let changes = await live.client.ok('LLMAssistantListWorkspaceChanges', { threadId }).catch(() => ({ changes: [] }));
+    for (let call of result.toolCalls.filter(c => ['code_write', 'code_edit', 'code_bash'].includes(c.name))) {
+        expect(result.approvals.some(a => a.id === call.id && a.decision === 'deny'),
+            `Ask must request approval for ${call.name}`).toBe(true);
+    }
+    let changes = await live.client.ok('LLMAssistantListWorkspaceChanges', { threadId });
     expect((changes.changes ?? []).some((c: any) => c.path === 'live-weak.txt'), 'the file was not created').toBe(false);
 });
