@@ -32,6 +32,15 @@
     white-space: pre;
 }
 
+/* The rendered view of an HTML file: a sandboxed frame that fills the viewer. */
+.llma-code-preview-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+    background: #fff;
+}
+
 .llma-code-entry.active {
     color: var(--emphasis-text);
     background: var(--emphasis) !important;

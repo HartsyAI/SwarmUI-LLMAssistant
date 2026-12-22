@@ -24,8 +24,12 @@ class LLMACodeMode {
         this.todos = [];
         /** The panel tab showing: 'files', 'changes', 'terminal' or 'tasks'. */
         this.tab = 'files';
-        /** The files the assistant's file tools changed, as the server lists them: {path, status, added, removed, binary, large, revertable, conflict}. */
+        /** The files changed, as the server lists them: {path, status, added, removed, binary, large, revertable, conflict}. */
         this.changes = [];
+        /** Which view the Changes tab shows: 'session' (what the assistant's file tools changed) or 'head' (everything that differs from git HEAD). */
+        this.changeSource = 'session';
+        /** Why the Changes tab could not list (for example: not a git repository), or null. */
+        this.changesError = null;
         /** Paths of the changes whose diff is open, and the diffs loaded for them (by path). */
         this.openDiffs = new Set();
         this.diffs = new Map();
@@ -37,6 +41,8 @@ class LLMACodeMode {
         this.openFolders = new Set();
         /** The file in the viewer: {path, startLine, endLine, totalLines, content, truncated}, or null. */
         this.viewing = null;
+        /** Whether the viewer shows an HTML file rendered (in a sandboxed frame) instead of its text. */
+        this.previewing = false;
         /** Whether the model changed something this turn, so the tree needs reloading when it ends. */
         this.dirty = false;
     }
@@ -138,7 +144,10 @@ class LLMACodeMode {
         this.listings.clear();
         this.openFolders.clear();
         this.viewing = null;
+        this.previewing = false;
         this.changes = [];
+        this.changeSource = 'session';
+        this.changesError = null;
         this.openDiffs.clear();
         this.diffs.clear();
         this.live.clear();
@@ -253,6 +262,7 @@ class LLMACodeMode {
             this.viewing = null;
             // The changes belong to the workspace they were made in: the list starts over.
             this.changes = [];
+            this.changesError = null;
             this.openDiffs.clear();
             this.diffs.clear();
             this.refreshChanges();
@@ -333,7 +343,7 @@ class LLMACodeMode {
         }
         let reply = null;
         try {
-            reply = await llmaRequest('LLMAssistantListWorkspaceChanges', { threadId: threadId });
+            reply = await llmaRequest('LLMAssistantListWorkspaceChanges', { threadId: threadId, source: this.changeSource });
         }
         catch (ex) {
             reply = null;
@@ -342,45 +352,61 @@ class LLMACodeMode {
             return;
         }
         this.changes = reply?.success ? reply.changes : [];
+        this.changesError = reply?.success ? null : (reply?.error || translate('Could not list the changes.'));
         this.diffs.clear();
         if (this.isCode) {
             this.renderPanel();
         }
     }
 
-    /** The Changes tab: every file the assistant changed, each with its diff to open and a way to put it back. */
+    /** The Changes tab: every file changed, each with its diff to open; what "changed" means is the picked view (this chat's edits, or git HEAD). */
     renderChanges() {
         let body = document.getElementById('llma-code-body');
         if (!body) {
             return;
         }
+        let head = this.changeSource == 'head';
+        let toggle = `<div class="btn-group btn-group-sm llma-change-source" role="group" aria-label="${translate('What counts as a change')}">`
+            + `<button type="button" class="btn btn-outline-secondary${head ? '' : ' active'}" data-change-source="session">${translate('This chat')}</button>`
+            + `<button type="button" class="btn btn-outline-secondary${head ? ' active' : ''}" data-change-source="head" title="${translate('Everything that differs from the repository\'s HEAD')}">${translate('vs HEAD')}</button>`
+            + `</div>`;
         if (this.changes.length == 0) {
-            body.innerHTML = `<div class="text-muted p-2">${translate('No changes. Files the assistant writes or edits show here with what changed, and can be put back.')}<br><span class="small">${translate('Changes made by commands it runs are not tracked.')}</span></div>`;
+            let empty = this.changesError ? llmaEscapeHtml(this.changesError) : head
+                ? translate('Nothing differs from HEAD.')
+                : translate('No changes. Files the assistant writes or edits show here with what changed, and can be put back.') + '<br><span class="small">' + translate('Changes made by commands it runs are not tracked.') + '</span>';
+            body.innerHTML = `<div class="d-flex align-items-center gap-2 border-bottom px-2 py-1">${toggle}<span class="flex-grow-1"></span></div><div class="text-muted p-2">${empty}</div>`;
+        }
+        else {
+            let kinds = { created: ['text-bg-success', translate('new')], modified: ['text-bg-primary', translate('edited')], deleted: ['text-bg-danger', translate('deleted')] };
+            let rows = this.changes.map(change => {
+                let [style, label] = kinds[change.status] || kinds.modified;
+                let counts = change.added == null ? '' : `<span class="text-success">+${change.added}</span> <span class="text-danger">&minus;${change.removed}</span>`;
+                let note = change.binary ? translate('binary file') : change.large ? translate('too large to show') : '';
+                let open = this.openDiffs.has(change.path);
+                return `<li class="list-group-item bg-transparent llma-change" data-path="${llmaEscapeHtml(change.path)}">`
+                    + `<div class="d-flex align-items-center gap-2">`
+                    + `<button type="button" class="btn btn-sm llma-change-toggle" aria-expanded="${open}" title="${translate('Show what changed')}">${open ? '&#9662;' : '&#9656;'}</button>`
+                    + `<span class="badge ${style}">${label}</span>`
+                    + `<span class="flex-grow-1 text-truncate llma-change-path" title="${llmaEscapeHtml(change.path)}">${llmaEscapeHtml(change.path)}</span></div>`
+                    // The panel is narrow: the path gets a row of its own and the counts and the button sit under it.
+                    + `<div class="d-flex align-items-center gap-2 ps-4 pt-1">`
+                    + `<span class="small flex-grow-1">${counts || llmaEscapeHtml(note)}</span>`
+                    + `<button type="button" class="basic-button llma-change-revert"${change.revertable ? '' : ' disabled'} title="${change.revertable ? translate('Put the file back as it was before the assistant changed it') : head ? translate('Reverting is git\'s job: use a git command for this view') : translate('The earlier version was too large to keep')}">${translate('Revert')}</button>`
+                    + `</div>`
+                    + `${change.conflict ? `<div class="small text-warning ps-4">${translate('Changed since the assistant last wrote it.')}</div>` : ''}`
+                    + `<div class="llma-change-diff"></div></li>`;
+            }).join('');
+            // "Revert all" only makes sense for the journal's view: the vs-HEAD view is not the journal's to undo.
+            let revertAll = head ? '' : `<button type="button" class="basic-button llma-change-revert-all">${translate('Revert all')}</button>`;
+            body.innerHTML = `<div class="d-flex align-items-center gap-2 border-bottom px-2 py-1">${toggle}<span class="flex-grow-1 small">${this.changes.length == 1 ? translate('1 file changed') : translate('{0} files changed').replace('{0}', this.changes.length)}</span>${revertAll}</div>`
+                + `<ul class="list-group list-group-flush llma-changes-list">${rows}</ul>`;
+        }
+        for (let button of body.querySelectorAll('[data-change-source]')) {
+            button.addEventListener('click', () => this.setChangeSource(button.dataset.changeSource));
+        }
+        if (this.changes.length == 0) {
             return;
         }
-        let kinds = { created: ['text-bg-success', translate('new')], modified: ['text-bg-primary', translate('edited')], deleted: ['text-bg-danger', translate('deleted')] };
-        let rows = this.changes.map(change => {
-            let [style, label] = kinds[change.status] || kinds.modified;
-            let counts = change.added == null ? '' : `<span class="text-success">+${change.added}</span> <span class="text-danger">&minus;${change.removed}</span>`;
-            let note = change.binary ? translate('binary file') : change.large ? translate('too large to show') : '';
-            let open = this.openDiffs.has(change.path);
-            return `<li class="list-group-item bg-transparent llma-change" data-path="${llmaEscapeHtml(change.path)}">`
-                + `<div class="d-flex align-items-center gap-2">`
-                + `<button type="button" class="btn btn-sm llma-change-toggle" aria-expanded="${open}" title="${translate('Show what changed')}">${open ? '&#9662;' : '&#9656;'}</button>`
-                + `<span class="badge ${style}">${label}</span>`
-                + `<span class="flex-grow-1 text-truncate llma-change-path" title="${llmaEscapeHtml(change.path)}">${llmaEscapeHtml(change.path)}</span></div>`
-                // The panel is narrow: the path gets a row of its own and the counts and the button sit under it.
-                + `<div class="d-flex align-items-center gap-2 ps-4 pt-1">`
-                + `<span class="small flex-grow-1">${counts || llmaEscapeHtml(note)}</span>`
-                + `<button type="button" class="basic-button llma-change-revert"${change.revertable ? '' : ' disabled'} title="${change.revertable ? translate('Put the file back as it was before the assistant changed it') : translate('The earlier version was too large to keep')}">${translate('Revert')}</button>`
-                + `</div>`
-                + `${change.conflict ? `<div class="small text-warning ps-4">${translate('Changed since the assistant last wrote it.')}</div>` : ''}`
-                + `<div class="llma-change-diff"></div></li>`;
-        }).join('');
-        body.innerHTML = `<div class="d-flex align-items-center gap-2 border-bottom px-2 py-1">`
-            + `<span class="flex-grow-1 small">${this.changes.length == 1 ? translate('1 file changed') : translate('{0} files changed').replace('{0}', this.changes.length)}</span>`
-            + `<button type="button" class="basic-button llma-change-revert-all">${translate('Revert all')}</button></div>`
-            + `<ul class="list-group list-group-flush llma-changes-list">${rows}</ul>`;
         for (let row of body.querySelectorAll('.llma-change')) {
             let path = row.dataset.path;
             row.querySelector('.llma-change-toggle').addEventListener('click', () => this.toggleDiff(path));
@@ -390,7 +416,18 @@ class LLMACodeMode {
                 this.drawDiff(row, path);
             }
         }
-        body.querySelector('.llma-change-revert-all').addEventListener('click', () => this.revert(''));
+        body.querySelector('.llma-change-revert-all')?.addEventListener('click', () => this.revert(''));
+    }
+
+    /** Switches the Changes tab between the chat's own edits and everything that differs from git HEAD, and reloads the list. */
+    async setChangeSource(source) {
+        if (source == this.changeSource) {
+            return;
+        }
+        this.changeSource = source == 'head' ? 'head' : 'session';
+        this.openDiffs.clear();
+        this.diffs.clear();
+        await this.refreshChanges();
     }
 
     /** Opens or closes one file's diff. */
@@ -408,7 +445,7 @@ class LLMACodeMode {
     async drawDiff(row, path) {
         let holder = row.querySelector('.llma-change-diff');
         if (!this.diffs.has(path)) {
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantGetWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path }), translate('Could not load the change'));
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantGetWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, source: this.changeSource }), translate('Could not load the change'));
             if (!reply) {
                 this.openDiffs.delete(path);
                 return;
@@ -758,6 +795,7 @@ class LLMACodeMode {
             return;
         }
         this.viewing = reply;
+        this.previewing = false;
         this.drawViewer();
         await this.drawTree();
     }
@@ -773,19 +811,56 @@ class LLMACodeMode {
             return;
         }
         let file = this.viewing;
+        if (this.previewing && /\.html?$/i.test(file.path)) {
+            this.drawPreview(viewer, file);
+            return;
+        }
         let lines = file.content.replace(/\n$/, '').split('\n');
         let numbered = lines.map((line, i) => `${String(file.startLine + i).padStart(4, ' ')}  ${line}`).join('\n');
         let more = file.truncated ? `<button type="button" class="basic-button llma-code-more">${translate('Show the next lines')}</button>` : '';
+        let preview = /\.html?$/i.test(file.path) ? `<button type="button" class="basic-button llma-code-preview">${translate('Preview')}</button>` : '';
         viewer.innerHTML = `<div class="d-flex align-items-center gap-2 border-top border-bottom py-1 px-2"><b class="flex-grow-1 text-truncate llma-code-viewer-name">${llmaEscapeHtml(file.path)}</b>`
-            + `<span class="text-muted small">${file.startLine}-${file.endLine} / ${file.totalLines}</span>`
+            + `<span class="text-muted small">${file.startLine}-${file.endLine} / ${file.totalLines}</span>${preview}`
             + `<button type="button" class="btn-close llma-code-close" aria-label="${translate('Close')}"></button></div>`
             + `<pre class="llma-code-file"></pre>${more}`;
         viewer.querySelector('.llma-code-file').textContent = numbered;
         viewer.querySelector('.llma-code-close').addEventListener('click', () => {
             this.viewing = null;
+            this.previewing = false;
             this.renderFiles();
         });
         viewer.querySelector('.llma-code-more')?.addEventListener('click', () => this.openFile(file.path, file.endLine + 1));
+        viewer.querySelector('.llma-code-preview')?.addEventListener('click', () => this.togglePreview());
+    }
+
+    /** Switches the viewer between the file's text and its rendered preview (HTML files only). */
+    async togglePreview() {
+        if (!this.previewing) {
+            // The preview wants the whole file, not just the lines the viewer happened to load.
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: this.viewing.path, offset: 1, limit: 5000 }), translate('Could not read the file'));
+            if (reply?.success) {
+                this.viewing = reply;
+            }
+        }
+        this.previewing = !this.previewing;
+        this.drawViewer();
+    }
+
+    /** The rendered view of an HTML file: a sandboxed frame. <c>sandbox</c> without <c>allow-same-origin</c> gives the page an opaque
+    origin — no cookies, no access to SwarmUI's page or its requests; scripts may run inside it (allow-scripts) so a prototype behaves. */
+    drawPreview(viewer, file) {
+        viewer.innerHTML = `<div class="d-flex align-items-center gap-2 border-top border-bottom py-1 px-2"><b class="flex-grow-1 text-truncate llma-code-viewer-name">${llmaEscapeHtml(file.path)}</b>`
+            + (file.truncated ? `<span class="text-muted small">${translate('Only the first part is previewed.')}</span>` : '')
+            + `<button type="button" class="basic-button llma-code-preview">${translate('Source')}</button>`
+            + `<button type="button" class="btn-close llma-code-close" aria-label="${translate('Close')}"></button></div>`
+            + `<iframe class="llma-code-preview-frame" sandbox="allow-scripts" title="${llmaEscapeHtml(file.path)}"></iframe>`;
+        viewer.querySelector('.llma-code-preview-frame').srcdoc = file.content;
+        viewer.querySelector('.llma-code-preview').addEventListener('click', () => this.togglePreview());
+        viewer.querySelector('.llma-code-close').addEventListener('click', () => {
+            this.viewing = null;
+            this.previewing = false;
+            this.renderFiles();
+        });
     }
 
     // ---- turns --------------------------------------------------------------------------------------------
