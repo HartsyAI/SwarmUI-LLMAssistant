@@ -198,6 +198,8 @@ public class LLMAssistantExtension : Extension
         ToolRegistryService.RegisterHandler(new CodeTodoTool());
         // Skills: the tool that loads one. A chat is given it when the user has a skill the model may load.
         ToolRegistryService.RegisterHandler(new SkillTool());
+        // Recall: searches the part of a chat that its summary covers. Offered once a chat has a summary (see RecallHistoryTool.WithRecallTool).
+        ToolRegistryService.RegisterHandler(new RecallHistoryTool());
         ToolRegistryService.RegisterHandler(new SessionStartTool());
         ToolRegistryService.RegisterHandler(new SessionSendTool());
         ToolRegistryService.RegisterHandler(new SessionListTool());

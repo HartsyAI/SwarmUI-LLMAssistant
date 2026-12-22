@@ -152,6 +152,10 @@ public static class ToolConstants
     /// load (see <see cref="Services.PromptAssets.PromptAssetService.WithSkillTool"/>), rather than each assistant listing it.</summary>
     public const string Skill = "skill";
 
+    /// <summary>ID of the read-only tool that searches the part of a chat a summary stands in for (see <see cref="Services.Compaction.HistoryRecall"/>). Like the skill tool it is not
+    /// in <see cref="BuiltInIds"/>: a chat is given it once it has a summary (see <see cref="Tools.BuiltIn.RecallHistoryTool.WithRecallTool"/>).</summary>
+    public const string RecallHistory = "recall_history";
+
     /// <summary>IDs of the code tools: they work in a chat's workspace, are off by default and need <c>llm_code_mode</c>. They are not in
     /// <see cref="BuiltInIds"/>, so no assistant has them until someone switches them on.</summary>
     public const string CodeRead = "code_read", CodeWrite = "code_write", CodeEdit = "code_edit", CodeGlob = "code_glob", CodeGrep = "code_grep", CodeBash = "code_bash", CodeTodo = "code_todo";
