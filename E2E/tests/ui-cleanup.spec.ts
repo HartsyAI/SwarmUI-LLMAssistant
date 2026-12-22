@@ -62,7 +62,7 @@ test('on a phone the settings tabs are one row that scrolls, and the tab showing
     await openSettings(llm);
     let tops = await llm.locator('.llma-modal-tab').evaluateAll(tabs => [...new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top)))]);
     expect(tops).toHaveLength(1);
-    expect((await llm.locator('.llma-modal-tabs').boundingBox())!.height).toBeLessThan(70);
+    expect((await llm.locator('#llma-settings-overlay .llma-modal-tabs').boundingBox())!.height).toBeLessThan(70);
     // The tool cards are one column, not two with the second cut off.
     await tab(llm, 'tools').click();
     await expect(llm.locator('.llma-tool-list-item').nth(1)).toBeAttached();
