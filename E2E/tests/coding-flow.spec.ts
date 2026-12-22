@@ -87,6 +87,11 @@ test('coding workflow connects a folder, recovers from mismatches, tests two fil
         llm.on('dialog', dialog => dialog.accept());
         await llm.locator('.llma-change-revert-all').click();
         await expect(llm.locator('.llma-change')).toHaveCount(0);
+        let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+        let saved = (await api(llm, 'LLMAssistantGetThread', { threadId })).thread;
+        let checks = saved.messages.flatMap((m: any) => m.toolCalls || []).filter((c: any) => c.name == 'code_check');
+        expect(checks).toHaveLength(1);
+        expect(checks[0].checkStale).toBe(true);
         expect(git('status','--porcelain')).toBe('');
         expect(fs.readFileSync(path.join(folder,source),'utf8')).toBe(original);
         expect(fs.existsSync(path.join(folder,spec))).toBe(false);

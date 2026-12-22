@@ -172,6 +172,8 @@ test('a narrow window picks the model from the chip, whose list opens beside it'
     await expect(llm.locator('#llma-model-select-wrap')).toBeInViewport({ ratio: 1 });
     await llm.keyboard.press('Escape');
     await llm.locator('#llma-asst-toggle').click();
+    // Keep the bar compact even after the side panel closes and gives its width back.
+    await llm.setViewportSize({ width: 800, height: 768 });
     await llm.locator('#llma-model-chip').click();
     await llm.locator('#llma-model-select-wrap .select2-selection').click();
     await llm.locator('.select2-results__option', { hasText: 'mock-model-b' }).click();

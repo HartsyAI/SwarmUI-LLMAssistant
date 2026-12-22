@@ -13,6 +13,22 @@ public sealed class CodeToolsTests : IDisposable
     private readonly string _base = Path.Combine(Path.GetTempPath(), "llma-code-" + Guid.NewGuid().ToString("N")[..8]);
     private readonly Workspace _workspace;
 
+    [Fact]
+    public void InvalidatedChecksRemainStaleAfterReloadButNewChecksDoNot()
+    {
+        JObject check = new() { ["name"] = "code_check" };
+        JObject read = new() { ["name"] = "code_read" };
+        JArray calls = new(check, read);
+        JObject thread = new() { ["messages"] = new JArray(new JObject { ["toolCalls"] = calls }) };
+        Assert.True(ThreadStorageService.InvalidateChecks(thread));
+        Assert.False(ThreadStorageService.InvalidateChecks(thread));
+        calls.Add(new JObject { ["name"] = "code_check" });
+        JToken saved = JObject.Parse(thread.ToString())["messages"][0]["toolCalls"];
+        Assert.True(saved[0].Value<bool>("checkStale"));
+        Assert.Null(saved[1]["checkStale"]);
+        Assert.Null(saved[2]["checkStale"]);
+    }
+
     public CodeToolsTests()
     {
         string root = Path.Combine(_base, "ws");

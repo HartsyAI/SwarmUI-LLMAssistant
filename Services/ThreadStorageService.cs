@@ -487,6 +487,10 @@ public static class ThreadStorageService
             {
                 return null;
             }
+            if ((thread["workspace"]?.ToString() ?? "user:default") != (string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId))
+            {
+                InvalidateChecks(thread);
+            }
             if (string.IsNullOrEmpty(workspaceId))
             {
                 thread.Remove("workspace");
@@ -498,6 +502,37 @@ public static class ThreadStorageService
             SaveThread(user, thread);
             return thread;
         }
+    }
+
+    /// <summary>Persist the invalidation across reloads, including checks on other branches of this chat.</summary>
+    public static void InvalidateChecks(User user, string threadId)
+    {
+        lock (ThreadWriteLock)
+        {
+            JObject thread = GetThread(user, threadId);
+            if (thread is not null && InvalidateChecks(thread))
+            {
+                SaveThread(user, thread);
+            }
+        }
+    }
+
+    /// <summary>Mark existing checks only. A later check describes the new files.</summary>
+    internal static bool InvalidateChecks(JObject thread)
+    {
+        bool changed = false;
+        foreach (JObject message in (thread["messages"] as JArray)?.OfType<JObject>() ?? [])
+        {
+            foreach (JObject call in (message["toolCalls"] as JArray)?.OfType<JObject>() ?? [])
+            {
+                if (call["name"]?.ToString() == "code_check" && call["checkStale"] is not JValue { Value: true })
+                {
+                    call["checkStale"] = true;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
     }
 
     /// <summary>Replaces the chat's task list (<c>[{content, status}]</c>), which the model keeps up to date as it works through a job. Returns the

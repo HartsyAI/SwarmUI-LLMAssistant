@@ -424,7 +424,9 @@ class LLMACodeMode {
             return;
         }
         if (reply) {
+            let stale = this.reverted || (this.workspaceId || 'user:default') != (id || 'user:default');
             this.invalidateWorkspace();
+            this.reverted = stale;
             this.workspaceId = id;
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {
@@ -1009,6 +1011,7 @@ class LLMACodeMode {
             for (let j = calls.length - 1; j >= 0; j--) {
                 let call = calls[j];
                 if (call.name == 'code_check' && call.result) {
+                    stale ||= !!call.checkStale;
                     let block = createDiv('', 'p-2 border-bottom llma-verification');
                     let title = document.createElement('strong');
                     title.textContent = translate(stale ? 'Earlier checks - run again after changes' : this.checksPassed(call.result) ? 'Last checks passed' : 'Last checks failed or incomplete');

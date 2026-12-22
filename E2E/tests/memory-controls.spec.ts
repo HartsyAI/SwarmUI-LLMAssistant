@@ -300,8 +300,8 @@ test('pausing saving stops the extractor and the memory tool, and resuming bring
 
 test('pausing recall keeps notes out of the prompt and out of memory_read, and nothing is deleted', async ({ llm }) => {
     await seed(llm, [{ text: 'Is fond of the quokka', kind: 'fact' }, { text: 'Kaleb', slot: 'name' }]);
-    await setScenarios([{ match: 'first question', rounds: [{ text: 'One.' }] }, { match: 'second question', rounds: [{ text: 'Two.' }] },
-        { match: 'check memory now', rounds: [{ toolCalls: [{ name: 'memory_read', arguments: {} }] }, { text: 'Checked.' }] }, { match: 'third question', rounds: [{ text: 'Three.' }] }]);
+    await setScenarios([{ regex: 'first question$', rounds: [{ text: 'One.' }] }, { regex: 'second question$', rounds: [{ text: 'Two.' }] },
+        { regex: 'check memory now$', rounds: [{ toolCalls: [{ name: 'memory_read', arguments: {} }] }, { text: 'Checked.' }] }, { regex: 'third question$', rounds: [{ text: 'Three.' }] }]);
     await send(llm, 'first question');
     await expect(lastAssistant(llm)).toContainText('One.', { timeout: 20_000 });
     let before = await systemPromptFor('first question');
@@ -327,6 +327,7 @@ test('pausing recall keeps notes out of the prompt and out of memory_read, and n
     expect(await notes(llm)).toHaveLength(2);
 
     await llm.locator('#llma-memory-pause-btn').click();
+    await expect(llm.locator('#llma-memory-pause-btn')).toHaveAttribute('aria-pressed', 'false');
     await send(llm, 'third question');
     await expect(lastAssistant(llm)).toContainText('Three.', { timeout: 20_000 });
     expect(await systemPromptFor('third question')).toContain('Is fond of the quokka');

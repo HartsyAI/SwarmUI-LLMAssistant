@@ -264,6 +264,10 @@ public static class WorkspaceEndpoints
             return Task.FromResult(failure);
         }
         ChangeJournalService.RevertResult result = ChangeJournalService.Revert(session.User, threadId, workspace, string.IsNullOrEmpty(path) ? null : path, force);
+        if (result.Reverted.Count > 0)
+        {
+            ThreadStorageService.InvalidateChecks(session.User, threadId);
+        }
         return Task.FromResult(RevertReply(result));
     }
 

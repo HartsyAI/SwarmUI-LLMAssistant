@@ -100,7 +100,7 @@ test('an argument that contains the token is not expanded again, and one with no
 
     await send(llm, '/plain of the meeting');
     // The second reply's bubble appears as the request goes out, so wait for the model to have been sent it rather than for the bubble.
-    await expect.poll(async () => (await lastRequest()).lastUser).toBe('Write a summary.\n\nARGUMENTS: of the meeting');
+    await expect.poll(async () => (await lastRequest()).lastUser).toMatch(/^(?:\[\d+ earlier messages were left out[^\]]+\]\n\n)?Write a summary\.\n\nARGUMENTS: of the meeting$/);
 });
 
 test('a tool wins when a command has its name, and an unknown name is sent as typed', async ({ llm }) => {
@@ -113,7 +113,7 @@ test('a tool wins when a command has its name, and an unknown name is sent as ty
     expect((await lastRequest()).lastUser).toBe('hello there');
 
     await send(llm, '/nothing-like-this at all');
-    await expect.poll(async () => (await lastRequest()).lastUser).toBe('/nothing-like-this at all');
+    await expect.poll(async () => (await lastRequest()).lastUser).toMatch(/^(?:\[\d+ earlier messages were left out[^\]]+\]\n\n)?\/nothing-like-this at all$/);
 });
 
 test('the model is told about skills and loads one with the skill tool', async ({ llm }) => {
@@ -340,7 +340,7 @@ test.describe('workspace skills and commands', () => {
         // The row is there as soon as the reply starts: the tool's result is sent, and answered, after that.
         await expect(lastAssistant(llm)).toContainText('Done.');
         await expect(llm.locator('#llma-send-btn')).toBeVisible();
-        let request = (await mockRequests())[0];
+        let request = (await mockRequests()).find(r => r.tools?.some((t: any) => t.function.name == 'skill'));
         expect(request.messages.map((m: any) => JSON.stringify(m.content)).join('\n')).toContain('ws-skill: A workspace skill');
         expect((await toolResults())[0]).toMatchObject({ success: true, instructions: 'Workspace steps.' });
 
