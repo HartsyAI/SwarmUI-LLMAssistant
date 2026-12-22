@@ -129,6 +129,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
 
     LLMAState.activeAssistantId = assistantId;
     LLMAState.activeThreadId    = null;
+    llmaCodeMode.onNewChat();
     LLMAState.activeThreadAssistantId = null;
     LLMAState.activeThreadToolsEnabled = null;
     LLMAState.activeThreadAutoEnhance = null;
@@ -155,6 +156,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
     llmaRenderAssistantPanel(assistantId);
     llmaRenderEmptyChatGreeting();
     llmaRewriteControls.refresh();
+    if (typeof llmaRestoreInterruptedDraft === 'function') llmaRestoreInterruptedDraft();
 
     if (persist) {
         llmaRequest('LLMAssistantSetActiveAssistant', { assistantId }).catch(() => {});

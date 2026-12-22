@@ -62,6 +62,172 @@ test('a chat started in Code mode is saved as one and shows in the list with a b
     await expect(llm.locator('.llma-thread-item.active .llma-thread-mode-badge')).toHaveText('code');
 });
 
+test('a new coding chat keeps its displayed workspace through first-message approval', async ({ llm }, testInfo) => {
+    let name = 'draft-' + Date.now();
+    let created = await api(llm, 'LLMAssistantCreateWorkspace', { name });
+    expect(created.success, JSON.stringify(created)).toBe(true);
+    await reopen(llm);
+    await goCode(llm);
+    let picker = llm.locator('#llma-workspace-select');
+    await picker.selectOption('user:' + name);
+    await setScenarios([
+        turn('start first', [], 'First ready.'),
+        turn('write in new chat', [{ name: 'code_write', arguments: { path: 'draft-workspace.txt', content: 'correct workspace' } }], 'Written.')
+    ]);
+    await send(llm, 'start first');
+    await expect(lastAssistant(llm)).toContainText('First ready.');
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(picker).toHaveValue('user:' + name);
+    await setMode(llm, 'ask');
+    await send(llm, 'write in new chat');
+    let approval = llm.locator('.llma-tool-approval');
+    await expect(approval).toContainText('Workspace: ' + name);
+    await expect(picker).toHaveValue('user:' + name);
+    await llm.screenshot({ path: testInfo.outputPath('draft-workspace-approval.png') });
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:' + name);
+    await approval.locator('button[data-decision=allow]').click();
+    await expect(lastAssistant(llm)).toContainText('Written.');
+    let listed = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId });
+    expect(JSON.stringify(listed)).toContain('draft-workspace.txt');
+});
+
+test('a failed draft workspace assignment stops the first send and retries safely', async ({ llm }) => {
+    let name = 'retry-' + Date.now();
+    expect((await api(llm, 'LLMAssistantCreateWorkspace', { name })).success).toBe(true);
+    await reopen(llm);
+    await goCode(llm);
+    let picker = llm.locator('#llma-workspace-select');
+    await picker.selectOption('user:' + name);
+    await setScenarios([turn('retry workspace', [{ name: 'code_write', arguments: { path: 'retry.txt', content: 'ok' } }], 'Retried.')]);
+    let attempts = 0;
+    await llm.route('**/API/LLMAssistantSetThreadWorkspace', async route => {
+        attempts++;
+        if (attempts == 1) {
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Workspace unavailable' }) });
+        }
+        else {
+            await route.continue();
+        }
+    });
+    await setMode(llm, 'ask');
+    await send(llm, 'retry workspace');
+    await expect(llm.locator('#llma-input')).toHaveValue('retry workspace');
+    await expect(picker).toHaveValue('user:' + name);
+    await expect(llm.locator('.llma-tool-approval')).toHaveCount(0);
+    expect((await mockRequests()).filter(r => JSON.stringify(r.messages).includes('retry workspace'))).toHaveLength(0);
+    await llm.locator('#llma-input').press('Enter');
+    let approval = llm.locator('.llma-tool-approval');
+    await expect(approval).toContainText('Workspace: ' + name);
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:' + name);
+    await approval.locator('button[data-decision=allow]').click();
+    await expect(lastAssistant(llm)).toContainText('Retried.');
+    expect(attempts).toBe(2);
+});
+
+test('switching chats during creation never assigns the draft workspace to another chat', async ({ llm }) => {
+    let name = 'race-' + Date.now();
+    expect((await api(llm, 'LLMAssistantCreateWorkspace', { name })).success).toBe(true);
+    await reopen(llm);
+    await goCode(llm);
+    await setScenarios([turn('existing chat', [], 'Ready.'), turn('delayed first send', [], 'Should not send.')]);
+    await send(llm, 'existing chat');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let existingId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.locator('#llma-new-thread-btn').click();
+    await llm.locator('#llma-workspace-select').selectOption('user:' + name);
+    await llm.locator('#llma-tools-toggle-btn').click();
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    let reached = false;
+    await llm.route('**/API/LLMAssistantSetThreadToolsEnabled', async route => {
+        reached = true;
+        await gate;
+        await route.continue();
+    });
+    try {
+        await send(llm, 'delayed first send');
+        await expect.poll(() => reached).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${existingId}"]`).click();
+        await expect(llm.locator('#llma-workspace-select')).toHaveValue('user:default');
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('.llma-toast')).toContainText('unsent message');
+    await expect(llm.locator('#llma-input')).toHaveValue('');
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: existingId })).thread.workspace || 'user:default').toBe('user:default');
+    await expect(llm.locator('#llma-workspace-select')).toHaveValue('user:default');
+    expect((await mockRequests()).filter(r => JSON.stringify(r.messages).includes('delayed first send'))).toHaveLength(0);
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('delayed first send');
+});
+
+test('switching chats before creation returns leaves the selected chat in place', async ({ llm }) => {
+    await goCode(llm);
+    await setScenarios([turn('original chat', [], 'Ready.'), turn('abandoned draft', [], 'Should not send.')]);
+    await send(llm, 'original chat');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let existingId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.locator('#llma-new-thread-btn').click();
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    let reached = false;
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
+        reached = true;
+        await gate;
+        await route.continue();
+    });
+    try {
+        await send(llm, 'abandoned draft');
+        await expect.poll(() => reached).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${existingId}"]`).click();
+        await expect(lastAssistant(llm)).toContainText('Ready.');
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('.llma-toast')).toContainText('unsent message');
+    await expect(llm.locator('#llma-input')).toHaveValue('');
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThreads')).threads.length).toBe(2);
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    expect((await mockRequests()).filter(r => JSON.stringify(r.messages).includes('abandoned draft'))).toHaveLength(0);
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('abandoned draft');
+});
+
+test('failed creation after switching chats keeps the unsent draft out of the other chat', async ({ llm }) => {
+    await goCode(llm);
+    await setScenarios([turn('safe chat', [], 'Ready.')]);
+    await send(llm, 'safe chat');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let existingId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.locator('#llma-new-thread-btn').click();
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    let reached = false;
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
+        reached = true;
+        await gate;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Creation failed' }) });
+    });
+    try {
+        await send(llm, 'failed draft');
+        await expect.poll(() => reached).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${existingId}"]`).click();
+        await expect(lastAssistant(llm)).toContainText('Ready.');
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('.llma-toast')).toContainText('unsent message');
+    await expect(llm.locator('#llma-input')).toHaveValue('');
+    expect((await mockRequests()).filter(r => JSON.stringify(r.messages).includes('failed draft'))).toHaveLength(0);
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('failed draft');
+});
+
 test('opening a chat takes the mode, workspace panel and approval of that chat, and the mode of a chat can be changed and is kept', async ({ llm }) => {
     await setScenarios([{ match: 'hello', rounds: [{ text: 'Hi.' }] }]);
     await send(llm, 'hello');

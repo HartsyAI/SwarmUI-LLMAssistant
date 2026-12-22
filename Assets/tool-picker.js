@@ -420,11 +420,13 @@ async function llmaToolFormRun(tool, form) {
 // identical to a model-initiated call. The backend persists it into the thread (when threadId is set).
 async function llmaRunToolDirect(tool, args) {
     if (!LLMAState.activeThreadId) {
-        await llmaCreateThread(LLMAState.activeAssistantId);
+        let created = await llmaCreateThread(LLMAState.activeAssistantId);
+        if (!created || created.navigated) return;
     }
     const threadId = LLMAState.activeThreadId;
     // No chat could be made (it said why): the call would have nowhere to be saved.
     if (!threadId) return;
+    if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) return;
     llmaShowChatPanel();
     llmaOnboarding.onSend();
     const assistantId = llmaChatAssistantId();

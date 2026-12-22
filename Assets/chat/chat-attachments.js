@@ -393,9 +393,10 @@
         if (!LLMAState.attachedImage || LLMAState.attachedImage.kind === 'video') return;
         llmaShowChatPanel();
         if (!LLMAState.activeThreadId) {
-            llmaCreateThread(LLMAState.activeAssistantId).then(() => llmaDoCaptionPrompt());
+            llmaCreateThread(LLMAState.activeAssistantId).then(created => { if (created && !created.navigated) llmaDoCaptionPrompt(); });
         } else {
-            llmaDoCaptionPrompt();
+            let threadId = LLMAState.activeThreadId;
+            llmaCodeMode.ensurePendingWorkspace().then(ready => { if (ready && threadId == LLMAState.activeThreadId) llmaDoCaptionPrompt(); });
         }
     }
 
