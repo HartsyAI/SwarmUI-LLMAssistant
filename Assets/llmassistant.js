@@ -781,16 +781,20 @@ function llmaSetupSplitBars() {
             }
             container.style.setProperty(prop(), size + 'px');
         };
-        bar.tabIndex = 0;
-        bar.setAttribute('role', 'separator');
-        bar.setAttribute('aria-orientation', 'vertical');
-        bar.setAttribute('aria-label', translate(left ? 'Resize conversations' : 'Resize panel'));
+        // The resize separator and collapse button are independent keyboard controls.
+        let handle = document.createElement('div');
+        handle.className = 'llma-resize-handle';
+        bar.prepend(handle);
+        handle.tabIndex = 0;
+        handle.setAttribute('role', 'separator');
+        handle.setAttribute('aria-orientation', 'vertical');
+        handle.setAttribute('aria-label', translate(left ? 'Resize conversations' : 'Resize panel'));
         let pane = left ? bar.previousElementSibling : bar.nextElementSibling;
         new ResizeObserver(() => {
-            bar.setAttribute('aria-valuenow', Math.round(100 * pane.offsetWidth / (container.clientWidth || 1)));
+            handle.setAttribute('aria-valuenow', Math.round(100 * pane.offsetWidth / (container.clientWidth || 1)));
         }).observe(pane);
-        bar.addEventListener('keydown', event => {
-            if (event.target != bar || !['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        handle.addEventListener('keydown', event => {
+            if (event.target != handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) {
                 return;
             }
             event.preventDefault();

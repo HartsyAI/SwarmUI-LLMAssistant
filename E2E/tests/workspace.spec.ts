@@ -95,13 +95,13 @@ test('code panel width is independent from chat and the drawer fits on mobile', 
     let panel = llm.locator('#llma-asst-panel');
     let width = () => panel.evaluate(el => el.clientWidth);
     await llm.locator('#llma-split-right-btn').click();
-    await llm.locator('#llma-split-right').press('ArrowLeft');
+    await llm.locator('#llma-split-right [role="separator"]').press('ArrowLeft');
     let initial = await width();
     expect(initial).toBeGreaterThan(260);
     await llm.locator('label[for="llma-mode-code"]').click();
     let code = await width();
     expect(code).toBeGreaterThan(initial);
-    await llm.locator('#llma-split-right').press('ArrowLeft');
+    await llm.locator('#llma-split-right [role="separator"]').press('ArrowLeft');
     expect(await width()).toBeGreaterThan(code);
     await llm.locator('label[for="llma-mode-chat"]').click();
     expect(await width()).toBe(initial);

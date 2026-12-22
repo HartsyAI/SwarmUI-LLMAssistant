@@ -42,6 +42,13 @@
     transition: background-color 0.12s, box-shadow 0.12s;
     z-index: 2;
 }
+.llma-resize-handle {
+    position: absolute;
+    inset: 0;
+}
+.llma-resize-handle:focus-visible {
+    outline: 2px solid var(--emphasis);
+}
 .llma-splitbar:hover,
 .llma-splitbar.dragging {
     background-color: var(--emphasis);
