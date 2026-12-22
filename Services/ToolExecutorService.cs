@@ -60,6 +60,14 @@ public static class ToolExecutorService
         [ToolConstants.CodeTodo] = LLMAssistantAPI.PermCodeMode,
     };
 
+    static ToolExecutorService()
+    {
+        foreach (string id in ToolConstants.TaskIds)
+        {
+            HandlerPermissions[id] = LLMAssistantAPI.PermToolSchedules;
+        }
+    }
+
     /// <summary>The permission a handler needs to run, or null when it needs none beyond being enabled. The same table <see cref="ExecuteTool"/> checks, so a report about who may run what
     /// cannot disagree with what actually happens.</summary>
     public static PermInfo RequiredPermission(string handlerId) => handlerId is not null && HandlerPermissions.TryGetValue(handlerId, out PermInfo permission) ? permission : null;
@@ -100,10 +108,26 @@ public static class ToolExecutorService
                 }
             }
             string handlerId = tool["handlerId"]?.ToString();
+            if (Schedules.TaskBudget.NestedModel(handlerId) && session?.User is User taskUser && !string.IsNullOrEmpty(threadId)
+                && ThreadStorageService.GetThread(taskUser, threadId)?.Value<bool>("taskBudgeted") == true)
+            {
+                return Error("A task with a model budget cannot use tools that make separate model calls.");
+            }
             ToolHandler handler = ToolRegistryService.GetHandler(handlerId);
             if (handler is null)
             {
                 return Error($"No handler registered for tool: {toolId} (handlerId={handlerId})");
+            }
+            // Check the resolved handler too: an alias or a saved session from an older version can
+            // otherwise reach a control tool that is no longer offered to that kind of session.
+            if (Schedules.ScheduleRules.BarredFromTasks.Contains(handlerId) && session?.User is User owner && !string.IsNullOrEmpty(threadId))
+            {
+                JObject thread = ThreadStorageService.GetThread(owner, threadId);
+                if (thread?["taskRunId"] is not null || Sessions.SessionManager.IsSession(thread) && (!ToolConstants.SessionIds.Contains(handlerId)
+                    || ThreadStorageService.GetThread(owner, thread[Sessions.SessionFields.Parent].ToString())?[Schedules.ScheduleFields.HostMarker] is not null))
+                {
+                    return Error("This tool is not available to background runs.");
+                }
             }
             // Per-handler permission check. Keyed on handlerId so custom tool aliases can't
             // escape the perm gate of the underlying handler.
@@ -148,6 +172,10 @@ public static class ToolExecutorService
             {
                 // A call that is riskier than its tool usually is (wildcard samples) is always asked about: "allow for this chat" was given for the usual calls.
                 ToolRisk callRisk = handler.RiskForCall(tool, args);
+                if (handler is Tools.BuiltIn.AssistantTaskTool taskTool)
+                {
+                    forceAsk |= taskTool.NeedsApproval(session?.User, threadId, args, gate);
+                }
                 JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool));
                 unapproved = false;
                 if (refusal is not null)
@@ -183,6 +211,7 @@ public static class ToolExecutorService
                 AssistantId = assistantId,
                 ThreadId = threadId,
                 ModelId = modelId,
+                ApprovalMode = gate?.Mode,
                 ToolId = toolId,
                 CallId = callId,
                 ToolDef = tool,

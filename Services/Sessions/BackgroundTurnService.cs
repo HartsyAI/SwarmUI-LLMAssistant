@@ -26,6 +26,9 @@ public static class BackgroundTurnService
         /// <summary>The limits in force when it was accepted.</summary>
         public SessionLimits Limits;
 
+        /// <summary>Optional scheduled action sequence sharing this queue, approval sink and cancellation token.</summary>
+        public Schedules.TaskRuntime Invocation;
+
         /// <summary>Messages for the session that are not in its chat yet. The first turn starts from the first; a later one is a message sent while it was working.</summary>
         public readonly ConcurrentQueue<string> Inbox = new();
 
@@ -89,10 +92,10 @@ public static class BackgroundTurnService
 
     /// <summary>Starts a session on its first (or next) message. Returns the status it is in now, <c>running</c> or <c>queued</c>, or null when a turn is already running for it
     /// (use <see cref="TryEnqueue"/>).</summary>
-    public static string Start(Session session, string threadId, string message, SessionLimits limits)
+    public static string Start(Session session, string threadId, string message, SessionLimits limits, Schedules.TaskRuntime invocation = null)
     {
         string userId = session.User.UserID;
-        Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits };
+        Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits, Invocation = invocation };
         entry.Inbox.Enqueue(message);
         bool queued;
         lock (Gate)
@@ -103,6 +106,7 @@ public static class BackgroundTurnService
             }
             Live[Key(userId, threadId)] = entry;
             queued = RunningCount(userId) >= limits.MaxRunningPerUser;
+            SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
             if (queued)
             {
                 if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
@@ -116,9 +120,12 @@ public static class BackgroundTurnService
                 Launch(entry);
             }
         }
-        string status = queued ? SessionStatuses.Queued : SessionStatuses.Running;
-        SessionManager.SetStatus(session.User, threadId, status);
-        return status;
+        if (queued && invocation is not null)
+        {
+            // Register outside Gate. A pause during startup can already have cancelled the token.
+            invocation.StopToken.Register(() => RequestStop(session.User, threadId, entry));
+        }
+        return queued ? SessionStatuses.Queued : SessionStatuses.Running;
     }
 
     /// <summary>How many sessions of a user are working (not queued, not waiting on others). Call with <see cref="Gate"/> held.</summary>
@@ -164,31 +171,43 @@ public static class BackgroundTurnService
     /// Messages waiting in its inbox are dropped. Returns whether there was anything to stop.</summary>
     public static async Task<bool> StopAsync(User user, string threadId, int waitMs = 10_000)
     {
+        Entry entry = RequestStop(user, threadId, null);
+        if (entry is null)
+        {
+            return false;
+        }
+        if (entry.Started)
+        {
+            GenerationCancellationRegistry.Cancel(threadId);
+            await Task.WhenAny(entry.Completion, Task.Delay(waitMs));
+        }
+        return true;
+    }
+
+    /// <summary>A schedule cancellation only removes its own queued entry. Once launched, that turn observes its own token.
+    /// A late callback must never stop a later turn on the same persistent chat.</summary>
+    private static Entry RequestStop(User user, string threadId, Entry queuedOnly)
+    {
         Entry entry;
-        bool wasQueued = false;
         lock (Gate)
         {
-            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry))
+            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry) || queuedOnly is not null && (entry != queuedOnly || entry.Started))
             {
-                return false;
+                return null;
             }
             entry.StopRequested = true;
             while (entry.Inbox.TryDequeue(out _)) { }
-            if (!entry.Started)
+            if (entry.Started)
             {
-                wasQueued = true;
-                Live.Remove(Key(user.UserID, threadId));
-                Queues[user.UserID] = new Queue<Entry>(Queues[user.UserID].Where(e => e != entry));
+                return entry;
             }
-        }
-        if (wasQueued)
-        {
+            Live.Remove(Key(user.UserID, threadId));
+            Queues[user.UserID] = new Queue<Entry>(Queues[user.UserID].Where(e => e != entry));
             SessionManager.SetStatus(user, threadId, SessionStatuses.Idle);
-            return true;
         }
-        GenerationCancellationRegistry.Cancel(threadId);
-        await Task.WhenAny(entry.Completion, Task.Delay(waitMs));
-        return true;
+        // Finish acquires the schedule store's lock, so it must run outside Gate.
+        entry.Invocation?.Finish("cancelled", "Stopped in the queue.");
+        return entry;
     }
 
     /// <summary>The chat message an inbox message becomes. It is marked: it comes from the model that started or messaged the session (or from a schedule), not from the user typing, so it never
@@ -210,12 +229,17 @@ public static class BackgroundTurnService
                 }
                 if (batch.Count > 0)
                 {
-                    foreach (string message in batch)
+                    if (entry.Invocation is null)
                     {
-                        ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                        foreach (string message in batch)
+                        {
+                            ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                        }
                     }
                     SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
                     (string status, string error) = await RunTurnAsync(entry);
+                    entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
+                    entry.Invocation = null;
                     SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                 }
                 lock (Gate)
@@ -232,6 +256,8 @@ public static class BackgroundTurnService
         catch (Exception ex)
         {
             Logs.Error($"[LLMAssistant] Session {entry.ThreadId} stopped on an error: {ex.Message}");
+            entry.Invocation?.Finish("failed", ex.Message);
+            entry.Invocation = null;
             SessionManager.FinishTurn(user, entry.ThreadId, SessionStatuses.Failed, ex.Message);
             lock (Gate)
             {
@@ -240,6 +266,12 @@ public static class BackgroundTurnService
         }
         finally
         {
+            // A Stop can drain the initial inbox between launch and the first dequeue.
+            if (entry.Invocation is not null)
+            {
+                entry.Invocation.Finish("cancelled", "Stopped before the first action.");
+                SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+            }
             Pump(entry.UserId);
         }
     }
@@ -261,6 +293,11 @@ public static class BackgroundTurnService
                 return (SessionStatuses.Failed, "The session's chat is gone.");
             }
             Session session = LiveSession(entry);
+            if (entry.Invocation is not null)
+            {
+                await entry.Invocation.ExecuteAsync(session, entry.Limits, cts.Token);
+                return (SessionStatuses.Done, null);
+            }
             JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString() };
             PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token, approvalMode: ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()));
             if (prepared is null || entry.StopRequested)
@@ -296,23 +333,16 @@ public static class BackgroundTurnService
         }
     }
 
-    /// <summary>The session the work runs under: the one it was started from while that still exists, else a new one for the same user (a turn can outlast the browser session that
-    /// began it).</summary>
+    /// <summary>Keep the initiating session while valid. SwarmUI owns the internal session for work that outlives the browser.</summary>
     private static Session LiveSession(Entry entry)
     {
-        Session session = entry.Session;
-        if (!Program.Sessions.Sessions.ContainsKey(session.ID))
+        User user = entry.Session.User;
+        if (!user.MayCreateSessions || Program.Sessions.GetUser(entry.UserId, makeNew: false) != user)
         {
-            try
-            {
-                session = entry.Session = Program.Sessions.CreateSession("llmassistant-session", session.User.UserID, persist: false);
-            }
-            catch (Exception ex)
-            {
-                Logs.Warning($"[LLMAssistant] Could not open a session for {entry.ThreadId}, so it uses the one it began with: {ex.Message}");
-            }
+            throw new OperationCanceledException("The session owner is no longer available.");
         }
-        return session;
+        return Program.Sessions.TryGetSession(entry.Session.ID, out Session session) && session.User == user
+            ? session : user.GetGenericSession();
     }
 }
 

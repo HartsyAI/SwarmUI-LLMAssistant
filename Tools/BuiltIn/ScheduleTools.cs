@@ -4,17 +4,20 @@ using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 
-/// <summary>What the schedule tools share. A tool works only on schedules the calling chat made, so a model cannot see or cancel the user's own, or another chat's. What a model makes
-/// is always saved switched off: a job that runs later with no one watching is something the user turns on, which also means a model that was misled by a hostile page cannot
-/// start one that runs on its own.</summary>
+/// <summary>The legacy schedule tools work only on schedules a chat made. Only the separate opt-in task tools support activation.</summary>
 public abstract class ScheduleToolBase : ToolHandler
 {
     /// <summary>The calling user and chat, or a failed result when the call is not from a saved chat.</summary>
     protected static (User User, JObject Chat, JObject Fail) Caller(ToolExecutionContext ctx)
     {
+        if (Program.NoPersist)
+        {
+            return (null, null, Failed(ScheduleStore.NoPersistError));
+        }
         User user = ctx.Session?.User;
         if (user is null || string.IsNullOrEmpty(ctx.ThreadId))
         {
@@ -26,6 +29,10 @@ public abstract class ScheduleToolBase : ToolHandler
             return (null, null, Failed("The user does not have permission to use schedules."));
         }
         JObject chat = ThreadStorageService.GetThread(user, ctx.ThreadId);
+        if (SessionManager.IsSession(chat) || chat?[ScheduleFields.HostMarker] is not null)
+        {
+            return (null, null, Failed("Schedules can only be managed from a user chat."));
+        }
         return chat is null ? (null, null, Failed("This chat could not be found.")) : (user, chat, null);
     }
 
@@ -34,18 +41,17 @@ public abstract class ScheduleToolBase : ToolHandler
 
     /// <summary>The schedules the calling chat made.</summary>
     protected static List<JObject> Mine(User user, ToolExecutionContext ctx)
-        => [.. ScheduleStore.List(user).OfType<JObject>().Where(s => s[ScheduleFields.Source]?.ToString() == ScheduleSources.Assistant && s[ScheduleFields.CreatedBy]?.ToString() == ctx.ThreadId)];
+        => [.. ScheduleStore.List(user).OfType<JObject>().Where(s => s["task"] is null && s[ScheduleFields.Source]?.ToString() == ScheduleSources.Assistant && s[ScheduleFields.CreatedBy]?.ToString() == ctx.ThreadId)];
 
     /// <summary>What a schedule looks like to the model.</summary>
     protected static JObject Describe(JObject schedule, DateTime nowUtc)
     {
-        ScheduleTrigger.TryFromJson(schedule[ScheduleFields.Trigger] as JObject, schedule[ScheduleFields.TimeZone]?.ToString(), nowUtc, out ScheduleTrigger trigger, out _);
         JObject info = new()
         {
             ["id"] = schedule[ScheduleFields.Id],
             ["title"] = schedule[ScheduleFields.Title],
             ["enabled"] = schedule[ScheduleFields.Enabled],
-            ["when"] = trigger?.Describe(),
+            ["when"] = TaskRules.Describe(schedule, nowUtc),
             ["approvalMode"] = schedule[ScheduleFields.ApprovalMode],
             ["runs"] = schedule[ScheduleFields.RunCount],
         };
@@ -77,32 +83,44 @@ public sealed class ScheduleCreateTool : ScheduleToolBase
         {
             return Task.FromResult(fail);
         }
-        // Exactly one way of saying when.
+        (JObject trigger, int given) = Timer(ctx.Args);
+        if (given != 1)
+        {
+            return Task.FromResult(Failed("Say when with exactly one of everyMinutes, cron or at."));
+        }
+        return Save(ctx, user, chat, trigger);
+    }
+
+    /// <summary>The chat tools' short form for a time trigger, and how many times were given.</summary>
+    internal static (JObject Trigger, int Given) Timer(JObject args)
+    {
         JObject trigger = new();
         int given = 0;
-        if (ctx.Args["everyMinutes"] is { Type: not JTokenType.Null } every)
+        if (args["everyMinutes"] is { Type: not JTokenType.Null } every)
         {
             trigger["kind"] = ScheduleTrigger.Every;
             // Models often send a number as text ("30"); that is still a number.
             trigger["everyMinutes"] = every.Type == JTokenType.String && int.TryParse(every.ToString().Trim(), out int minutes) ? minutes : every;
             given++;
         }
-        if (ctx.Args["cron"]?.ToString()?.Trim() is { Length: > 0 } cron)
+        if (args["cron"]?.ToString()?.Trim() is { Length: > 0 } cron)
         {
             trigger["kind"] = ScheduleTrigger.Cron;
             trigger["cron"] = cron;
             given++;
         }
-        if (ctx.Args["at"]?.ToString()?.Trim() is { Length: > 0 } at)
+        if (args["at"]?.ToString()?.Trim() is { Length: > 0 } at)
         {
             trigger["kind"] = ScheduleTrigger.At;
             trigger["at"] = at;
             given++;
         }
-        if (given != 1)
-        {
-            return Task.FromResult(Failed("Say when with exactly one of everyMinutes, cron or at."));
-        }
+        return (trigger, given);
+    }
+
+    /// <summary>Validates and saves the legacy schedule as a draft.</summary>
+    private static Task<JObject> Save(ToolExecutionContext ctx, User user, JObject chat, JObject trigger)
+    {
         DateTime now = DateTime.UtcNow;
         JObject request = new()
         {
@@ -182,7 +200,8 @@ public sealed class ScheduleCancelTool : ScheduleToolBase
         {
             return Task.FromResult(Failed($"There is no schedule '{id}' made by this chat. Use schedule_list to see its schedules."));
         }
-        ScheduleStore.Delete(user, id);
-        return Task.FromResult(new JObject { ["success"] = true, ["id"] = id });
+        return Task.FromResult(ScheduleStore.Delete(user, id, schedule)
+            ? new JObject { ["success"] = true, ["id"] = id }
+            : Failed("This schedule changed. List the schedules again before cancelling."));
     }
 }

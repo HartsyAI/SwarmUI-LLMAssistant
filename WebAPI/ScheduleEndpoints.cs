@@ -3,70 +3,197 @@ using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 
-/// <summary>The Schedules tab's routes: list, save, delete, run now, and a preview of when a trigger would run. All need <c>llm_schedules</c> and work on the caller's own schedules.
-/// A schedule the user saves is the user's own deliberate act; one the assistant made is listed too (marked, and off until the user turns it on here).</summary>
+/// <summary>Schedules and tasks share the same routes and ids. All operations need <c>llm_schedules</c> and work on the caller's own records.</summary>
 public static class ScheduleEndpoints
 {
-    /// <summary>The caller's schedules, each with its trigger in words and how its last run went, and the tools a schedule can be given.</summary>
-    public static Task<JObject> LLMAssistantGetSchedules(Session session)
+    /// <summary>Return the caller's schedules and editor choices. The summary poll sends no prompts, variable contents or conversation text.</summary>
+    public static Task<JObject> LLMAssistantGetSchedules(Session session, JObject rawInput)
     {
         User user = session.User;
+        JArray schedules = ScheduleStore.List(user);
+        if (rawInput["summaryOnly"] is JValue { Type: JTokenType.Boolean, Value: true })
+        {
+            return Task.FromResult(Summary(user, schedules, rawInput["typingThreadId"]?.ToString()));
+        }
         string userId = user.UserID;
         SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
         List<JObject> index = [.. ThreadStorageService.GetThreadIndex(user).OfType<JObject>()];
         DateTime now = DateTime.UtcNow;
-        JArray schedules = [];
-        foreach (JObject stored in ScheduleStore.List(user).OfType<JObject>())
+        foreach (JObject schedule in schedules.OfType<JObject>())
         {
-            JObject schedule = (JObject)stored.DeepClone();
-            ScheduleTrigger.TryFromJson(schedule[ScheduleFields.Trigger] as JObject, schedule[ScheduleFields.TimeZone]?.ToString(), now, out ScheduleTrigger trigger, out _);
-            schedule["triggerText"] = trigger?.Describe();
+            schedule["triggerText"] = TaskRules.Describe(schedule, now);
             string last = schedule[ScheduleFields.LastThreadId]?.ToString();
             JObject lastRow = string.IsNullOrEmpty(last) ? null : index.FirstOrDefault(t => t["id"]?.ToString() == last);
             if (lastRow is not null)
             {
                 schedule["lastStatus"] = lastRow[SessionFields.Status];
             }
-            schedules.Add(schedule);
         }
         JObject settings = SettingsService.GetMergedSettings(user);
-        string assistantId = AssistantService.GetActiveAssistantId(settings, user);
-        JArray choices = [.. ToolRegistryService.GetEnabledTools(assistantId, settings, user)
-            .Where(t => !ScheduleRules.BarredFromRuns.Contains(t["id"]?.ToString()) && !ToolConstants.SessionIds.Contains(t["id"]?.ToString()))
-            .Select(t => new JObject { ["id"] = t["id"], ["name"] = t["name"] })];
-        return Task.FromResult(new JObject { ["success"] = true, ["schedules"] = schedules, ["toolChoices"] = choices, ["max"] = ScheduleLimits.MaxPerUser });
+        string active = AssistantService.GetActiveAssistantId(settings, user);
+        JObject options = ScheduleStore.Options(user);
+        JArray assistants = [];
+        JObject byAssistant = [];
+        foreach (JObject assistant in AssistantService.GetAssistantList(settings, user).OfType<JObject>())
+        {
+            string id = assistant.Value<string>("id");
+            if (string.IsNullOrEmpty(id))
+            {
+                continue;
+            }
+            assistants.Add(Choice(assistant));
+            byAssistant[id] = new JArray(ToolRegistryService.GetEnabledTools(id, settings, user).Where(t => Available(t, user)).Select(Choice));
+        }
+        JArray workspaces = [];
+        JArray codeTools = [];
+        if (user.HasPermission(LLMAssistantAPI.PermCodeMode))
+        {
+            workspaces = new JArray(WorkspaceService.List(user).Select(w => new JObject { ["id"] = w.Id, ["name"] = w.Label }));
+            codeTools = new JArray(ToolConstants.CodeIds.Select(id => ToolRegistryService.GetTool(id, settings, user)).Where(t => Available(t, user)).Select(Choice));
+        }
+        JArray threads = [];
+        if (user.HasPermission(LLMAssistantAPI.PermThreads))
+        {
+            threads = new JArray(index.Where(Linkable).Select(t => new JObject { ["id"] = t["id"], ["title"] = t["title"] }));
+        }
+        return Task.FromResult(new JObject
+        {
+            ["success"] = true, ["schedules"] = schedules, ["max"] = ScheduleLimits.MaxPerUser,
+            ["toolChoices"] = byAssistant[active] ?? new JArray(), ["toolsByAssistant"] = byAssistant, ["assistants"] = assistants,
+            ["threads"] = threads, ["workspaces"] = workspaces, ["codeTools"] = codeTools,
+            ["paused"] = Program.NoPersist || options.Value<bool>("paused"), ["autoActivate"] = !Program.NoPersist && options.Value<bool>("autoActivate"),
+        });
     }
 
-    /// <summary>Saves a schedule: a new one, or (with its <c>id</c>) a change to one. Request: <c>{schedule}</c> (an object or JSON string) with <c>title</c>, <c>prompt</c>,
-    /// <c>trigger</c> (<c>{kind: every|cron|at, everyMinutes?, cron?, at?}</c>), <c>timezone?</c>, <c>enabled?</c>, <c>approvalMode?</c>, <c>model?</c>, <c>assistantId?</c> and
-    /// <c>toolIds?</c> (all the assistant's tools when left out). A schedule the assistant made keeps its source when the user changes it.</summary>
-    public static Task<JObject> LLMAssistantSaveSchedule(Session session, JObject rawInput)
+    private static JObject Choice(JObject item) => new() { ["id"] = item["id"], ["name"] = item["name"] };
+
+    private static bool Linkable(JObject thread) => thread is not null && !SessionManager.IsSession(thread) && thread[ScheduleFields.HostMarker] is null;
+
+    private static bool Available(JObject tool, User user)
     {
-        User user = session.User;
-        JObject request = rawInput["schedule"] as JObject;
-        if (request is null && rawInput["schedule"]?.Type == JTokenType.String)
+        string handler = tool?["handlerId"]?.ToString();
+        return !string.IsNullOrEmpty(handler) && tool["enabled"]?.Value<bool>() != false
+            && !ScheduleRules.BarredFromTasks.Contains(tool["id"]?.ToString()) && !ScheduleRules.BarredFromTasks.Contains(handler)
+            && (ToolExecutorService.RequiredPermission(handler) is not PermInfo permission || user.HasPermission(permission));
+    }
+
+    private static JObject Summary(User user, JArray schedules, string typing)
+    {
+        HashSet<string> linked = [];
+        JArray notices = [];
+        foreach (JObject schedule in schedules.OfType<JObject>())
         {
-            try
+            if (schedule["notice"] is JObject notice)
             {
-                request = JObject.Parse(rawInput["schedule"].ToString());
+                notices.Add(new JObject
+                {
+                    ["id"] = schedule["id"], ["at"] = notice["at"], ["status"] = notice["status"],
+                    ["threadId"] = notice["threadId"], ["leafId"] = notice["leafId"],
+                });
             }
-            catch (Newtonsoft.Json.JsonException)
+            if (schedule["task"] is JObject task && task.Value<string>("threadId") is { Length: > 0 } threadId
+                && (task.Value<string>("mode") == "linked" || TaskEvents.Triggers(schedule).Any(t => t.Value<string>("kind") == "idle")))
             {
-                request = null;
+                linked.Add(threadId);
             }
         }
+        if (linked.Contains(typing) && user.HasPermission(LLMAssistantAPI.PermThreads))
+        {
+            TaskRuntime.NoteTyping(user, typing);
+        }
+        return new JObject { ["success"] = true, ["notices"] = notices, ["linkedThreadIds"] = new JArray(linked) };
+    }
+
+    /// <summary>Save a schedule or a task definition, update a personal switch, answer an approval or set a variable.</summary>
+    public static Task<JObject> LLMAssistantSaveSchedule(Session session, JObject rawInput)
+        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+            : rawInput["schedule"] is null ? Control(session.User, rawInput) : Save(session.User, JsonInput.ReadObject(rawInput["schedule"])));
+
+    private static JObject Control(User user, JObject request)
+    {
+        foreach (string key in new[] { "paused", "autoActivate" })
+        {
+            if (request[key] is not JToken option)
+            {
+                continue;
+            }
+            if (option.Type != JTokenType.Boolean || key == "autoActivate" && !user.HasPermission(LLMAssistantAPI.PermToolSchedules))
+            {
+                return Fail("Invalid or unavailable task setting.");
+            }
+            ScheduleStore.UpdateObject(user, "options", options => options[key] = option);
+            if (key == "paused")
+            {
+                JArray list = ScheduleStore.List(user);
+                TaskEvents.Subscribe(user, list);
+                if (option.Value<bool>())
+                {
+                    foreach (JObject item in list.OfType<JObject>())
+                    {
+                        TaskRuntime.Cancel(user, item.Value<string>("id"));
+                    }
+                }
+            }
+            return new JObject { ["success"] = true };
+        }
+        string id = request["scheduleId"]?.ToString();
+        JObject schedule = ScheduleStore.Get(user, id);
+        if (schedule is not null && request["enabled"]?.Type == JTokenType.Boolean)
+        {
+            // Toggle the stored definition instead of overwriting it with an older list response.
+            // Pausing must still work if a referenced workspace, assistant or conversation was removed.
+            JObject updated = (JObject)schedule.DeepClone();
+            if (request.Value<bool>("enabled"))
+            {
+                if (TaskRules.Enable(updated, DateTime.UtcNow) is string error)
+                {
+                    return Fail(error);
+                }
+            }
+            else
+            {
+                updated["enabled"] = false;
+                updated.Remove("nextRunAt");
+            }
+            return ScheduleStore.TryUpdate(user, updated, schedule) ? new JObject { ["success"] = true, ["id"] = id }
+                : Fail("The task changed. Refresh and try again.");
+        }
+        if (schedule?["task"] is not JObject)
+        {
+            return Fail("There is no such task.");
+        }
+        if (request["approvalId"] is JValue { Type: JTokenType.String } approval)
+        {
+            if (request["approve"]?.Type != JTokenType.Boolean || schedule["pendingAction"]?["id"]?.ToString() != approval.ToString()
+                || !TaskRuntime.Approvals.TryResolve(user.UserID, approval.ToString(), request.Value<bool>("approve")))
+            {
+                return Fail("This task approval is invalid or expired.");
+            }
+            return new JObject { ["success"] = true };
+        }
+        if (request["stateKey"]?.Type == JTokenType.String && request["stateValue"] is JToken value)
+        {
+            string error = TaskRuntime.SetState(user, id, request.Value<string>("stateKey"), value, schedule);
+            return error is null ? new JObject { ["success"] = true } : Fail(error);
+        }
+        return Fail("Choose a task operation.");
+    }
+
+    private static JObject Save(User user, JObject request)
+    {
         if (request is null)
         {
-            return Task.FromResult(Fail("schedule must be an object or a JSON string."));
+            return Fail("schedule must be an object or a JSON string.");
         }
         string id = request[ScheduleFields.Id]?.ToString();
         JObject existing = string.IsNullOrEmpty(id) ? null : ScheduleStore.Get(user, id);
         if (!string.IsNullOrEmpty(id) && existing is null)
         {
-            return Task.FromResult(Fail("There is no such schedule."));
+            return Fail("There is no such schedule.");
         }
         JObject settings = SettingsService.GetMergedSettings(user);
         string assistantId = request[ScheduleFields.AssistantId]?.ToString()?.Trim();
@@ -76,32 +203,109 @@ public static class ScheduleEndpoints
         }
         else if ((settings["assistants"] as JObject)?[assistantId] is null)
         {
-            return Task.FromResult(Fail($"There is no assistant '{assistantId}'."));
+            return Fail($"There is no assistant '{assistantId}'.");
         }
-        (JObject schedule, string error) = ScheduleRules.Build(request, existing, ScheduleSources.User, "", null, SessionManager.EffectiveToolIds(user, null, assistantId), DateTime.UtcNow);
+        HashSet<string> allowed = SessionManager.EffectiveToolIds(user, null, assistantId);
+        if ((request["task"] ?? existing?["task"]) is JObject task)
+        {
+            if (task["threadId"]?.ToString() is { Length: > 0 } chatId
+                && (!user.HasPermission(LLMAssistantAPI.PermThreads) || !Linkable(ThreadStorageService.GetThread(user, chatId))))
+            {
+                return Fail("Choose one of your own conversations.");
+            }
+            if (task["workspace"]?.ToString() is { Length: > 0 } workspace)
+            {
+                if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || string.IsNullOrWhiteSpace(workspace) || WorkspaceService.Resolve(user, workspace) is null)
+                {
+                    return Fail("Choose an available workspace.");
+                }
+                allowed.UnionWith(ToolConstants.CodeIds);
+            }
+            else if (task["triggers"] is JArray triggers && triggers.OfType<JObject>().Any(t => t["event"]?.ToString() == "workspace"))
+            {
+                return Fail("Choose a workspace for the workspace event.");
+            }
+            allowed.RemoveWhere(tool => !Available(ToolRegistryService.GetTool(tool, settings, user), user));
+        }
+        (JObject schedule, string error) = ScheduleRules.Build(request, existing, ScheduleSources.User, "", null, allowed, DateTime.UtcNow);
         if (schedule is null)
         {
-            return Task.FromResult(Fail(error));
+            return Fail(error);
         }
-        if (!ScheduleStore.Save(user, schedule))
+        if (schedule["task"]?["branches"] is JArray branches)
         {
-            return Task.FromResult(Fail($"You can have at most {ScheduleLimits.MaxPerUser} schedules."));
+            List<string> targets = [.. branches.OfType<JObject>().SelectMany(b => b["actions"].OfType<JObject>())
+                .Where(a => a.Value<string>("kind") == "trigger").Select(a => a.Value<string>("id"))];
+            if (targets.Count > 0)
+            {
+                HashSet<string> available = [.. ScheduleStore.List(user).OfType<JObject>().Where(t => t["task"] is JObject).Select(t => t.Value<string>("id"))];
+                if (targets.Any(target => target == id || !available.Contains(target)))
+                {
+                    return Fail("Choose another task you own as the target.");
+                }
+            }
         }
-        return Task.FromResult(new JObject { ["success"] = true, ["id"] = schedule[ScheduleFields.Id] });
+        if (existing is not null)
+        {
+            // An edited definition can carry permissions or context outside the originating chat. A simple on/off toggle preserves the owner's choice of chat controls.
+            string[] fields = ["title", "prompt", "trigger", "task", "timezone", "approvalMode", "toolIds", "assistantId", "model"];
+            if (schedule["task"] is not null && existing.Value<string>("source") == ScheduleSources.Assistant
+                && fields.Any(key => !JToken.DeepEquals(existing[key], schedule[key])))
+            {
+                schedule["managedByUser"] = true;
+            }
+            if (!ScheduleStore.TryUpdate(user, schedule, existing))
+            {
+                return Fail("The task changed during the save. Refresh and try again.");
+            }
+        }
+        else if (!ScheduleStore.Save(user, schedule))
+        {
+            return Fail($"You can have at most {ScheduleLimits.MaxPerUser} schedules.");
+        }
+        return new JObject { ["success"] = true, ["id"] = schedule[ScheduleFields.Id] };
     }
 
     /// <summary>Deletes a schedule. The chat that listed its runs, and the runs, stay.</summary>
     public static Task<JObject> LLMAssistantDeleteSchedule(Session session, string scheduleId)
-        => Task.FromResult(ScheduleStore.Delete(session.User, scheduleId) ? new JObject { ["success"] = true } : Fail("There is no such schedule."));
+        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+            : ScheduleStore.Delete(session.User, scheduleId) ? new JObject { ["success"] = true } : Fail("There is no such schedule."));
 
-    /// <summary>Starts a run of a schedule now (the Run now button). It does not change when the schedule runs next. Reply: <c>{success, started, threadId?, status?, reason?}</c>.</summary>
-    public static async Task<JObject> LLMAssistantRunSchedule(Session session, string scheduleId)
+    /// <summary>Run now leaves the next time untouched. An optional event is an authenticated external trigger,
+    /// accepted only by an enabled task subscribed to that source. The caller cannot supply internal event fields.</summary>
+    public static async Task<JObject> LLMAssistantRunSchedule(Session session, JObject rawInput)
     {
+        if (Program.NoPersist)
+        {
+            return Fail(ScheduleStore.NoPersistError);
+        }
+        string scheduleId = rawInput["scheduleId"]?.ToString();
         if (ScheduleStore.Get(session.User, scheduleId) is null)
         {
             return Fail("There is no such schedule.");
         }
-        ScheduleRunResult result = await ScheduleService.RunNowAsync(session.User, scheduleId);
+        ScheduleRunResult result;
+        if (rawInput["event"] is JToken external)
+        {
+            if (external is not JObject data || data["sourceId"] is { Type: not JTokenType.String }
+                || data["text"] is { Type: not JTokenType.String } || data["status"] is { Type: not JTokenType.String }
+                || data["count"] is { Type: not JTokenType.Integer } || !int.TryParse(data["count"]?.ToString() ?? "0", out int count)
+                || data["sourceId"]?.ToString().Length > 256 || data["status"]?.ToString().Length > 256)
+            {
+                return Fail("Invalid external event. Supply sourceId, text, status or an integer count.");
+            }
+            DateTime now = DateTime.UtcNow;
+            JObject signal = new()
+            {
+                ["kind"] = "external", ["at"] = now.ToString("o"), ["sourceId"] = data.Value<string>("sourceId") ?? "",
+                ["text"] = TaskEvents.Clip(data.Value<string>("text")), ["status"] = data.Value<string>("status") ?? "", ["count"] = count,
+            };
+            result = await ScheduleService.StartOccurrence(session.User, scheduleId, now, signal);
+        }
+        else
+        {
+            result = await ScheduleService.RunNowAsync(session.User, scheduleId);
+        }
         JObject reply = new() { ["success"] = true, ["started"] = result.Started };
         if (result.Started)
         {
@@ -115,28 +319,35 @@ public static class ScheduleEndpoints
         return reply;
     }
 
-    /// <summary>When a trigger would run next, for the editor. Request: <c>{trigger, timezone?, count?}</c> (up to 10). Reply: <c>{success, times: [{utc, local}]}</c> with <c>local</c>
-    /// in the trigger's time zone, or the reason it is not allowed.</summary>
+    /// <summary>Legacy <c>{trigger, timezone?, count?}</c> previews include local and UTC times. A task preview takes
+    /// <c>{schedule, facts?}</c> and evaluates the chosen branch against sample facts only. No model or tool is called.</summary>
     public static Task<JObject> LLMAssistantPreviewSchedule(Session session, JObject rawInput)
     {
-        JObject triggerJson = rawInput["trigger"] as JObject;
-        if (triggerJson is null && rawInput["trigger"]?.Type == JTokenType.String)
-        {
-            try
-            {
-                triggerJson = JObject.Parse(rawInput["trigger"].ToString());
-            }
-            catch (Newtonsoft.Json.JsonException)
-            {
-                triggerJson = null;
-            }
-        }
         DateTime now = DateTime.UtcNow;
+        int count = int.TryParse(rawInput["count"]?.ToString(), out int requested) ? Math.Clamp(requested, 1, 10) : 5;
+        if (rawInput["schedule"] is JToken input)
+        {
+            JObject schedule = JsonInput.ReadObject(input);
+            if (schedule?["task"] is not JObject task || rawInput["facts"] is not (null or JObject))
+            {
+                return Task.FromResult(Fail("A preview needs a task and optional sample facts."));
+            }
+            (List<DateTime> upcoming, string invalid) = TaskRules.Preview(schedule, now, count);
+            if (invalid is not null)
+            {
+                return Task.FromResult(Fail(invalid));
+            }
+            (int branch, JArray actions, string failure) = TaskRules.Select(task, rawInput["facts"] as JObject ?? []);
+            return Task.FromResult(failure is not null ? Fail(failure) : new JObject
+            {
+                ["success"] = true, ["times"] = new JArray(upcoming.Select(t => t.ToString("o"))), ["branch"] = branch, ["actions"] = actions,
+            });
+        }
+        JObject triggerJson = JsonInput.ReadObject(rawInput["trigger"]);
         if (!ScheduleTrigger.TryFromJson(triggerJson, rawInput["timezone"]?.ToString(), now, out ScheduleTrigger trigger, out string error))
         {
             return Task.FromResult(Fail(error));
         }
-        int count = rawInput["count"]?.Type == JTokenType.Integer ? Math.Clamp(rawInput["count"].Value<int>(), 1, 10) : 5;
         JArray times = [.. trigger.Preview(now, count).Select(t => new JObject
         {
             ["utc"] = t.ToString("o"),

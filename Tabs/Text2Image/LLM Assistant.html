@@ -18,6 +18,10 @@
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
             </button>
         </div>
+        <button type="button" class="llma-task-link" id="llma-tasks-btn" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 3"/></svg>
+            <span class="translate">Tasks</span><span id="llma-task-alerts" class="badge text-bg-warning ms-auto" aria-live="polite"></span>
+        </button>
         <!-- Bulk action bar — shown only while select mode is on and at least one chat is checked. -->
         <div class="llma-bulk-bar" id="llma-bulk-bar" style="display:none;" aria-live="polite">
             <input type="checkbox" class="llma-bulk-all" id="llma-bulk-all" aria-label="Select all chats">
@@ -380,7 +384,7 @@
                 <button class="nav-link llma-modal-tab translate" data-tab="mcp" role="tab" aria-selected="false">MCP Servers</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="skills" role="tab" aria-selected="false">Skills</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="prompt-styles" role="tab" aria-selected="false">Prompt styles</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="schedules" role="tab" aria-selected="false">Schedules</button>
+                <button class="nav-link llma-modal-tab translate" data-tab="schedules" role="tab" aria-selected="false">Tasks</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="knowledge" role="tab" aria-selected="false">Knowledge</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="memory" role="tab" aria-selected="false">Memory</button>
                 <button class="nav-link llma-modal-tab translate" data-tab="usage" role="tab" aria-selected="false">Usage</button>
@@ -661,10 +665,35 @@
                     <div id="llma-styles-editor" style="display:none;"></div>
                 </div>
 
-                <!-- Schedules: prompts that run later, on a timetable, as sessions (schedules.js; the editor is built from core's input helpers) -->
-                <div class="llma-modal-panel" id="llma-settings-schedules" style="display:none;">
-                    <div id="llma-schedules-list"></div>
-                    <button type="button" class="basic-button translate" id="llma-schedules-add">+ Add Schedule</button>
+                <!-- Tasks and legacy schedules use the same store and controls. -->
+                <div class="llma-modal-panel llma-tasks" id="llma-settings-schedules" style="display:none;">
+                    <div id="llma-task-browser">
+                        <div class="llma-task-row mb-3" id="llma-task-controls" hidden>
+                            <button type="button" class="basic-button btn-primary translate" id="llma-schedules-add">+ New task</button>
+                            <select id="llma-task-template" class="form-select form-select-sm" aria-label="New task from template">
+                                <option class="translate" value="">Use template…</option>
+                                <option class="translate" value="code">Review workspace changes</option>
+                                <option class="translate" value="scene">Continue a quiet scene</option>
+                                <option class="translate" value="batch">Announce image batches</option>
+                                <option class="translate" value="daily">Daily briefing</option>
+                            </select>
+                            <select id="llma-task-filter" class="form-select form-select-sm ms-auto" aria-label="Show tasks">
+                                <option class="translate" value="all">All tasks</option>
+                                <option class="translate" value="active">Active</option>
+                                <option class="translate" value="paused">Off</option>
+                                <option class="translate" value="approval">Needs approval</option>
+                                <option class="translate" value="history">Run history</option>
+                            </select>
+                            <button type="button" class="basic-button translate" id="llma-task-refresh">Refresh</button>
+                            <button type="button" class="basic-button" id="llma-task-pause"></button>
+                        </div>
+                        <div id="llma-task-paused" class="alert alert-warning translate" hidden>Automatic tasks are paused.</div>
+                        <div id="llma-schedules-list"></div>
+                        <label class="llma-task-row mt-3 small" id="llma-task-auto-label" hidden>
+                            <input id="llma-task-auto" type="checkbox" class="form-check-input m-0">
+                            <span class="translate">Allow immediate task activation in Auto mode. Otherwise chat asks first. Documents and tool results may still require approval.</span>
+                        </label>
+                    </div>
                     <div id="llma-schedules-editor" style="display:none;"></div>
                 </div>
 

@@ -1551,6 +1551,9 @@ function llmaOpenSettings() {
     if (document.getElementById('llma-settings-usage').style.display != 'none') {
         llmaUsageSettings.load();
     }
+    if (document.getElementById('llma-settings-schedules').style.display != 'none') {
+        llmaSchedulesSettings.load();
+    }
     if (document.getElementById('llma-settings-models').style.display != 'none') {
         llmaContextProfiles.load();
     }

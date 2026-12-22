@@ -37,7 +37,7 @@ It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# 
 - [Skills and commands](#skills-and-commands)
 - [Prompt styles](#prompt-styles)
 - [Sessions](#sessions)
-- [Schedules](#schedules)
+- [Tasks and schedules](#schedules)
 - [Knowledge library](#knowledge)
 - [Setup check and headless turns](#headless)
 - [Built-in tools](#built-in-tools)
@@ -586,7 +586,11 @@ A **session** is a chat the assistant starts and directs: it works on one job in
 
 ---
 
-## Schedules <a id="schedules"></a>
+## Tasks and schedules <a id="schedules"></a>
+
+Open **Tasks** in the sidebar or **Settings > Tasks** to create timers, build conditional rules, review activity and manage approvals. For example, ask an assistant with `task_create` to check a workspace every 30 minutes and activate the task. You can approve activation directly in chat. The [Tasks guide](docs/Tasks.md) covers setup, templates, linked conversations, state, events, spending limits and the authenticated API.
+
+### Existing schedules
 
 A **schedule** runs a prompt later, or again and again, in the background, with no one watching. Each run is a [session](#sessions) under a chat of the schedule's own (named `Schedule: <name>`, with a `schedule` badge in the chat list), so a run has everything a session has: the per-user limit and queue, approvals that wait for you, a report, a status dot and a Stop button. Manage them in `Settings > Schedules`: a switch per schedule, **Run now**, **Open** (the chat its runs are listed under), Edit and Delete, and an editor that can show the next few run times before you save.
 
@@ -597,7 +601,7 @@ A **schedule** runs a prompt later, or again and again, in the background, with 
 - **The assistant can make them, but they start off.** With `schedule_create`, `schedule_list` and `schedule_cancel` (off until you switch them on: the permission `llm_tool_schedules`, the tools on the Tools tab, and the assistant's list), the assistant can make a schedule, list and cancel the ones its chat made. What it makes is always saved **switched off**: it is listed in the tab with a "From the assistant" badge, and does nothing until you turn it on. A recurring job that runs with no one watching is not something a model should be able to start on its own, least of all one that read a hostile web page. Its tools are no more than the chat's, and its approval mode no looser than the chat's. It sees only the schedules its own chat made, not yours.
 - **Limits.** 20 schedules per user; a prompt of up to 20,000 characters. The permission `llm_schedules` (POWERUSERS) is needed for the tab and its routes.
 - **How it runs.** A loop started with the extension looks every 10 seconds at the users that have schedules (kept in a short list in the shared user's data, so it finds them after a restart with nobody logged in) and starts what is due. The next time is saved before the run starts, so a run that takes the server down is not started a second time. Runs are made under one background session per user, opened with `Program.Sessions.CreateSession`, and users are found with `Program.Sessions.GetUser(id, makeNew: false)`.
-- **Not included:** triggers from outside (a webhook), a schedule that runs a chat's own conversation rather than a fresh prompt, and notifying you when a run finishes beyond the chat list.
+- **Upgrading a schedule.** Choose **Advanced** in the editor to add event triggers, a linked conversation, notifications or other actions. Existing timers keep their original behavior until you change them.
 
 ---
 
@@ -934,7 +938,7 @@ These permissions are all under the **LLMAssistant** group in `Server > Users`. 
 | `llm_tool_mcp` | **POWERUSERS** | Calling the tools MCP servers offer |
 | `llm_tool_skills` | POWERUSERS | The `skill` tool: letting the model load skills |
 | `llm_tool_sessions` | POWERUSERS | The `session_*` tools: letting the model start sessions (chats that run in the background) and direct them |
-| `llm_schedules` | POWERUSERS | The Schedules tab and its routes: prompts that run later, on a timetable, as sessions |
+| `llm_schedules` | POWERUSERS | The Tasks manager and its routes for schedules, conditional actions and background sessions |
 | `llm_knowledge` | POWERUSERS | The Knowledge tab and its routes: the user's documents, searched by words and (with an embedding model) by meaning |
 | `llm_tool_knowledge` | POWERUSERS | The `search_knowledge` tool: letting the model search the user's own documents |
 | `llm_tool_schedules` | POWERUSERS | The `schedule_*` tools: letting the model make (switched off), list and cancel schedules |

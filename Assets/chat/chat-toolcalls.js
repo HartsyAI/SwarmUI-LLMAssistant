@@ -617,6 +617,14 @@
 
         // Tool-specific previews
         const name = toolResult.name || '';
+        if (success && result.id && ['schedule_create', 'task_create', 'task_update', 'task_get', 'task_pause', 'task_resume'].includes(name)) {
+            let group = callBubble?.closest('.llma-tool-group');
+            if (group) {
+                let previous = [...bubble.querySelectorAll('.llma-task-card')].find(card => card.dataset.callId == toolResult.id);
+                previous?.remove();
+                llmaInsertToolExtra(group, llmaSchedulesSettings.card(result, toolResult.id));
+            }
+        }
         if (success && name === 'generate_image' && result.imageUrl) {
             // The image itself shows as an inline preview card under the activity line, so it stays
             // visible while the group is collapsed; the step keeps just the prompt.

@@ -65,6 +65,7 @@ public static class SessionManager
         }
         // Making schedules is for the chats the user opened: a session (and so a scheduled run) never has the schedule tools, or a run could make more runs.
         allowed.ExceptWith(ToolConstants.ScheduleIds);
+        allowed.ExceptWith(ToolConstants.TaskIds);
         return [.. allowed.Order(StringComparer.Ordinal)];
     }
 
@@ -126,6 +127,11 @@ public static class SessionManager
             return (null, $"There is no assistant '{assistantId}'.");
         }
         HashSet<string> parentTools = EffectiveToolIds(user, parent);
+        // A scheduled run is always a leaf, even if sessions may normally launch their own sessions.
+        if (parent[Schedules.ScheduleFields.HostMarker] is not null)
+        {
+            parentTools.ExceptWith(ToolConstants.SessionIds);
+        }
         string[] toolIds = NarrowToolIds(parentTools, assistantId is null ? null : EffectiveToolIds(user, parent, assistantId), request.ToolIds, depth >= limits.MaxDepth);
         string approval = ApprovalPolicy.Stricter(parent["approvalMode"]?.ToString(), string.IsNullOrWhiteSpace(request.ApprovalMode) ? parent["approvalMode"]?.ToString() : request.ApprovalMode);
         string title = CleanTitle(request.Title);
@@ -306,6 +312,7 @@ public static class SessionManager
         if (finished is not null && IsSession(finished) && status is SessionStatuses.Done or SessionStatuses.Failed or SessionStatuses.Interrupted)
         {
             AddNotice(user, finished[SessionFields.Parent].ToString(), finished);
+            Schedules.TaskEvents.AfterSession(user, finished);
         }
     }
 

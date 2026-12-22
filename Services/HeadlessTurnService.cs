@@ -167,7 +167,7 @@ public static class HeadlessTurnService
     }
 
     /// <summary>A copy of the chat with the message added as the next user message, as it would be when the real turn runs. Nothing is saved, and the chat itself is not touched.</summary>
-    public static JObject WithPendingMessage(JObject thread, string message, JArray documents = null)
+    public static JObject WithPendingMessage(JObject thread, string message, JArray documents = null, string kind = null)
     {
         JObject copy = (JObject)thread.DeepClone();
         ThreadStorageService.EnsureTreeShape(copy);
@@ -175,6 +175,10 @@ public static class HeadlessTurnService
         string leaf = copy["activeLeafId"]?.ToString();
         string id = "pending-" + Guid.NewGuid().ToString("N");
         JObject pending = new() { ["id"] = id, ["role"] = Roles.User, ["content"] = message, ["parentId"] = string.IsNullOrEmpty(leaf) ? JValue.CreateNull() : new JValue(leaf) };
+        if (kind is not null)
+        {
+            pending["kind"] = kind;
+        }
         if (documents is not null)
         {
             pending[ChatDocuments.Field] = documents.DeepClone();

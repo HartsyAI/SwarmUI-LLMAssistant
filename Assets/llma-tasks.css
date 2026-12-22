@@ -1,0 +1,57 @@
+/* Tasks share the settings modal, controls and theme with the rest of the extension. */
+.llma-task-link, .llma-task-card, .llma-task-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-wrap: anywhere;
+}
+.llma-task-link {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--light-border);
+    padding: 9px 13px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+}
+.llma-task-link:hover { background: var(--background-soft); }
+.llma-task-card {
+    margin: 10px 0;
+    border: 1px solid var(--border-color);
+    background: var(--background-soft);
+    color: var(--text);
+    border-radius: 14px;
+    padding: 12px 16px;
+}
+.llma-task-card svg { flex-shrink: 0; color: var(--text-soft); }
+.llma-task-card .small, .llma-tasks .small, .llma-tasks .text-muted { color: var(--text-soft) !important; }
+.llma-tasks .list-group-item { color: var(--text); border-color: var(--light-border); }
+.llma-tasks .input-group { width: 100%; max-width: none; }
+.llma-tasks .llma-schedule-text { min-width: 0; flex: 1 1 240px; }
+.llma-tasks .badge { max-width: 100%; white-space: normal; text-align: left; }
+.llma-task-history { font-size: 13px; overflow-wrap: anywhere; }
+.llma-task-history pre { white-space: pre-wrap; color: var(--text); }
+.llma-task-row { flex-wrap: wrap; }
+.llma-task-row > .form-select, .llma-task-row > .form-control { width: auto; max-width: 100%; }
+.llma-task-section {
+    padding: 12px;
+    border: 1px solid var(--light-border);
+    border-radius: 9px;
+    margin: 12px 0;
+    background: var(--background-panel-subtle);
+}
+.llma-task-section .llma-task-row { align-items: end; margin-top: 9px; }
+.llma-task-section label { font-size: 12px; flex: 1 1 150px; min-width: 0; }
+.llma-task-section label:has(textarea) { flex-basis: 285px; }
+.llma-task-section .form-control, .llma-task-section .form-select { margin-top: 4px; width: 100%; }
+.llma-task-section summary, .llma-task-history summary { cursor: pointer; }
+.llma-task-branch { background: var(--background); margin-top: 12px; padding: 3px 10px 10px; border-radius: 8px; }
+.llma-task-condition { border-inline-start: 2px solid var(--emphasis); padding-inline-start: 8px; }
+.llma-task-row .basic-button { max-width: 100%; white-space: normal; }
+.llma-task-row > span { flex: 1 1 180px; }
+@media (max-width: 560px) {
+    .llma-task-section { padding: 8px; }
+    .llma-task-condition { padding-inline-start: 4px; }
+    .llma-task-card { padding: 10px; }
+    .llma-task-row .basic-button { min-height: 40px; }
+}

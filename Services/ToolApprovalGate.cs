@@ -53,10 +53,17 @@ public sealed class ToolApprovalGate(string mode, string owner, string threadId,
     /// <summary>The mode this turn runs in.</summary>
     public string Mode { get; } = ApprovalPolicy.Normalize(mode);
 
+    /// <summary>Whether an earlier tool in this turn could have returned untrusted content to the model.</summary>
+    public bool HasPriorCall { get; private set; }
+
+    /// <summary>Only regular chat turns may use a standing grant to start a task. Headless and comparison turns cannot.</summary>
+    public bool InteractiveChat => sink is ChatWsSink { StreamsToolOutput: true };
+
     /// <summary>Checks one call; <paramref name="forceAsk"/> asks the user even when the mode would allow it. Returns null when it may run, or the result to give the model instead when it may not. Waits while the user
     /// decides. A Stop or closed tab while waiting cancels the wait (<see cref="OperationCanceledException"/>).</summary>
     public async Task<JObject> CheckAsync(string toolId, ToolRisk risk, JObject args, string callId, CancellationToken ct, bool forceAsk = false)
     {
+        HasPriorCall = true;
         bool allowedForChat = !string.IsNullOrEmpty(threadId) && _grants.Has(owner, threadId, toolId);
         ApprovalDecision decision = ApprovalPolicy.Decide(Mode, risk, allowedForChat);
         // A hook can insist the user is asked even when the mode (or an earlier "allow for this chat") would let the call through.

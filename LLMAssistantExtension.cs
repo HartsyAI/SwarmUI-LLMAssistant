@@ -55,6 +55,7 @@ public class LLMAssistantExtension : Extension
         // The composer's prompt rewrite switch and preview (needs prompt-styles.js for how a result is shown).
         ScriptFiles.Add("Assets/rewrite-controls.js");
         // The Schedules tab of the settings dialog (needs sessions.js for the status dots).
+        ScriptFiles.Add("Assets/task-editor.js");
         ScriptFiles.Add("Assets/schedules.js");
         // The Knowledge tab of the settings dialog: the user's documents, and the embedding model.
         ScriptFiles.Add("Assets/knowledge.js");
@@ -101,6 +102,7 @@ public class LLMAssistantExtension : Extension
         StyleSheetFiles.Add("Assets/llma-chat.css");
         StyleSheetFiles.Add("Assets/llma-panel.css");
         StyleSheetFiles.Add("Assets/llma-settings.css");
+        StyleSheetFiles.Add("Assets/llma-tasks.css");
         StyleSheetFiles.Add("Assets/llma-common.css");
         StyleSheetFiles.Add("Assets/llma-tools.css");
         StyleSheetFiles.Add("Assets/llma-assets.css");
@@ -164,6 +166,7 @@ public class LLMAssistantExtension : Extension
         OrphanedFileGC.Start();
         // Runs schedules on time (nothing happens until a user has one).
         Services.Schedules.ScheduleService.Start();
+        T2IEngine.PostBatchEvent += Services.Schedules.TaskEvents.AfterBatch;
         // Ends PDF workers and starts no more as soon as a shutdown begins, before core stops the web server: a worker ended by the shutdown is then not taken for a file that failed.
         Program.PreShutdownEvent += Services.Documents.PdfWorkerHost.Shared.Shutdown;
         Logs.Info("[LLMAssistant] Initialized.");
@@ -216,6 +219,10 @@ public class LLMAssistantExtension : Extension
         ToolRegistryService.RegisterHandler(new ScheduleCreateTool());
         ToolRegistryService.RegisterHandler(new ScheduleListTool());
         ToolRegistryService.RegisterHandler(new ScheduleCancelTool());
+        foreach (string taskId in ToolConstants.TaskIds)
+        {
+            ToolRegistryService.RegisterHandler(new AssistantTaskTool(taskId));
+        }
         // MCP: one handler for every tool an MCP server offers, and the source that lists them. The servers connect in the background, so a slow
         // or broken one never holds up start-up; its tools appear once it is ready.
         ToolRegistryService.RegisterHandler(new McpToolHandler());
@@ -240,6 +247,7 @@ public class LLMAssistantExtension : Extension
 
     public override void OnShutdown()
     {
+        T2IEngine.PostBatchEvent -= Services.Schedules.TaskEvents.AfterBatch;
         McpServerManager.Instance.DisposeAll();
         CoreBridge.Shutdown();
     }

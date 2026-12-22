@@ -876,7 +876,7 @@ async function llmaSwitchThread(threadId) {
 // Re-fetches the active thread from the server and re-renders the message history.
 // Used to recover after a server-side mutation (eg edit/delete message) fails or returns
 // an authoritative thread state we should adopt.
-async function llmaReloadActiveThread() {
+async function llmaReloadActiveThread(canAdopt = null) {
     const threadId = LLMAState.activeThreadId;
     if (!threadId) return;
     let thread = null;
@@ -890,6 +890,10 @@ async function llmaReloadActiveThread() {
     } catch { /* fall through */ }
     // Another chat may have been opened while this one was read: its screen is not drawn over.
     if (!thread || LLMAState.activeThreadId !== threadId) return;
+    // An unsolicited task reply must not interrupt an edit, a newer branch or a generation begun during the read.
+    if (canAdopt && !canAdopt(thread)) {
+        return;
+    }
     llmaIngestThread(thread); // sets allNodes / activeLeafId / messages (active path)
     llmaContext.activeCompaction = compaction;
     LLMAState.activeThreadToolsEnabled = typeof thread.toolsEnabled === 'boolean' ? thread.toolsEnabled : null;
