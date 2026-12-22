@@ -143,6 +143,7 @@ test('a wide window picks the model in the top bar, and has no second picker by 
 });
 
 test('a narrow window picks the model from the chip, whose list opens beside it', async ({ llm }) => {
+    await expect(llm.locator('#llma-model-select')).toHaveValue('mock-model');
     for (let size of [{ width: 390, height: 844 }, { width: 1000, height: 900 }]) {
         await llm.setViewportSize(size);
         let chip = llm.locator('#llma-model-chip');
@@ -247,6 +248,7 @@ test('being asked to pick a model flashes the picker that shows', async ({ llm }
 // ---- compare ----
 
 test('Stop in compare leaves a finished lane as drawn', async ({ llm }) => {
+    await expect(llm.locator('#llma-model-select')).toHaveValue('mock-model');
     let file = 'Here.\n\n```python\n' + Array.from({ length: 20 }, (_, i) => `print(${i})`).join('\n') + '\n```\n';
     let slow = Array.from({ length: 200 }, (_, i) => `word${i}`).join(' ');
     await setScenarios([{ match: 'one file', model: 'mock-model-b', rounds: [{ text: slow, chunkDelayMs: 200 }] }, { match: 'one file', rounds: [{ text: file }] }]);
