@@ -1517,7 +1517,19 @@ function llmaSetupSettingsModal() {
     });
     document.getElementById('llma-asst-extends')?.addEventListener('change', llmaRefreshPromptAddendumBox);
     document.getElementById('llma-asst-extends')?.addEventListener('change', llmaRefreshAutoEnhanceHint);
+    document.getElementById('llma-asst-extends')?.addEventListener('change', llmaRefreshRoleplayBox);
     document.getElementById('llma-asst-memory-extraction')?.addEventListener('change', () => { LLMAState._editingMemoryExtractionTouched = true; });
+    document.getElementById('llma-asst-roleplay')?.addEventListener('change', () => {
+        LLMAState._editingRoleplayTouched = true;
+        LLMAState._editingRoleplayClear = false;
+        llmaRefreshRoleplayBox();
+    });
+    document.getElementById('llma-asst-roleplay-inherit')?.addEventListener('click', () => {
+        LLMAState._editingRoleplayOwn = false;
+        LLMAState._editingRoleplayTouched = false;
+        LLMAState._editingRoleplayClear = true;
+        llmaRefreshRoleplayBox();
+    });
     document.getElementById('llma-memory-toggle-btn')?.addEventListener('click', llmaToggleThreadMemory);
     document.getElementById('llma-memory-pause-btn')?.addEventListener('click', llmaToggleMemoryPause);
     document.getElementById('llma-asst-tools-enabled')?.addEventListener('change', (e) => {
@@ -1954,6 +1966,16 @@ function llmaShowAssistantEditor(assistant) {
         memoryExtractionBox.checked = LLMAState._editingMemoryExtractionOwn ? assistant.memoryExtraction : assistant?._effectiveMemoryExtraction !== false;
     }
 
+    LLMAState._editingRoleplayOwn = typeof assistant?.roleplay === 'boolean';
+    LLMAState._editingRoleplayTouched = false;
+    LLMAState._editingRoleplayClear = false;
+    const roleplayBox = document.getElementById('llma-asst-roleplay');
+    if (roleplayBox) {
+        roleplayBox.checked = LLMAState._editingRoleplayOwn ? assistant.roleplay : assistant?._effectiveRoleplay === true;
+    }
+
+    llmaRefreshRoleplayBox();
+
     // Master tool-calling switch (separate from which tools are checked below — this is whether ANY
     // tool system prompt is injected at all). Defaults to on for new/unset assistants.
     const toolsEnabledBox = document.getElementById('llma-asst-tools-enabled');
@@ -2017,6 +2039,18 @@ function llmaRefreshPromptAddendumBox() {
     if (hint) hint.textContent = parent ? `${translate('Inherited from')} ${parent.name}: ${inherited ? translate('on') : translate('off')}` : '';
 }
 
+// Keep inherited roleplay mode in step with the selected parent until the user sets an override.
+function llmaRefreshRoleplayBox() {
+    const box = document.getElementById('llma-asst-roleplay');
+    if (!box) return;
+    const inherit = document.getElementById('llma-asst-roleplay-inherit');
+    const override = LLMAState._editingRoleplayOwn || LLMAState._editingRoleplayTouched;
+    if (inherit) inherit.hidden = !override;
+    if (override) return;
+    const parent = LLMAState.assistants.find(a => a.id === (document.getElementById('llma-asst-extends')?.value || ''));
+    box.checked = parent?._effectiveRoleplay === true;
+}
+
 // Says what the parent assistant's auto-enhance switch is when this assistant is left on "Default".
 function llmaRefreshAutoEnhanceHint() {
     const select = document.getElementById('llma-asst-auto-enhance');
@@ -2077,6 +2111,11 @@ async function llmaSaveAssistantFromEditor() {
     }
     if (LLMAState._editingMemoryExtractionOwn || LLMAState._editingMemoryExtractionTouched) {
         assistant.memoryExtraction = document.getElementById('llma-asst-memory-extraction')?.checked !== false;
+    }
+    if (LLMAState._editingRoleplayOwn || LLMAState._editingRoleplayTouched) {
+        assistant.roleplay = document.getElementById('llma-asst-roleplay')?.checked === true;
+    } else if (LLMAState._editingRoleplayClear) {
+        assistant.roleplay = null;
     }
     // null clears this assistant's own switch (an omitted field would leave the saved one in place).
     const autoEnhance = document.getElementById('llma-asst-auto-enhance')?.value;

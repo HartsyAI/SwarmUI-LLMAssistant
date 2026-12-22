@@ -355,6 +355,11 @@ public static class CompactionPlanner
         + "Then, on its own last line, write " + WorkingMemory.UpdateMarker + " followed by one JSON object with the keys goal (a string: the user's overall goal, or empty to keep the current one), "
         + "and constraints, decisions, errors and preferences (arrays of short strings) for what the rest of the work must still remember. Write {} when there is nothing to add.";
 
+    /// <summary>Return the continuity guidance for a roleplay summary while keeping the standard headings and memory-update contract.</summary>
+    public static string SummaryPrompt(bool roleplay) => roleplay
+        ? SummarizerSystemPrompt + " For a roleplay, use these headings to preserve scene continuity: identify characters, their relationships and locations; track possessions and whether they changed hands; record confirmed events and unresolved questions. Label character claims, theories and disputed details as such, not established fact. Preserve the user character's choices and boundaries without inventing their thoughts, speech or actions."
+        : SummarizerSystemPrompt;
+
     /// <summary>The text cut to <paramref name="max"/> characters, with a marker when something was dropped.</summary>
     private static string Clip(string text, int max) => text.Length <= max ? text : text[..max] + " …[cut]";
 }
