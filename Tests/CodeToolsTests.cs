@@ -415,7 +415,7 @@ public sealed class CodeToolsTests : IDisposable
         Assert.Contains("..", Failed(await CodeBashTool.Run(_workspace, Args(("command", list), ("workingDirectory", "../outside")), CancellationToken.None)));
         Assert.Contains("does not exist", Failed(await CodeBashTool.Run(_workspace, Args(("command", list), ("workingDirectory", "nope")), CancellationToken.None)));
 
-        string sleeper = OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1" : "sleep 30";
+        string sleeper = OperatingSystem.IsWindows() ? "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 30" : "sleep 30";
         DateTime start = DateTime.UtcNow;
         JObject stopped = await CodeBashTool.Run(_workspace, Args(("command", sleeper), ("timeoutSeconds", 1)), CancellationToken.None);
         Assert.True(stopped.Value<bool>("timedOut"));

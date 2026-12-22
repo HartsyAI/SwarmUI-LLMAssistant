@@ -11,8 +11,10 @@ public class ProcessRunnerTests
 {
     private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
-    /// <summary>A program that does not return for a while: the shell's own pause.</summary>
-    private static (string File, string[] Args) Sleeper(int seconds) => IsWindows ? ("ping", ["-n", $"{seconds + 1}", "127.0.0.1"]) : ("sleep", [$"{seconds}"]);
+    /// <summary>Wait without reading stdin or depending on network permissions.</summary>
+    private static (string File, string[] Args) Sleeper(int seconds) => IsWindows
+        ? ("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", $"Start-Sleep -Seconds {seconds}"])
+        : ("sleep", [$"{seconds}"]);
 
     [Fact]
     public async Task ItPassesTextOnStandardInputAndReadsStandardOutput()
