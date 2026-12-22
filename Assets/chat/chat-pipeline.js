@@ -332,33 +332,9 @@
         const bubble = document.querySelector(`[data-msg-id="${assistantMsgId}"] .llma-msg-bubble`);
         const startTime = performance.now();
         let firstChunk = true;
-        let selected = LLMAState.availableModels?.find(model => model.id == payload.model);
-        llmaShowLoadStatusInBubble(bubble, selected?.is_loaded === false ? translate('Loading model') : translate('Processing prompt'));
-        // Some local engines only report placement through the model list. Stop polling once the stream moves on.
-        let waitingForLoad = selected?.is_loaded === false;
-        let checkPlacement = async () => {
-            if (!waitingForLoad || !bubble?.isConnected || LLMAState._streamingMsgId != assistantMsgId) {
-                return;
-            }
-            try {
-                let result = await llmaRequest('LLMAssistantGetModels', {});
-                if (waitingForLoad && result?.models?.some(model => model.id == selected.id && model.backend_id == selected.backend_id && model.is_loaded)) {
-                    waitingForLoad = false;
-                    llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
-                    return;
-                }
-            }
-            catch {
-                // A failed status lookup must never affect the generation.
-                return;
-            }
-            if (waitingForLoad) {
-                setTimeout(checkPlacement, 5000);
-            }
-        };
-        if (waitingForLoad) {
-            setTimeout(checkPlacement, 3000);
-        }
+        // The model list is a snapshot and may be stale after a load, unload, or switch.
+        // Only a backend status event can tell us that this request is loading a model.
+        llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
         // Every chunk of the reply across tool iterations (the renderer's own text restarts at each one).
         let streamedRaw = '';
         // Text content containers per iteration; tool call/result bubbles sit between them. Owns the
@@ -373,9 +349,6 @@
         try {
             LLMAState._activeSocket = makeWSRequest(wsEndpoint, payload, data => {
                 takenUp(data);
-                if (data.status || data.chunk || data.tool_call || data.done) {
-                    waitingForLoad = false;
-                }
                 // Before the reply starts, a long chat may be summarized (compacting / compaction / compactionFailed).
                 if (llmaContext.onFrame(data)) {
                     return;
@@ -544,7 +517,6 @@
                     if (onComplete) onComplete(cleanFinal);
                 }
             }, 0, (err, data) => {
-                waitingForLoad = false;
                 // An error frame from the server and a failed socket both come here (core's helper never hands an error frame to the callback above).
                 // err is a string; pass it straight through so the humanizer can recognize it instead of collapsing to "WebSocket error".
                 // It can be the first frame of a turn the server took up.
