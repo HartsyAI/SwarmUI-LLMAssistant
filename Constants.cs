@@ -178,6 +178,13 @@ public static class ToolConstants
     /// <summary>All the schedule tool IDs (each is its own handler id).</summary>
     public static readonly string[] ScheduleIds = [ScheduleCreate, ScheduleList, ScheduleCancel];
 
+    /// <summary>Opt-in chat tools for tasks. They share the schedule tools' permissions and never run in sessions.</summary>
+    public const string TaskCreate = "task_create", TaskUpdate = "task_update", TaskList = "task_list", TaskGet = "task_get", TaskPause = "task_pause",
+        TaskResume = "task_resume", TaskRun = "task_run", TaskCancel = "task_cancel", TaskHistory = "task_history", TaskState = "task_state";
+
+    /// <summary>All task tool IDs, each its own handler ID.</summary>
+    public static readonly string[] TaskIds = [TaskCreate, TaskUpdate, TaskList, TaskGet, TaskPause, TaskResume, TaskRun, TaskCancel, TaskHistory, TaskState];
+
     /// <summary>ID of the tool that searches the user's knowledge library (documents they added). Off by default; it needs <c>llm_tool_knowledge</c> and <c>llm_knowledge</c>.</summary>
     public const string SearchKnowledge = "search_knowledge";
 

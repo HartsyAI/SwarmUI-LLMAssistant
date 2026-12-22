@@ -1,0 +1,186 @@
+import { test, expect, api, lastAssistant, mockRequests, send, setScenarios } from './fixtures';
+import type { Page } from '@playwright/test';
+
+// Exercise the authenticated browser session against a real scheduler and the scripted model.
+async function save(page: Page, task: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<string> {
+    let schedule = {
+        title: 'Task test', prompt: 'runtime-test', assistantId: 'default', model: 'mock-model', enabled: true, toolIds: [],
+        task: { mode: 'silent', triggers: [{ kind: 'manual' }], ...task }, ...extra
+    };
+    let reply = await api(page, 'LLMAssistantSaveSchedule', { schedule });
+    expect(reply.success, JSON.stringify(reply)).toBe(true);
+    return reply.id;
+}
+
+async function get(page: Page, id: string) {
+    let reply = await api(page, 'LLMAssistantGetSchedules');
+    return reply.schedules.find((s: any) => s.id === id);
+}
+
+async function run(page: Page, scheduleId: string) {
+    let reply = await api(page, 'LLMAssistantRunSchedule', { scheduleId });
+    expect(reply.started, JSON.stringify(reply)).toBe(true);
+}
+
+async function done(page: Page, id: string, count = 1) {
+    await expect.poll(async () => {
+        let task = await get(page, id);
+        return { runs: task.runCount, status: task.history?.[0]?.status, error: task.history?.[0]?.status === 'failed' ? task.history[0].reason : '' };
+    }, { timeout: 30_000 }).toEqual({ runs: count, status: 'done', error: '' });
+    return await get(page, id);
+}
+
+async function thread(page: Page, threadId: string) {
+    return (await api(page, 'LLMAssistantGetThread', { threadId })).thread;
+}
+
+test('task state controls drive ordered silent actions and the daily limit also applies to Run now', async ({ llm }) => {
+    let id = await save(llm, {
+        policy: { maxRunsPerDay: 1 },
+        branches: [
+            { when: { field: 'state.count', op: 'gte', value: 3 }, actions: [
+                { kind: 'increment', key: 'count', value: 2 }, { kind: 'set', key: 'checked', value: true }
+            ] },
+            { actions: [{ kind: 'set', key: 'wrong', value: true }] }
+        ]
+    }, { prompt: '' });
+    await llm.locator('#llma-tasks-btn').click();
+    let row = llm.locator('[data-schedule-id="' + id + '"]');
+    await row.locator('summary').click();
+    await row.getByLabel('Task state key').fill('count');
+    await row.getByLabel('Task state value').fill('3');
+    await row.getByRole('button', { name: 'Set variable' }).click();
+    await expect.poll(async () => (await get(llm, id)).state?.count).toBe(3);
+    await row.locator('.llma-schedule-run').click();
+    let saved = await done(llm, id);
+    expect(saved.state).toEqual({ count: 5, checked: true });
+    expect(saved.history[0].branch).toBe(0);
+    let repeat = await api(llm, 'LLMAssistantRunSchedule', { scheduleId: id });
+    expect(repeat.started).toBe(false);
+    expect((await get(llm, id)).state).toEqual(saved.state);
+    expect(await mockRequests()).toHaveLength(0);
+});
+
+test('a task completion event reaches only the task subscribed to that source', async ({ llm }) => {
+    let parent = await save(llm, { branches: [{ actions: [{ kind: 'set', key: 'finished', value: true }] }] });
+    let child = await save(llm, {
+        triggers: [{ kind: 'event', event: 'task', sourceId: parent }],
+        branches: [{ when: { field: 'event.kind', op: 'eq', value: 'task' }, actions: [{ kind: 'set', key: 'received', value: true }] }]
+    });
+    let unrelated = await save(llm, {
+        triggers: [{ kind: 'event', event: 'task', sourceId: 'unrelated' }],
+        branches: [{ actions: [{ kind: 'set', key: 'wrong', value: true }] }]
+    });
+    await run(llm, parent);
+    expect((await done(llm, child)).state?.received).toBe(true);
+    expect((await get(llm, parent)).runCount).toBe(1);
+    expect((await get(llm, unrelated)).runCount).toBe(0);
+});
+
+test('a task approval blocks later actions until approved once in the Tasks panel', async ({ llm }) => {
+    let id = await save(llm, { branches: [{ actions: [
+        { kind: 'approval', text: 'Continue this task?' }, { kind: 'set', key: 'approved', value: true }
+    ] }] });
+    await run(llm, id);
+    await expect.poll(async () => (await get(llm, id)).pendingAction?.id).toBeTruthy();
+    let pending = await get(llm, id);
+    expect(pending.state?.approved).toBeUndefined();
+    await llm.locator('#llma-tasks-btn').click();
+    let row = llm.locator('[data-schedule-id="' + id + '"]');
+    await expect(row).toContainText('Continue this task?');
+    await row.locator('.llma-task-approve').click();
+    expect((await done(llm, id)).state?.approved).toBe(true);
+    let replay = await api(llm, 'LLMAssistantSaveSchedule', { scheduleId: id, approvalId: pending.pendingAction.id, approve: true });
+    expect(replay.success).not.toBe(true);
+});
+
+test('a persistent task uses its dedicated chat again and retains earlier turns', async ({ llm }) => {
+    await setScenarios([{ match: 'runtime-test', rounds: [{ text: 'PERSISTED-REPLY' }] }]);
+    let id = await save(llm, { mode: 'persistent' });
+    await run(llm, id);
+    let first = await done(llm, id);
+    expect(first.lastThreadId).toBeTruthy();
+    await run(llm, id);
+    let second = await done(llm, id, 2);
+    expect(second.lastThreadId).toBe(first.lastThreadId);
+    let chat = await thread(llm, second.lastThreadId);
+    expect(chat.messages.filter((m: any) => m.content === 'PERSISTED-REPLY')).toHaveLength(2);
+    expect((await mockRequests()).some(r => r.messages.some((m: any) => m.content === 'PERSISTED-REPLY'))).toBeTruthy();
+});
+
+test('an in-character run uses the selected conversation and adds only its reply', async ({ llm }) => {
+    await setScenarios([
+        { match: 'runtime-test', rounds: [{ text: 'The lantern flickers.' }] },
+        { match: 'Walk into the inn', rounds: [{ text: 'The innkeeper smiles.' }] }
+    ]);
+    await send(llm, 'Walk into the inn');
+    await expect(lastAssistant(llm)).toContainText('The innkeeper smiles.');
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let original = await thread(llm, threadId);
+    let id = await save(llm, { mode: 'linked', threadId, inCharacter: true });
+    await run(llm, id);
+    await done(llm, id);
+    let updated = await thread(llm, threadId);
+    expect(updated.messages).toHaveLength(original.messages.length + 1);
+    expect(updated.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'The lantern flickers.', parentId: original.activeLeafId });
+    expect((await mockRequests()).some(r => {
+        let messages = JSON.stringify(r.messages);
+        return messages.includes('runtime-test') && messages.includes('The innkeeper smiles.');
+    })).toBeTruthy();
+    // A user's draft arriving while another turn is in flight must win, including at the last write.
+    await setScenarios([{ match: 'runtime-test', rounds: [{ delayMs: 2000, text: 'Obsolete response.' }] }]);
+    await run(llm, id);
+    await expect.poll(async () => (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('runtime-test')).length).toBe(2);
+    let summary = await api(llm, 'LLMAssistantGetSchedules', { summaryOnly: true, typingThreadId: threadId });
+    expect(summary.linkedThreadIds).toContain(threadId);
+    await expect.poll(async () => (await get(llm, id)).history?.[0]?.status).toBe('cancelled');
+    expect((await thread(llm, threadId)).activeLeafId).toBe(updated.activeLeafId);
+});
+
+test('an AI judgment chooses the correct branch, and malformed output never runs ELSE', async ({ llm }) => {
+    await setScenarios([
+        { match: 'LOOK-CLOSER', rounds: [{ text: 'true' }] },
+        { match: 'UNCERTAIN', rounds: [{ text: 'maybe' }] }
+    ]);
+    for (let ai of ['LOOK-CLOSER', 'UNCERTAIN']) {
+        let id = await save(llm, { mode: 'independent', branches: [
+            { when: { ai }, actions: [{ kind: 'set', key: 'decision', value: 'yes' }] },
+            { actions: [{ kind: 'set', key: 'decision', value: 'no' }] }
+        ] });
+        await run(llm, id);
+        if (ai === 'LOOK-CLOSER') {
+            expect((await done(llm, id)).state?.decision).toBe('yes');
+        }
+        else {
+            await expect.poll(async () => (await get(llm, id)).history?.[0]?.status).toBe('failed');
+            expect((await get(llm, id)).state?.decision).toBeUndefined();
+        }
+    }
+});
+
+test('a direct read-only tool action must be on the saved tool list', async ({ llm }) => {
+    let task = { mode: 'independent', triggers: [{ kind: 'manual' }], branches: [{ actions: [
+        { kind: 'tool', toolId: 'memory_read', args: {} }, { kind: 'set', key: 'afterRead', value: true }
+    ] }] };
+    let denied = await api(llm, 'LLMAssistantSaveSchedule', { schedule: { title: 'No tools', assistantId: 'default', task, toolIds: [] } });
+    expect(denied.success).not.toBe(true);
+    let id = await save(llm, task, { toolIds: ['memory_read'], approvalMode: 'plan' });
+    await run(llm, id);
+    expect((await done(llm, id)).state?.afterRead).toBe(true);
+});
+
+test('concurrent starts claim only one turn and Stop cancels it', async ({ llm }) => {
+    await setScenarios([{ match: 'runtime-test', rounds: [{ delayMs: 15_000, text: 'Should never arrive' }] }]);
+    let id = await save(llm, { mode: 'independent' });
+    let start = () => api(llm, 'LLMAssistantRunSchedule', { scheduleId: id });
+    let attempts = await Promise.all([start(), start()]);
+    expect(attempts.filter(a => a.started)).toHaveLength(1);
+    let threadId = attempts.find(a => a.started).threadId;
+    await expect.poll(async () => (await thread(llm, threadId)).sessionStatus).toBe('running');
+    let stopped = await api(llm, 'LLMAssistantStopGeneration', { threadId });
+    expect(stopped.cancelled).toBe(true);
+    await expect.poll(async () => (await thread(llm, threadId)).sessionStatus).toBe('idle');
+    expect((await get(llm, id)).runCount).toBe(1);
+    expect(JSON.stringify((await thread(llm, threadId)).messages)).not.toContain('Should never arrive');
+});

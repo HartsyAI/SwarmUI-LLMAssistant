@@ -59,6 +59,9 @@ public sealed class ToolTurnContext
 
     /// <summary>Saves the finished reply (defaults to the thread store; a turn without a thread saves nothing).</summary>
     public Action<JObject> Persist;
+
+    /// <summary>Optional task budget. Reserve before each provider round, then settle against reported usage.</summary>
+    internal Schedules.TaskBudget Budget;
 }
 
 /// <summary>What a finished turn produced: its visible text, why it ended, whether the round limit cut it, and its tool events.</summary>
@@ -185,8 +188,12 @@ public static class ToolTurnRunner
         try
         {
             requests = runsTools ? 0 : 1;
+            if (!runsTools)
+            {
+                ctx.Budget?.Reserve(input);
+            }
             IAsyncEnumerable<TextChunk> chunks = runsTools
-                ? ToolLoop.Create(MakeRoundStream(input, provider, replay, size => { requests++; roundChars = size; }), SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
+                ? ToolLoop.Create(MakeRoundStream(input, provider, replay, size => { requests++; roundChars = size; }, ctx.Budget), SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
                 : provider.StreamAsync(input, linked.Token);
             await foreach (TextChunk chunk in chunks.WithCancellation(linked.Token))
             {
@@ -253,6 +260,7 @@ public static class ToolTurnRunner
                         break;
                     case TextChunkKind.Usage when chunk.Usage is { } reported:
                         usage.Add(reported, roundChars);
+                        ctx.Budget?.Settle(usage.LastPromptTokens, usage.LastCompletionTokens);
                         // A report that arrives after a Stop is what the endpoint had counted so far.
                         reports += linked.IsCancellationRequested ? 0 : 1;
                         break;
@@ -463,7 +471,7 @@ public static class ToolTurnRunner
 
     /// <summary>One model round: the input's own messages plus whatever the loop appended, through the provider's stream.</summary>
     private static Func<TextRequest, CancellationToken, IAsyncEnumerable<TextChunk>> MakeRoundStream(ExtendedLLMInput input, ILLMProvider provider,
-        ReasoningReplay replay, Action<long> sending)
+        ReasoningReplay replay, Action<long> sending, Schedules.TaskBudget budget)
     {
         int baseCount = input.Messages.Count;
         return (request, token) =>
@@ -471,7 +479,9 @@ public static class ToolTurnRunner
             List<LLMMessage> appended = replay.Carry([.. request.Messages.Skip(baseCount).Select(LLMMessageMapping.FromAppendedTextMessage)]);
             // The round's request is the input plus what the loop appended, so its size is measured with the appended messages in it.
             sending(input.SentChars(appended));
-            return provider.StreamAsync(input.CloneForRound(appended, request.ForceToolId), token);
+            ExtendedLLMInput next = input.CloneForRound(appended, request.ForceToolId);
+            budget?.Reserve(next);
+            return provider.StreamAsync(next, token);
         };
     }
 

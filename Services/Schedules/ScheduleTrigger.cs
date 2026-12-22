@@ -109,18 +109,17 @@ public sealed class ScheduleTrigger
         switch (result.Kind)
         {
             case Every:
-                if (json["everyMinutes"]?.Type != JTokenType.Integer)
+                if (json["everyMinutes"]?.Type != JTokenType.Integer || !int.TryParse(json["everyMinutes"].ToString(), out int minutes))
                 {
                     error = "'Every' needs a number of minutes.";
                     return false;
                 }
-                long minutes = json["everyMinutes"].Value<long>();
                 if (minutes < ScheduleLimits.MinIntervalMinutes || minutes > ScheduleLimits.MaxEveryMinutes)
                 {
                     error = $"'Every' must be from {ScheduleLimits.MinIntervalMinutes} minutes to {ScheduleLimits.MaxEveryMinutes} minutes (30 days).";
                     return false;
                 }
-                result.EveryMinutes = (int)minutes;
+                result.EveryMinutes = minutes;
                 break;
             case Cron:
                 if (!CronExpression.TryParse(json["cron"]?.ToString(), out CronExpression cron, out error))

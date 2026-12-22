@@ -34,6 +34,11 @@ public static class ScheduleService
     /// <summary>The session each user's runs are made under, kept so every run does not open (and leak) another.</summary>
     private static readonly ConcurrentDictionary<string, Session> RunSessions = new();
 
+    /// <summary>One start per user and schedule, including simultaneous manual, timer and event requests.</summary>
+    private static readonly ConcurrentDictionary<(string, string), byte> Starting = new();
+
+    internal static bool IsRunSession(Session session) => RunSessions.TryGetValue(session.User.UserID, out Session current) && current.ID == session.ID;
+
     /// <summary>Whether the loop has been started.</summary>
     public static bool IsRunning => Volatile.Read(ref _started) != 0;
 
@@ -103,7 +108,14 @@ public static class ScheduleService
     public static async Task<int> TickUserAsync(User user, DateTime nowUtc)
     {
         int started = 0;
-        foreach (JObject schedule in ScheduleStore.List(user).OfType<JObject>().ToList())
+        JArray list = ScheduleStore.List(user);
+        TaskEvents.Subscribe(user, list);
+        TaskRuntime.Reconcile(user, list);
+        if (ScheduleStore.Options(user).Value<bool>("paused") || !user.HasPermission(LLMAssistantAPI.PermSchedules))
+        {
+            return 0;
+        }
+        foreach (JObject schedule in list.OfType<JObject>())
         {
             ScheduleDecision decision = ScheduleRules.Decide(schedule, nowUtc);
             if (decision == ScheduleDecision.NotDue)
@@ -111,33 +123,100 @@ public static class ScheduleService
                 continue;
             }
             string id = schedule[ScheduleFields.Id].ToString();
-            MarkIfCreatorHasDocuments(user, schedule);
-            // Move on before running: the next time is saved first, so this one is not repeated whatever happens to the run.
-            ScheduleStore.Mutate(user, id, s =>
-            {
-                ScheduleRules.Advance(s, nowUtc);
-                return true;
-            });
-            if (decision == ScheduleDecision.Missed)
-            {
-                RecordSkip(user, id, "It was due while the server was down or busy, longer ago than a missed run is made up.", nowUtc);
-                continue;
-            }
-            if ((await RunAsync(user, id, nowUtc)).Started)
+            if ((await StartOccurrence(user, id, nowUtc, new JObject { ["kind"] = "time" })).Started)
             {
                 started++;
             }
         }
+        await TaskEvents.DispatchAsync(user, list, nowUtc);
         return started;
     }
 
     /// <summary>Starts a run of a schedule now, whatever the time (the Run now button). It does not change when the schedule runs next.</summary>
-    public static Task<ScheduleRunResult> RunNowAsync(User user, string scheduleId) => RunAsync(user, scheduleId, DateTime.UtcNow);
+    public static Task<ScheduleRunResult> RunNowAsync(User user, string scheduleId, JObject expected = null) =>
+        StartOccurrence(user, scheduleId, DateTime.UtcNow, new JObject { ["kind"] = "manual" }, expected);
+
+    internal static async Task<ScheduleRunResult> StartOccurrence(User user, string scheduleId, DateTime nowUtc, JObject signal, JObject expected = null)
+    {
+        if (!Starting.TryAdd((user.UserID, scheduleId), 0))
+        {
+            return new(false, null, null, "The previous run is still working.");
+        }
+        try
+        {
+            if (ScheduleStore.Options(user).Value<bool>("paused"))
+            {
+                return new(false, null, null, "All tasks are paused.");
+            }
+            string kind = signal.Value<string>("kind");
+            bool claimed = false;
+            ScheduleDecision decision = ScheduleDecision.Run;
+            JObject schedule = ScheduleStore.Mutate(user, scheduleId, s =>
+            {
+                if (expected is not null && !JToken.DeepEquals(s, expected) || kind != "manual" && !s.Value<bool>("enabled"))
+                {
+                    return false;
+                }
+                if (kind == "time")
+                {
+                    decision = ScheduleRules.Decide(s, nowUtc);
+                    if (decision == ScheduleDecision.NotDue)
+                    {
+                        return false;
+                    }
+                    ScheduleRules.Advance(s, nowUtc);
+                }
+                else if (kind == "deferred")
+                {
+                    if (!JToken.DeepEquals(s["deferUntil"], signal["due"]) || s["deferUntil"] is null)
+                    {
+                        return false;
+                    }
+                    s.Remove("deferUntil");
+                    s.Remove("deferPath");
+                }
+                else if (kind == "idle")
+                {
+                    string key = signal.Value<string>("key");
+                    s["idleLeaves"] ??= new JObject();
+                    if (s["idleLeaves"][key]?.ToString() == signal.Value<string>("leaf"))
+                    {
+                        return false;
+                    }
+                    s["idleLeaves"][key] = signal["leaf"];
+                }
+                else if (kind == "workspace" && s["task"]?["workspace"]?.ToString() != signal.Value<string>("sourceId")
+                    || kind is not ("manual" or "workspace") && !TaskEvents.Matches(s, signal))
+                {
+                    return false;
+                }
+                claimed = true;
+                return kind is "time" or "idle" or "deferred";
+            });
+            if (!claimed)
+            {
+                return new(false, null, null, "No matching enabled task.");
+            }
+            if (decision == ScheduleDecision.Missed)
+            {
+                return Skipped(user, scheduleId, "It was due while the server was down or busy, longer ago than a missed run is made up.", nowUtc);
+            }
+            return await RunAsync(user, scheduleId, nowUtc, schedule, signal);
+        }
+        catch (Exception ex)
+        {
+            Logs.Error($"[LLMAssistant] Task {scheduleId} could not start: {ex.Message}");
+            return Skipped(user, scheduleId, ex.Message, nowUtc);
+        }
+        finally
+        {
+            Starting.TryRemove((user.UserID, scheduleId), out _);
+        }
+    }
 
     /// <summary>Starts a run: makes the schedule's chat if it has none, makes room among its runs, and starts a session there with the schedule's prompt. Says why when it does not.</summary>
-    private static async Task<ScheduleRunResult> RunAsync(User user, string scheduleId, DateTime nowUtc)
+    private static async Task<ScheduleRunResult> RunAsync(User user, string scheduleId, DateTime nowUtc, JObject schedule, JObject signal)
     {
-        JObject schedule = ScheduleStore.Get(user, scheduleId);
         if (schedule is null)
         {
             return new ScheduleRunResult(false, null, null, "There is no such schedule.");
@@ -152,11 +231,24 @@ public static class ScheduleService
         string userId = user.UserID;
         SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
         string last = schedule[ScheduleFields.LastThreadId]?.ToString();
-        if (!string.IsNullOrEmpty(last) && (BackgroundTurnService.IsLive(userId, last) || GenerationCancellationRegistry.IsActive(last)))
+        if (TaskRuntime.IsLive(user, scheduleId) || !string.IsNullOrEmpty(last) && (BackgroundTurnService.IsLive(userId, last) || GenerationCancellationRegistry.IsActive(last)))
         {
             return Skipped(user, scheduleId, "The previous run is still working.", nowUtc);
         }
         JObject settings = SettingsService.GetMergedSettings(user);
+        TaskRuntime invocation = null;
+        if (schedule["task"] is JObject)
+        {
+            invocation = new TaskRuntime(user, schedule, signal, settings);
+            if (invocation.Check(nowUtc) is string reason)
+            {
+                return Skipped(user, scheduleId, reason, nowUtc);
+            }
+            if (invocation.CanRunWithoutSession())
+            {
+                return invocation.StartLocal();
+            }
+        }
         string model = schedule[ScheduleFields.Model]?.ToString();
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -167,7 +259,8 @@ public static class ScheduleService
         {
             return Skipped(user, scheduleId, "Could not open a session to run in.", nowUtc);
         }
-        if (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null)
+        model = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
+        if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null))
         {
             return Skipped(user, scheduleId, string.IsNullOrWhiteSpace(model) ? "No model is set for this schedule." : $"The model '{model}' is not available.", nowUtc);
         }
@@ -175,19 +268,33 @@ public static class ScheduleService
         JObject host = EnsureHost(user, schedule, settings);
         string hostId = host["id"].ToString();
         int keep = Math.Min(ScheduleLimits.KeepRuns, limits.MaxChildrenPerParent);
-        if (!MakeRoom(user, hostId, keep))
+        JObject run = invocation?.PersistentChild(hostId);
+        if (run is null && !MakeRoom(user, hostId, keep))
         {
             return Skipped(user, scheduleId, "Too many of its runs are still working.", nowUtc);
         }
         // The saved list is a ceiling, and the host chat's assistant is another: a run gets what is in both.
         List<string> tools = [.. schedule[ScheduleFields.ToolIds] is JArray saved ? saved.Select(t => t.ToString()) : []];
-        (JObject run, string error) = SessionManager.CreateChild(user, host, model, new SessionManager.SpawnRequest(ScheduleRules.RunTitle(schedule[ScheduleFields.Title].ToString(), nowUtc), null, model,
-            schedule[ScheduleFields.ApprovalMode]?.ToString(), tools), limits, settings);
+        tools.RemoveAll(t => ScheduleRules.BarredFromTasks.Contains(t) || ScheduleRules.BarredFromTasks.Contains(ToolRegistryService.GetTool(t, settings, user)?.Value<string>("handlerId")));
+        if (invocation is not null)
+        {
+            invocation.RestrictTools(tools);
+        }
         if (run is null)
         {
-            return Skipped(user, scheduleId, error, nowUtc);
+            (JObject child, string error) = SessionManager.CreateChild(user, host, model, new SessionManager.SpawnRequest(ScheduleRules.RunTitle(schedule[ScheduleFields.Title].ToString(), nowUtc), null, model,
+                schedule[ScheduleFields.ApprovalMode]?.ToString(), tools), limits, settings);
+            if (child is null)
+            {
+                return Skipped(user, scheduleId, error, nowUtc);
+            }
+            run = child;
         }
         string runId = run["id"].ToString();
+        if (invocation is not null)
+        {
+            return invocation.StartSession(session, runId, limits, tools, model);
+        }
         string status = BackgroundTurnService.Start(session, runId, schedule[ScheduleFields.Prompt].ToString(), limits) ?? SessionStatuses.Running;
         ScheduleStore.Mutate(user, scheduleId, s =>
         {
@@ -249,6 +356,12 @@ public static class ScheduleService
         {
             thread[ScheduleFields.HostMarker] = scheduleId;
             thread["approvalMode"] = mode;
+            if (schedule["task"] is JObject task)
+            {
+                thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
+                thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
+                thread["workspace"] = task["workspace"];
+            }
             PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
             // Set every time, from the schedule: the chat that made it may be gone. Runs are sessions under this chat, so the memory guard finds the mark.
             if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
@@ -314,6 +427,7 @@ public static class ScheduleService
         {
             s[ScheduleFields.LastSkipped] = reason;
             s[ScheduleFields.LastSkippedAt] = nowUtc.ToString("o");
+            TaskRuntime.History(s, "skipped", reason);
             return true;
         });
 }

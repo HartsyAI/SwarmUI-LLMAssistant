@@ -81,7 +81,9 @@ public static class TurnSetupService
         (systemPrompt, LlmAddendum addendum) = await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, model, modelInfo, enabledTools.Count > 0);
         // A chat in code mode is told how to work as a coding agent. The text never changes within a chat, so it goes early, where it keeps the reused prefix long (see CodeModePromptService).
         systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
-        systemPrompt = SessionManager.AppendSessionNote(systemPrompt, thread);
+        systemPrompt = thread.Value<bool>("taskInCharacter")
+            ? systemPrompt + "\n\nStay in character. Write only your contribution to the scene. Do not speak for the user or add a work report."
+            : SessionManager.AppendSessionNote(systemPrompt, thread);
         systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
         // A chat with a code tool also follows the workspace's own AGENTS.md (or CLAUDE.md).
         systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);

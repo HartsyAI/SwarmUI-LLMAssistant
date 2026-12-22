@@ -22,6 +22,51 @@ public static class ScheduleStore
     /// <summary>Serializes every change.</summary>
     private static readonly object WriteLock = new();
 
+    /// <summary>Personal switches. Absent switches default to off, including unattended chat activation.</summary>
+    public static JObject Options(User user) => ReadObject(user, "options");
+
+    /// <summary>Reads one small per-user object. Corrupt data must not silently reset a pause switch or state.</summary>
+    internal static JObject ReadObject(User user, string key)
+    {
+        string raw = user.GetGenericData(DataName, key);
+        return string.IsNullOrEmpty(raw) ? [] : JObject.Parse(raw);
+    }
+
+    /// <summary>Serializes read-modify-write of shared variables and user switches.</summary>
+    internal static void UpdateObject(User user, string key, Action<JObject> change)
+    {
+        lock (WriteLock)
+        {
+            JObject value = ReadObject(user, key);
+            change(value);
+            user.SaveGenericData(DataName, key, value.ToString(Formatting.None));
+        }
+    }
+
+    /// <summary>Commit only if no run, edit or deletion changed the record since validation started.</summary>
+    public static bool TryUpdate(User user, JObject schedule, JObject existing)
+    {
+        lock (WriteLock)
+        {
+            string id = schedule.Value<string>("id");
+            if (existing is null || !JToken.DeepEquals(existing, Get(user, id)))
+            {
+                return false;
+            }
+            schedule["armedAt"] = DateTime.UtcNow.ToString("o");
+            foreach (string field in new[] { "workspaceStamp", "idleLeaves", "deferUntil", "deferPath", "pendingAction", "completedAt" })
+            {
+                schedule.Remove(field);
+            }
+            if (!JToken.DeepEquals(existing["task"], schedule["task"]) || !JToken.DeepEquals(existing["assistantId"], schedule["assistantId"]))
+            {
+                schedule.Remove("persistentId");
+            }
+            TaskRuntime.Cancel(user, id);
+            return Save(user, schedule);
+        }
+    }
+
     /// <summary>A user's schedules, oldest first.</summary>
     public static JArray List(User user)
     {
@@ -89,16 +134,17 @@ public static class ScheduleStore
     }
 
     /// <summary>Removes a schedule. False when there was none.</summary>
-    public static bool Delete(User user, string id)
+    public static bool Delete(User user, string id, JObject expected = null)
     {
         lock (WriteLock)
         {
             JArray list = List(user);
             JToken schedule = list.FirstOrDefault(s => s[ScheduleFields.Id]?.ToString() == id);
-            if (schedule is null)
+            if (schedule is null || expected is not null && !JToken.DeepEquals(schedule, expected))
             {
                 return false;
             }
+            TaskRuntime.Cancel(user, id);
             schedule.Remove();
             Write(user, list);
             return true;
@@ -109,6 +155,7 @@ public static class ScheduleStore
     private static void Write(User user, JArray list)
     {
         user.SaveGenericData(DataName, ListKey, list.ToString(Formatting.None));
+        TaskEvents.Subscribe(user, list);
         SetHasSchedules(user.UserID, list.Count > 0);
     }
 

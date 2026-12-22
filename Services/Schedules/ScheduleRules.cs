@@ -32,6 +32,8 @@ public static class ScheduleFields
     public const string ToolIds = "toolIds";
     /// <summary>The trigger: <c>{kind, everyMinutes?, cron?, at?, anchor?}</c>.</summary>
     public const string Trigger = "trigger";
+    /// <summary>Optional advanced task definition. Legacy schedules only use <see cref="Trigger"/> and <see cref="Prompt"/>.</summary>
+    public const string Task = "task";
     /// <summary>The time zone a cron trigger is read in.</summary>
     public const string TimeZone = "timezone";
     /// <summary>When it next runs (UTC), or absent when it will not.</summary>
@@ -59,7 +61,7 @@ public static class ScheduleSources
 {
     /// <summary>The user, in Settings.</summary>
     public const string User = "user";
-    /// <summary>The assistant, with <c>schedule_create</c>. It starts switched off: a recurring job that runs with no one watching is something the user turns on.</summary>
+    /// <summary>The assistant. Original schedule tools always save a draft. Task tools may activate with approval.</summary>
     public const string Assistant = "assistant";
 }
 
@@ -78,41 +80,42 @@ public enum ScheduleDecision
 /// its runs are called.</summary>
 public static class ScheduleRules
 {
-    /// <summary>The ids that mean "a tool that makes or manages schedules or sessions". A run never has them, so a scheduled run cannot make more runs.</summary>
+    /// <summary>The original schedule management ids.</summary>
     public static readonly string[] BarredFromRuns = [.. ToolConstants.ScheduleIds];
+
+    /// <summary>Task actions and task sessions cannot start or manage other runs through tools.</summary>
+    public static readonly string[] BarredFromTasks = [.. BarredFromRuns, .. ToolConstants.TaskIds, .. ToolConstants.SessionIds];
 
     /// <summary>Builds the stored schedule for a request, or says why it cannot be. <paramref name="existing"/> is the schedule being changed (null for a new one): what the
     /// scheduler recorded on it is kept. <paramref name="allowedTools"/> is every tool the maker's chat or assistant could use; the schedule gets those it asks for out of
     /// them (all of them when it asks for none in particular), never a schedule tool. <paramref name="maxMode"/> is the loosest approval mode the maker may give (the creating
-    /// chat's own for the assistant; null for the user, who may choose any). The assistant's schedules are always saved switched off.</summary>
-    public static (JObject Schedule, string Error) Build(JObject request, JObject existing, string source, string createdBy, string maxMode, IReadOnlyCollection<string> allowedTools, DateTime nowUtc)
+    /// chat's own for the assistant; null for the user, who may choose any). Only the trusted caller can supply <paramref name="approved"/>, never the JSON request.</summary>
+    public static (JObject Schedule, string Error) Build(JObject request, JObject existing, string source, string createdBy, string maxMode, IReadOnlyCollection<string> allowedTools, DateTime nowUtc, bool approved = false)
     {
         if (request is null)
         {
             return (null, "A schedule needs its details.");
         }
         string title = CleanTitle(request[ScheduleFields.Title]?.ToString());
-        string prompt = request[ScheduleFields.Prompt]?.ToString()?.Trim();
-        if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(prompt))
+        string prompt = request[ScheduleFields.Prompt]?.ToString()?.Trim() ?? "";
+        JToken definition = request[ScheduleFields.Task] ?? existing?[ScheduleFields.Task];
+        if (definition is not null && definition is not JObject)
+        {
+            return (null, "The task definition must be an object.");
+        }
+        JObject task = (JObject)definition?.DeepClone();
+        if (task is not null && (request[ScheduleFields.Enabled] is { Type: not JTokenType.Boolean }
+            || request[ScheduleFields.ToolIds] is not (null or JArray or JValue { Type: JTokenType.Null })))
+        {
+            return (null, "enabled must be a boolean and toolIds must be a list.");
+        }
+        if (string.IsNullOrEmpty(title) || (task is null && string.IsNullOrEmpty(prompt)))
         {
             return (null, "title and prompt are required.");
         }
         if (prompt.Length > ScheduleLimits.MaxPromptChars)
         {
             return (null, $"The prompt is too long ({prompt.Length} characters; at most {ScheduleLimits.MaxPromptChars}).");
-        }
-        string zone = request[ScheduleFields.TimeZone]?.ToString()?.Trim();
-        JObject triggerJson = request[ScheduleFields.Trigger] as JObject;
-        // The cadence of "every" counts from when the schedule was made, and keeps counting when it is edited without changing that.
-        if (triggerJson is not null && triggerJson["anchor"] is null && existing?[ScheduleFields.Trigger]?["kind"]?.ToString() == triggerJson["kind"]?.ToString()
-            && existing[ScheduleFields.Trigger]["anchor"] is JToken anchor)
-        {
-            triggerJson = (JObject)triggerJson.DeepClone();
-            triggerJson["anchor"] = anchor;
-        }
-        if (!ScheduleTrigger.TryFromJson(triggerJson, zone, nowUtc, out ScheduleTrigger trigger, out string error))
-        {
-            return (null, error);
         }
         string requestedMode = request[ScheduleFields.ApprovalMode]?.ToString();
         string mode = ApprovalPolicy.IsValid((requestedMode ?? "").Trim().ToLowerInvariant()) ? ApprovalPolicy.Normalize(requestedMode) : ApprovalModes.Ask;
@@ -122,19 +125,21 @@ public static class ScheduleRules
         }
         HashSet<string> allowed = [.. allowedTools];
         allowed.ExceptWith(BarredFromRuns);
+        allowed.ExceptWith(ToolConstants.TaskIds);
+        if (task is not null)
+        {
+            allowed.ExceptWith(ToolConstants.SessionIds);
+        }
         if (request[ScheduleFields.ToolIds] is JArray asked)
         {
             allowed.IntersectWith(asked.Select(t => t.ToString().Trim()));
         }
-        // What the assistant makes starts off. The user's own switch decides for a schedule the user saves, and the user turning on one the assistant made is their own
-        // act (the schedule keeps its source, so the list can still say where it came from).
+        // Only trusted activation or the user's own switch may enable a task. Keep its original source for the list.
         bool? switchedBy = request[ScheduleFields.Enabled]?.Type == JTokenType.Boolean ? request[ScheduleFields.Enabled].Value<bool>() : null;
-        bool enabled = source != ScheduleSources.Assistant && (switchedBy ?? existing?[ScheduleFields.Enabled]?.Value<bool>() ?? true);
-        DateTime? next = enabled ? trigger.NextAfter(nowUtc) : null;
-        // A one-time schedule with no future time has nothing to switch on.
-        if (enabled && next is null)
+        bool enabled = (source != ScheduleSources.Assistant || (task is not null && approved)) && (switchedBy ?? existing?[ScheduleFields.Enabled]?.Value<bool>() ?? true);
+        if (task is not null && TaskRules.Validate(task, prompt, allowed) is string invalid)
         {
-            return (null, trigger.Kind == ScheduleTrigger.At ? "That time has already passed." : "That schedule never runs.");
+            return (null, invalid);
         }
         JObject schedule = existing is null ? new JObject() : (JObject)existing.DeepClone();
         schedule[ScheduleFields.Id] = existing?[ScheduleFields.Id]?.ToString() ?? Guid.NewGuid().ToString("N");
@@ -147,19 +152,17 @@ public static class ScheduleRules
         schedule[ScheduleFields.Model] = request[ScheduleFields.Model]?.ToString()?.Trim() ?? "";
         schedule[ScheduleFields.ApprovalMode] = mode;
         schedule[ScheduleFields.ToolIds] = new JArray(allowed.Order(StringComparer.Ordinal));
-        schedule[ScheduleFields.Trigger] = trigger.ToJson();
-        schedule[ScheduleFields.TimeZone] = trigger.ZoneId;
+        if (task is not null)
+        {
+            task["mode"] ??= "independent";
+            schedule[ScheduleFields.Task] = task;
+        }
+        schedule[ScheduleFields.Trigger] = request[ScheduleFields.Trigger];
+        schedule[ScheduleFields.TimeZone] = request[ScheduleFields.TimeZone]?.ToString()?.Trim() ?? "";
         schedule[ScheduleFields.CreatedAt] ??= nowUtc.ToString("o");
         schedule[ScheduleFields.RunCount] ??= 0;
-        if (next is not null)
-        {
-            schedule[ScheduleFields.NextRunAt] = next.Value.ToString("o");
-        }
-        else
-        {
-            schedule.Remove(ScheduleFields.NextRunAt);
-        }
-        return (schedule, null);
+        string error = TaskRules.SetTriggers(schedule, existing, nowUtc, enabled);
+        return error is null ? (schedule, null) : (null, error);
     }
 
     /// <summary>A schedule title the way lists show it: one line, bounded, never empty.</summary>
@@ -188,16 +191,6 @@ public static class ScheduleRules
     /// one-time schedule that has run). Done before the run starts, so a run that takes the server down is not started a second time.</summary>
     public static void Advance(JObject schedule, DateTime nowUtc)
     {
-        ScheduleTrigger.TryFromJson(schedule[ScheduleFields.Trigger] as JObject, schedule[ScheduleFields.TimeZone]?.ToString(), nowUtc, out ScheduleTrigger trigger, out _);
-        DateTime? next = trigger?.NextAfter(nowUtc);
-        if (next is null)
-        {
-            schedule[ScheduleFields.Enabled] = false;
-            schedule.Remove(ScheduleFields.NextRunAt);
-        }
-        else
-        {
-            schedule[ScheduleFields.NextRunAt] = next.Value.ToString("o");
-        }
+        TaskRules.Advance(schedule, nowUtc);
     }
 }

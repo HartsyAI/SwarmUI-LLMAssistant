@@ -295,7 +295,7 @@ public static class ThreadStorageService
     /// <summary>Appends a single message to a thread and persists. The message is expected to
     /// have at minimum <c>role</c> and <c>content</c>; <c>id</c> and <c>timestamp</c> are filled
     /// in if missing, and an id the chat cannot take is replaced (see <see cref="ClaimMessageId"/>). Returns the updated thread, or null if not found.</summary>
-    public static JObject AppendMessage(User user, string threadId, JObject message)
+    public static JObject AppendMessage(User user, string threadId, JObject message, string expectedLeaf = null)
     {
         if (message is null)
         {
@@ -306,7 +306,7 @@ public static class ThreadStorageService
         lock (ThreadWriteLock)
         {
             JObject thread = GetThread(user, threadId);
-            if (thread is null)
+            if (thread is null || expectedLeaf is not null && ((thread.Value<string>("activeLeafId") ?? "") != expectedLeaf || GenerationCancellationRegistry.IsActive(threadId)))
             {
                 return null;
             }
@@ -331,6 +331,7 @@ public static class ThreadStorageService
                 thread[ChatDocuments.ThreadFlag] = true;
             }
             SaveThread(user, thread);
+            Schedules.TaskEvents.AfterMessage(user, thread, message);
             return thread;
         }
     }
@@ -367,6 +368,10 @@ public static class ThreadStorageService
                 thread["activeLeafId"] = message["id"];
             }
             SaveThread(user, thread);
+            if (setActive)
+            {
+                Schedules.TaskEvents.AfterMessage(user, thread, message);
+            }
             return thread;
         }
     }

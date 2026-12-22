@@ -26,6 +26,9 @@ public static class BackgroundTurnService
         /// <summary>The limits in force when it was accepted.</summary>
         public SessionLimits Limits;
 
+        /// <summary>Optional scheduled action sequence sharing this queue, approval sink and cancellation token.</summary>
+        public Schedules.TaskRuntime Invocation;
+
         /// <summary>Messages for the session that are not in its chat yet. The first turn starts from the first; a later one is a message sent while it was working.</summary>
         public readonly ConcurrentQueue<string> Inbox = new();
 
@@ -89,10 +92,10 @@ public static class BackgroundTurnService
 
     /// <summary>Starts a session on its first (or next) message. Returns the status it is in now, <c>running</c> or <c>queued</c>, or null when a turn is already running for it
     /// (use <see cref="TryEnqueue"/>).</summary>
-    public static string Start(Session session, string threadId, string message, SessionLimits limits)
+    public static string Start(Session session, string threadId, string message, SessionLimits limits, Schedules.TaskRuntime invocation = null)
     {
         string userId = session.User.UserID;
-        Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits };
+        Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits, Invocation = invocation };
         entry.Inbox.Enqueue(message);
         bool queued;
         lock (Gate)
@@ -103,6 +106,7 @@ public static class BackgroundTurnService
             }
             Live[Key(userId, threadId)] = entry;
             queued = RunningCount(userId) >= limits.MaxRunningPerUser;
+            SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
             if (queued)
             {
                 if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
@@ -117,7 +121,6 @@ public static class BackgroundTurnService
             }
         }
         string status = queued ? SessionStatuses.Queued : SessionStatuses.Running;
-        SessionManager.SetStatus(session.User, threadId, status);
         return status;
     }
 
@@ -183,6 +186,7 @@ public static class BackgroundTurnService
         }
         if (wasQueued)
         {
+            entry.Invocation?.Finish("cancelled", "Stopped in the queue.");
             SessionManager.SetStatus(user, threadId, SessionStatuses.Idle);
             return true;
         }
@@ -210,12 +214,17 @@ public static class BackgroundTurnService
                 }
                 if (batch.Count > 0)
                 {
-                    foreach (string message in batch)
+                    if (entry.Invocation is null)
                     {
-                        ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                        foreach (string message in batch)
+                        {
+                            ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                        }
                     }
                     SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
                     (string status, string error) = await RunTurnAsync(entry);
+                    entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
+                    entry.Invocation = null;
                     SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                 }
                 lock (Gate)
@@ -232,6 +241,7 @@ public static class BackgroundTurnService
         catch (Exception ex)
         {
             Logs.Error($"[LLMAssistant] Session {entry.ThreadId} stopped on an error: {ex.Message}");
+            entry.Invocation?.Finish("failed", ex.Message);
             SessionManager.FinishTurn(user, entry.ThreadId, SessionStatuses.Failed, ex.Message);
             lock (Gate)
             {
@@ -261,6 +271,11 @@ public static class BackgroundTurnService
                 return (SessionStatuses.Failed, "The session's chat is gone.");
             }
             Session session = LiveSession(entry);
+            if (entry.Invocation is not null)
+            {
+                await entry.Invocation.ExecuteAsync(session, entry.Limits, cts.Token);
+                return (SessionStatuses.Done, null);
+            }
             JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString() };
             PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token, approvalMode: ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()));
             if (prepared is null || entry.StopRequested)

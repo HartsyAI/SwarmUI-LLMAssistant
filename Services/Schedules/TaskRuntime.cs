@@ -1,0 +1,347 @@
+using System.Collections.Concurrent;
+using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SwarmUI.Accounts;
+using SwarmUI.Core;
+using SwarmUI.Utils;
+
+namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
+
+/// <summary>One occurrence. The definition is a snapshot. Durable cursors, state, accounting and history are edited only under ScheduleStore's lock.</summary>
+public sealed partial class TaskRuntime
+{
+    private static readonly ConcurrentDictionary<(string, string), TaskRuntime> Live = new();
+    private static readonly ConcurrentDictionary<(string, string), DateTime> Typing = new();
+    internal static readonly PendingRequestRegistry<bool> Approvals = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly User _user;
+    private readonly JObject _schedule, _task, _policy, _signal, _facts;
+    private readonly string _id, _assistant, _chatId, _mode;
+    private readonly JArray _path;
+    private string _threadId, _model, _leaf;
+    private int _branch = -1;
+    private string _result, _detail;
+    private bool _started;
+    private readonly TaskBudget _budget;
+
+    internal TaskRuntime(User user, JObject schedule, JObject signal, JObject settings)
+    {
+        _user = user;
+        _schedule = schedule;
+        _id = schedule.Value<string>("id");
+        _task = (JObject)schedule["task"];
+        _policy = _task["policy"] as JObject ?? [];
+        _signal = signal;
+        _assistant = AssistantFor(user, schedule, settings);
+        _chatId = _task.Value<string>("threadId");
+        _mode = _task.Value<string>("mode");
+        _path = signal["path"]?.DeepClone() as JArray ?? [];
+        _path.Add(_id);
+        _facts = Facts(user, schedule, signal, _assistant);
+        _budget = new TaskBudget(user, _id, _policy);
+    }
+
+    internal static string AssistantFor(User user, JObject schedule, JObject settings)
+        => schedule.Value<string>("assistantId") is { Length: > 0 } id ? id : AssistantService.GetActiveAssistantId(settings, user);
+
+    internal static bool IsLive(User user, string id) => Live.ContainsKey((user.UserID, id));
+
+    internal static void Cancel(User user, string id)
+    {
+        if (Live.TryGetValue((user.UserID, id), out TaskRuntime run))
+        {
+            _ = run._stop.CancelAsync();
+        }
+    }
+
+    internal static void NoteTyping(User user, string threadId) => Typing[(user.UserID, threadId)] = DateTime.UtcNow.AddSeconds(15);
+
+    internal static bool IsTyping(User user, string threadId) => Typing.TryGetValue((user.UserID, threadId), out DateTime until) && until > DateTime.UtcNow;
+
+    internal static void Reconcile(User user, JArray list)
+    {
+        foreach (JObject item in list.OfType<JObject>())
+        {
+            string id = item.Value<string>("id");
+            if (item["runningSince"] is not null && !IsLive(user, id))
+            {
+                ScheduleStore.Mutate(user, id, s =>
+                {
+                    if (s["runningSince"] is null || IsLive(user, id))
+                    {
+                        return false;
+                    }
+                    History(s, "interrupted", "Server stopped during the previous run.");
+                    s.Remove("runningSince");
+                    s.Remove("pendingAction");
+                    return true;
+                });
+            }
+        }
+        foreach (KeyValuePair<(string, string), DateTime> entry in Typing.Where(e => e.Value <= DateTime.UtcNow))
+        {
+            Typing.TryRemove(entry);
+        }
+    }
+
+    internal static JObject Facts(User user, JObject schedule, JObject signal, string assistant)
+    {
+        ScheduleTrigger.TryZone(schedule.Value<string>("timezone"), out NodaTime.DateTimeZone zone, out _);
+        string chatId = schedule["task"]?.Value<string>("threadId");
+        return new JObject
+        {
+            ["event"] = signal,
+            ["state"] = schedule["state"] ?? new JObject(),
+            ["chat"] = string.IsNullOrEmpty(chatId) ? new JObject() : ScheduleStore.ReadObject(user, "chat_" + chatId),
+            ["assistant"] = string.IsNullOrEmpty(assistant) ? new JObject() : ScheduleStore.ReadObject(user, "assistant_" + assistant),
+            ["time"] = new JObject { ["hour"] = NodaTime.SystemClock.Instance.GetCurrentInstant().InZone(zone ?? NodaTime.DateTimeZone.Utc).Hour },
+            ["run"] = new JObject { ["count"] = schedule.Value<int>("runCount"), ["failures"] = schedule.Value<int>("failures"), ["status"] = schedule["lastResult"] },
+            ["ai"] = new JObject(),
+        };
+    }
+
+    /// <summary>Check bounds and permission-sensitive bindings before making a child chat.</summary>
+    internal string Check(DateTime now)
+    {
+        if (!_user.HasPermission(LLMAssistantAPI.PermChat))
+        {
+            return "Chat permission is required.";
+        }
+        if (ScheduleTrigger.ReadDate(_policy["expiresAt"]) <= now || _schedule.Value<int>("runCount") >= (_policy.Value<int?>("maxRuns") ?? int.MaxValue))
+        {
+            Disable(true);
+            return "Task expired or reached its run limit.";
+        }
+        if (_schedule.Value<string>("runDay") == Day(now) && _schedule.Value<int>("dailyRuns") >= (_policy.Value<int?>("maxRunsPerDay") ?? 1440))
+        {
+            return "The daily task run limit has been reached.";
+        }
+        if (ScheduleTrigger.ReadDate(_schedule["lastRunAt"])?.AddMinutes(_policy.Value<int>("cooldownMinutes")) > now)
+        {
+            return "The task is cooling down.";
+        }
+        if (_task.Value<string>("workspace") is { Length: > 0 } workspace &&
+            (!_user.HasPermission(LLMAssistantAPI.PermCodeMode) || WorkspaceService.Resolve(_user, workspace) is null))
+        {
+            return "The task's workspace is no longer available.";
+        }
+        if (!string.IsNullOrEmpty(_chatId))
+        {
+            JObject chat = ThreadStorageService.GetThread(_user, _chatId);
+            if (!_user.HasPermission(LLMAssistantAPI.PermThreads) || chat is null || SessionManager.IsSession(chat) || chat[ScheduleFields.HostMarker] is not null)
+            {
+                return "The selected conversation is unavailable.";
+            }
+            if (_mode == "linked")
+            {
+                if (GenerationCancellationRegistry.IsActive(_chatId) || IsTyping(_user, _chatId))
+                {
+                    return "The conversation is busy.";
+                }
+                _leaf = chat.Value<string>("activeLeafId") ?? "";
+            }
+        }
+        return null;
+    }
+
+    private IEnumerable<JObject> Branches => (_task["branches"] as JArray ?? []).OfType<JObject>();
+
+    private IEnumerable<JObject> Conditions => Branches.Select(b => b["when"]).OfType<JObject>().SelectMany(w => w.DescendantsAndSelf().OfType<JObject>());
+
+    private bool NeedsWorkspace => Conditions.Any(o => o["field"]?.ToString() == "workspace.changed");
+
+    internal bool NeedsModel => !Branches.Any() || Conditions.Any(o => o["ai"] is not null)
+        || Branches.Any(b => b["actions"].Any(a => a["kind"]?.ToString() == "run"));
+
+    internal bool CanRunWithoutSession()
+    {
+        if (!Branches.Any())
+        {
+            return false;
+        }
+        if (NeedsWorkspace)
+        {
+            return !NeedsModel && !Branches.Any(b => b["actions"].Any(a => a["kind"]?.ToString() == "tool"));
+        }
+        (_, JArray actions, _) = TaskRules.Select(_task, _facts, out string ai);
+        return ai is null && !actions.OfType<JObject>().Any(a => a.Value<string>("kind") is "run" or "tool");
+    }
+
+    internal JObject PersistentChild(string hostId)
+    {
+        if (_mode != "persistent" || _schedule.Value<string>("persistentId") is not { Length: > 0 } id)
+        {
+            return null;
+        }
+        JObject child = SessionManager.OwnedChild(_user, hostId, id);
+        return child?.Value<string>("taskRunId") == _id && child.Value<string>("assistantId") == _assistant && SessionManager.StatusOf(child) != SessionStatuses.Archived ? child : null;
+    }
+
+    internal void RestrictTools(List<string> tools)
+    {
+        if (_mode == "linked" || _schedule.Value<string>("source") == ScheduleSources.Assistant && !_schedule.Value<bool>("managedByUser"))
+        {
+            JObject chat = ThreadStorageService.GetThread(_user, _chatId);
+            HashSet<string> allowed = SessionManager.EffectiveToolIds(_user, chat);
+            tools.RemoveAll(t => !allowed.Contains(t));
+            _schedule["approvalMode"] = ApprovalPolicy.Stricter(_schedule.Value<string>("approvalMode"), chat?["approvalMode"]?.ToString() ?? ApprovalModes.Ask);
+        }
+    }
+
+    internal ScheduleRunResult StartSession(Session session, string threadId, SessionLimits limits, List<string> tools, string model)
+    {
+        _threadId = threadId;
+        _model = model;
+        ThreadStorageService.Mutate(_user, threadId, thread =>
+        {
+            HashSet<string> current = SessionManager.EffectiveToolIds(_user, thread);
+            thread[SessionFields.ToolIds] = new JArray(tools.Where(current.Contains));
+            thread[SessionFields.Model] = model;
+            thread["taskRunId"] = _id;
+            thread["approvalMode"] = _schedule["approvalMode"];
+            thread["taskInCharacter"] = _task.Value<bool>("inCharacter");
+            if (_schedule.Value<bool>("fromDocuments") || _mode == "linked" && Documents.ChatDocuments.ReachedByDocuments(_user, ThreadStorageService.GetThread(_user, _chatId)))
+            {
+                thread[Documents.ChatDocuments.ThreadFlag] = true;
+            }
+            return true;
+        });
+        Begin();
+        string status = BackgroundTurnService.Start(session, threadId, "", limits, this);
+        if (status is null)
+        {
+            Finish("failed", "The session is busy.");
+            return new(false, null, null, "The session is busy.");
+        }
+        return new(true, threadId, status, null);
+    }
+
+    internal ScheduleRunResult StartLocal()
+    {
+        Begin();
+        Utilities.RunCheckedTask(async () =>
+        {
+            try
+            {
+                await ExecuteAsync(null, null, Program.GlobalProgramCancel);
+                Finish("done", null);
+            }
+            catch (OperationCanceledException)
+            {
+                Finish("cancelled", "Task stopped.");
+            }
+            catch (Exception ex)
+            {
+                Finish("failed", ex.Message);
+            }
+        }, "LLMAssistant.TaskActions");
+        return new(true, null, "running", null);
+    }
+
+    private static string Day(DateTime now) => now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    private void Begin()
+    {
+        DateTime now = DateTime.UtcNow;
+        ScheduleStore.Mutate(_user, _id, s =>
+        {
+            if (!JToken.DeepEquals(s["armedAt"], _schedule["armedAt"]) || !Live.TryAdd((_user.UserID, _id), this))
+            {
+                return false;
+            }
+            _started = true;
+            s["dailyRuns"] = (s.Value<string>("runDay") == Day(now) ? s.Value<int>("dailyRuns") : 0) + 1;
+            s["runDay"] = Day(now);
+            s["runCount"] = s.Value<int>("runCount") + 1;
+            s["runningSince"] = now.ToString("o");
+            s["lastRunAt"] = now.ToString("o");
+            s["lastThreadId"] = _threadId;
+            if (_mode == "persistent" && _threadId is not null)
+            {
+                s["persistentId"] = _threadId;
+            }
+            s.Remove("lastSkipped");
+            s.Remove("lastSkippedAt");
+            History(s, "running", _signal.Value<string>("kind"), _threadId);
+            return true;
+        });
+        if (!_started)
+        {
+            throw new InvalidOperationException("The task changed or is already running.");
+        }
+    }
+
+    /// <summary>Bounded run ledger, independent of child chat pruning.</summary>
+    internal static void History(JObject s, string status, string reason, string threadId = null, int branch = -1)
+    {
+        JArray history = s["history"] as JArray ?? [];
+        JObject row = new()
+        {
+            ["status"] = status, ["at"] = DateTime.UtcNow.ToString("o"), ["reason"] = TaskEvents.Clip(reason, 1024), ["branch"] = branch, ["threadId"] = threadId,
+        };
+        history.Insert(0, row);
+        while (history.Count > 50)
+        {
+            history.RemoveAt(history.Count - 1);
+        }
+        s["history"] = history;
+        if (status is "notification" or "approval" or "linked")
+        {
+            s["notice"] = row;
+        }
+    }
+
+    private void Disable(bool completed)
+    {
+        ScheduleStore.Mutate(_user, _id, s =>
+        {
+            s["enabled"] = false;
+            s.Remove("nextRunAt");
+            s.Remove("deferUntil");
+            if (completed)
+            {
+                s["completedAt"] = DateTime.UtcNow.ToString("o");
+            }
+            return true;
+        });
+    }
+
+    internal void Finish(string status, string reason)
+    {
+        try
+        {
+            status = status == "done" ? _result ?? status : status;
+            ScheduleStore.Mutate(_user, _id, s =>
+            {
+                s.Remove("runningSince");
+                s.Remove("pendingAction");
+                if (s["notice"]?["status"]?.ToString() == "approval")
+                {
+                    s.Remove("notice");
+                }
+                s["lastResult"] = status;
+                int failures = status == "failed" ? s.Value<int>("failures") + 1 : 0;
+                s["failures"] = failures;
+                if (failures >= (_policy.Value<int?>("maxFailures") ?? 5) || s.Value<int>("runCount") >= (_policy.Value<int?>("maxRuns") ?? int.MaxValue))
+                {
+                    s["enabled"] = false;
+                    s.Remove("nextRunAt");
+                    reason = (reason ?? "") + (failures > 0 ? " Paused after failures." : " Run limit reached.");
+                }
+                History(s, status, reason ?? _detail ?? _signal.Value<string>("kind"), _threadId, _branch);
+                return true;
+            });
+            if (status is "done" or "completed" or "failed")
+            {
+                TaskEvents.Publish(_user, "task", _id, status: status, path: _path);
+            }
+        }
+        finally
+        {
+            Live.TryRemove((_user.UserID, _id), out _);
+            _stop.Dispose();
+        }
+    }
+}
