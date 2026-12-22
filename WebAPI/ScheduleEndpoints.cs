@@ -124,11 +124,16 @@ public static class ScheduleEndpoints
                 return Fail("Invalid or unavailable task setting.");
             }
             ScheduleStore.UpdateObject(user, "options", options => options[key] = option);
-            if (key == "paused" && option.Value<bool>())
+            if (key == "paused")
             {
-                foreach (JObject item in ScheduleStore.List(user).OfType<JObject>())
+                JArray list = ScheduleStore.List(user);
+                TaskEvents.Subscribe(user, list);
+                if (option.Value<bool>())
                 {
-                    TaskRuntime.Cancel(user, item.Value<string>("id"));
+                    foreach (JObject item in list.OfType<JObject>())
+                    {
+                        TaskRuntime.Cancel(user, item.Value<string>("id"));
+                    }
                 }
             }
             return new JObject { ["success"] = true };

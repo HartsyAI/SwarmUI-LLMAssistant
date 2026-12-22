@@ -18,14 +18,35 @@ public static partial class TaskRules
 
     private static bool IsTimer(JObject trigger) => trigger["kind"]?.ToString()?.Trim().ToLowerInvariant() is ScheduleTrigger.Every or ScheduleTrigger.Cron or ScheduleTrigger.At;
 
-    /// <summary>Validates the non-time triggers. Ownership of event sources is checked when subscribing or dispatching.</summary>
+    /// <summary>Only the chosen trigger's fields are valid. A stray event field must not turn another kind into a subscription.</summary>
     private static string TriggerError(JObject trigger, bool hasChat)
     {
+        string kind = trigger["kind"]?.ToString();
+        foreach (JProperty field in trigger.Properties())
+        {
+            if (field.Name == "kind")
+            {
+                continue;
+            }
+            bool allowed = kind?.Trim().ToLowerInvariant() switch
+            {
+                ScheduleTrigger.Every => field.Name is "everyMinutes" or "anchor",
+                ScheduleTrigger.At => field.Name == "at",
+                ScheduleTrigger.Cron => field.Name == "cron",
+                "event" => field.Name is "event" or "sourceId",
+                "idle" => field.Name == "minutes",
+                _ => false
+            };
+            if (!allowed)
+            {
+                return $"Unexpected trigger field '{field.Name}' for '{kind}'.";
+            }
+        }
         if (IsTimer(trigger))
         {
             return null;
         }
-        switch (trigger["kind"]?.ToString())
+        switch (kind)
         {
             case "manual":
                 return null;
@@ -55,16 +76,16 @@ public static partial class TaskRules
         JObject task = schedule[ScheduleFields.Task] as JObject;
         foreach (JObject input in Triggers(schedule))
         {
+            // The top-level trigger shorthand has to pass the same checks as task.triggers.
+            if (task is not null && TriggerError(input, HasChat(task)) is string invalid)
+            {
+                return invalid;
+            }
             if (!IsTimer(input))
             {
                 if (task is null)
                 {
                     return "A schedule needs an every, cron or at trigger.";
-                }
-                string invalid = TriggerError(input, HasChat(task));
-                if (invalid is not null)
-                {
-                    return invalid;
                 }
                 result.Add(input);
                 continue;

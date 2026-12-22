@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
@@ -24,6 +23,7 @@ public sealed partial class TaskRuntime
     private int _branch = -1;
     private string _result, _detail;
     private bool _started;
+    private int _finished;
     private readonly TaskBudget _budget;
 
     internal TaskRuntime(User user, JObject schedule, JObject signal, JObject settings)
@@ -58,6 +58,8 @@ public sealed partial class TaskRuntime
 
     internal static void NoteTyping(User user, string threadId) => Typing[(user.UserID, threadId)] = DateTime.UtcNow.AddSeconds(15);
 
+    internal static void Sent(User user, string threadId) => Typing.TryRemove((user.UserID, threadId), out _);
+
     internal static bool IsTyping(User user, string threadId) => Typing.TryGetValue((user.UserID, threadId), out DateTime until) && until > DateTime.UtcNow;
 
     internal static void Reconcile(User user, JArray list)
@@ -76,6 +78,10 @@ public sealed partial class TaskRuntime
                     History(s, "interrupted", "Server stopped during the previous run.");
                     s.Remove("runningSince");
                     s.Remove("pendingAction");
+                    if (s["notice"]?["status"]?.ToString() == "approval")
+                    {
+                        s.Remove("notice");
+                    }
                     return true;
                 });
             }
@@ -86,7 +92,36 @@ public sealed partial class TaskRuntime
         }
     }
 
-    internal static JObject Facts(User user, JObject schedule, JObject signal, string assistant)
+    /// <summary>Only named shared fields enter a task's context. Never attach an entire chat or assistant store to an unrelated timer.</summary>
+    internal static JObject Referenced(JObject task, string scope, Func<JObject> read)
+    {
+        JObject values = [];
+        JObject all = null;
+        foreach (JObject branch in (task["branches"] as JArray ?? []).OfType<JObject>())
+        {
+            if (branch["when"] is not JObject when)
+            {
+                continue;
+            }
+            foreach (JObject condition in when.DescendantsAndSelf().OfType<JObject>())
+            {
+                string field = condition.Value<string>("field");
+                if (field is null || !field.StartsWith(scope + ".", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                string key = field[(scope.Length + 1)..];
+                all ??= read();
+                if (all[key] is JToken value)
+                {
+                    values[key] = value;
+                }
+            }
+        }
+        return values;
+    }
+
+    private static JObject Facts(User user, JObject schedule, JObject signal, string assistant)
     {
         ScheduleTrigger.TryZone(schedule.Value<string>("timezone"), out NodaTime.DateTimeZone zone, out _);
         string chatId = schedule["task"]?.Value<string>("threadId");
@@ -94,8 +129,8 @@ public sealed partial class TaskRuntime
         {
             ["event"] = signal,
             ["state"] = schedule["state"] ?? new JObject(),
-            ["chat"] = string.IsNullOrEmpty(chatId) ? new JObject() : ScheduleStore.ReadObject(user, "chat_" + chatId),
-            ["assistant"] = string.IsNullOrEmpty(assistant) ? new JObject() : ScheduleStore.ReadObject(user, "assistant_" + assistant),
+            ["chat"] = string.IsNullOrEmpty(chatId) ? new JObject() : Referenced((JObject)schedule["task"], "chat", () => ScheduleStore.ReadObject(user, "chat_" + chatId)),
+            ["assistant"] = string.IsNullOrEmpty(assistant) ? new JObject() : Referenced((JObject)schedule["task"], "assistant", () => ScheduleStore.ReadObject(user, "assistant_" + assistant)),
             ["time"] = new JObject { ["hour"] = NodaTime.SystemClock.Instance.GetCurrentInstant().InZone(zone ?? NodaTime.DateTimeZone.Utc).Hour },
             ["run"] = new JObject { ["count"] = schedule.Value<int>("runCount"), ["failures"] = schedule.Value<int>("failures"), ["status"] = schedule["lastResult"] },
             ["ai"] = new JObject(),
@@ -105,7 +140,8 @@ public sealed partial class TaskRuntime
     /// <summary>Check bounds and permission-sensitive bindings before making a child chat.</summary>
     internal string Check(DateTime now)
     {
-        if (!_user.HasPermission(LLMAssistantAPI.PermChat))
+        if (!_user.HasPermission(LLMAssistantAPI.PermChat) || _signal.Value<string>("kind") is "message" or "reply" or "session"
+            && !_user.HasPermission(LLMAssistantAPI.PermThreads))
         {
             return "Chat permission is required.";
         }
@@ -136,6 +172,10 @@ public sealed partial class TaskRuntime
             }
             if (_mode == "linked")
             {
+                if (_signal.Value<string>("kind") == "idle" && ThreadStorageService.GetActivePath(chat).LastOrDefault(m => m["kind"] is null)?.Value<string>("id") != _signal.Value<string>("leaf"))
+                {
+                    return "The conversation is no longer idle.";
+                }
                 if (GenerationCancellationRegistry.IsActive(_chatId) || IsTyping(_user, _chatId))
                 {
                     return "The conversation is busy.";
@@ -176,11 +216,18 @@ public sealed partial class TaskRuntime
             return null;
         }
         JObject child = SessionManager.OwnedChild(_user, hostId, id);
-        return child?.Value<string>("taskRunId") == _id && child.Value<string>("assistantId") == _assistant && SessionManager.StatusOf(child) != SessionStatuses.Archived ? child : null;
+        return child?.Value<string>("taskRunId") == _id && child.Value<string>("assistantId") == _assistant
+            && (child.Value<string>("workspace") ?? "") == (_task.Value<string>("workspace") ?? "")
+            && CodeModeService.IsCodeThread(child) == !string.IsNullOrEmpty(_task.Value<string>("workspace"))
+            && SessionManager.StatusOf(child) != SessionStatuses.Archived ? child : null;
     }
 
     internal void RestrictTools(List<string> tools)
     {
+        if (_policy["maxTokens"] is not null || _policy["maxCostPerDay"] is not null)
+        {
+            tools.RemoveAll(t => TaskBudget.NestedModel(ToolRegistryService.GetTool(t, user: _user)?.Value<string>("handlerId")));
+        }
         if (_mode == "linked" || _schedule.Value<string>("source") == ScheduleSources.Assistant && !_schedule.Value<bool>("managedByUser"))
         {
             JObject chat = ThreadStorageService.GetThread(_user, _chatId);
@@ -196,10 +243,13 @@ public sealed partial class TaskRuntime
         _model = model;
         ThreadStorageService.Mutate(_user, threadId, thread =>
         {
+            thread["workspace"] = _task["workspace"];
+            thread["mode"] = string.IsNullOrEmpty(_task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
             HashSet<string> current = SessionManager.EffectiveToolIds(_user, thread);
             thread[SessionFields.ToolIds] = new JArray(tools.Where(current.Contains));
             thread[SessionFields.Model] = model;
             thread["taskRunId"] = _id;
+            thread["taskBudgeted"] = _policy["maxTokens"] is not null || _policy["maxCostPerDay"] is not null;
             thread["approvalMode"] = _schedule["approvalMode"];
             thread["taskInCharacter"] = _task.Value<bool>("inCharacter");
             if (_schedule.Value<bool>("fromDocuments") || _mode == "linked" && Documents.ChatDocuments.ReachedByDocuments(_user, ThreadStorageService.GetThread(_user, _chatId)))
@@ -209,7 +259,16 @@ public sealed partial class TaskRuntime
             return true;
         });
         Begin();
-        string status = BackgroundTurnService.Start(session, threadId, "", limits, this);
+        string status;
+        try
+        {
+            status = BackgroundTurnService.Start(session, threadId, "", limits, this);
+        }
+        catch (Exception ex)
+        {
+            Finish("failed", ex.Message);
+            throw;
+        }
         if (status is null)
         {
             Finish("failed", "The session is busy.");
@@ -297,6 +356,10 @@ public sealed partial class TaskRuntime
     {
         ScheduleStore.Mutate(_user, _id, s =>
         {
+            if (_stop.IsCancellationRequested || !JToken.DeepEquals(_schedule["armedAt"], s["armedAt"]))
+            {
+                return false;
+            }
             s["enabled"] = false;
             s.Remove("nextRunAt");
             s.Remove("deferUntil");
@@ -310,6 +373,10 @@ public sealed partial class TaskRuntime
 
     internal void Finish(string status, string reason)
     {
+        if (Interlocked.Exchange(ref _finished, 1) != 0)
+        {
+            return;
+        }
         try
         {
             status = status == "done" ? _result ?? status : status;
@@ -320,6 +387,12 @@ public sealed partial class TaskRuntime
                 if (s["notice"]?["status"]?.ToString() == "approval")
                 {
                     s.Remove("notice");
+                }
+                if (!JToken.DeepEquals(_schedule["armedAt"], s["armedAt"]))
+                {
+                    status = "cancelled";
+                    History(s, status, "Task edited or paused.", _threadId, _branch);
+                    return true;
                 }
                 s["lastResult"] = status;
                 int failures = status == "failed" ? s.Value<int>("failures") + 1 : 0;
@@ -340,8 +413,7 @@ public sealed partial class TaskRuntime
         }
         finally
         {
-            Live.TryRemove((_user.UserID, _id), out _);
-            _stop.Dispose();
+            Live.TryRemove(new KeyValuePair<(string, string), TaskRuntime>((_user.UserID, _id), this));
         }
     }
 }

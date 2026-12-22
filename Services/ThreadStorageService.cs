@@ -471,7 +471,7 @@ public static class ThreadStorageService
         lock (ThreadWriteLock)
         {
             JObject thread = GetThread(user, threadId);
-            if (thread is null)
+            if (thread is null || thread["taskRunId"] is not null)
             {
                 return null;
             }
@@ -488,7 +488,7 @@ public static class ThreadStorageService
         lock (ThreadWriteLock)
         {
             JObject thread = GetThread(user, threadId);
-            if (thread is null)
+            if (thread is null || thread["taskRunId"] is not null)
             {
                 return null;
             }

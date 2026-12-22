@@ -83,7 +83,7 @@ public sealed partial class TaskRuntime
             ScheduleStore.UpdateObject(_user, storage, state =>
             {
                 Assign(state, key, value, increment);
-                _facts[scope] = state;
+                _facts[scope][key] = state[key];
             });
             TaskEvents.Publish(_user, "state", _id, key, path: _path);
         }
@@ -241,9 +241,22 @@ public sealed partial class TaskRuntime
     {
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, stop, Program.GlobalProgramCancel);
         cts.CancelAfter(TimeSpan.FromSeconds(_policy.Value<int?>("timeoutSeconds") ?? 1800));
-        CancellationToken ct = cts.Token;
+        try
+        {
+            await ExecuteActions(session, limits, cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested && !_stop.IsCancellationRequested && !stop.IsCancellationRequested && !Program.GlobalProgramCancel.IsCancellationRequested)
+        {
+            throw new TimeoutException("Task execution timed out.");
+        }
+    }
+
+    private async Task ExecuteActions(Session session, SessionLimits limits, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
-        if (!_user.HasPermission(LLMAssistantAPI.PermSchedules) || !_user.HasPermission(LLMAssistantAPI.PermChat) || ScheduleStore.Options(_user).Value<bool>("paused"))
+        if (!_user.HasPermission(LLMAssistantAPI.PermSchedules) || !_user.HasPermission(LLMAssistantAPI.PermChat) || ScheduleStore.Options(_user).Value<bool>("paused")
+            || !string.IsNullOrEmpty(_chatId) && !_user.HasPermission(LLMAssistantAPI.PermThreads)
+            || ScheduleTrigger.ReadDate(_policy["expiresAt"]) <= DateTime.UtcNow)
         {
             throw new OperationCanceledException();
         }
@@ -328,12 +341,22 @@ public sealed partial class TaskRuntime
                     _detail = "Skipped by rule.";
                     break;
                 case "defer":
+                    if (_signal.Value<string>("kind") == "manual" && !_schedule.Value<bool>("enabled"))
+                    {
+                        _result = "skipped";
+                        _detail = "A manual check cannot re-enable a paused task.";
+                        break;
+                    }
                     _result = "deferred";
                     ScheduleStore.Mutate(_user, _id, s =>
                     {
+                        if (ct.IsCancellationRequested || !JToken.DeepEquals(_schedule["armedAt"], s["armedAt"]))
+                        {
+                            return false;
+                        }
                         s["enabled"] = true;
                         s["deferUntil"] = DateTime.UtcNow.AddMinutes(action.Value<int>("minutes")).ToString("o");
-                        s["deferPath"] = _path;
+                        s["deferPath"] = _signal["path"] ?? new JArray();
                         return true;
                     });
                     break;

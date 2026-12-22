@@ -59,6 +59,12 @@ public class AssistantTaskToolTests
         JObject message = new() { ["role"] = "user", ["id"] = "a", ["content"] = "Check every hour" };
         JObject thread = new() { ["messages"] = new JArray(message), ["activeLeafId"] = "a" };
         Assert.True(AssistantTaskTool.DirectRequest(thread));
+        thread["mode"] = ThreadModes.Code;
+        Assert.False(AssistantTaskTool.DirectRequest(thread));
+        thread.Remove("mode");
+        thread["workspace"] = "user:project";
+        Assert.False(AssistantTaskTool.DirectRequest(thread));
+        thread.Remove("workspace");
         message["kind"] = "session_report";
         Assert.False(AssistantTaskTool.DirectRequest(thread));
         message.Remove("kind");
@@ -88,6 +94,7 @@ public class AssistantTaskToolTests
     [InlineData("""{"triggers":[{"kind":"event","event":"message","sourceId":"another-chat"}]}""")]
     [InlineData("""{"triggers":[{"kind":"event","event":"task"}]}""")]
     [InlineData("""{"triggers":[],"branches":[{"actions":[{"kind":"trigger","id":"other"}]}]}""")]
+    [InlineData("""{"triggers":[],"branches":[{"when":{"any":[{"field":"assistant.notes","op":"exists"}]},"actions":[{"kind":"skip"}]}]}""")]
     [InlineData("""{"triggers":[],"branches":[{"actions":[{"kind":"set","scope":"assistant","key":"a","value":1}]}]}""")]
     public void Chat_tools_cannot_choose_other_event_sources_trigger_peers_or_write_shared_state(string json)
         => Assert.NotNull(AssistantTaskTool.ScopeError(JObject.Parse(json)));

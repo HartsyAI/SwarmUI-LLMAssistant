@@ -108,6 +108,11 @@ public static class ToolExecutorService
                 }
             }
             string handlerId = tool["handlerId"]?.ToString();
+            if (Schedules.TaskBudget.NestedModel(handlerId) && session?.User is User taskUser && !string.IsNullOrEmpty(threadId)
+                && ThreadStorageService.GetThread(taskUser, threadId)?.Value<bool>("taskBudgeted") == true)
+            {
+                return Error("A task with a model budget cannot use tools that make separate model calls.");
+            }
             ToolHandler handler = ToolRegistryService.GetHandler(handlerId);
             if (handler is null)
             {

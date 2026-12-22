@@ -124,6 +124,25 @@ public class TaskRulesTests
     }
 
     [Theory]
+    [InlineData("{kind:'manual',event:'message'}")]
+    [InlineData("{kind:'manual',sourceId:'chat1'}")]
+    [InlineData("{kind:'idle',minutes:30,event:'reply'}")]
+    [InlineData("{kind:'event',event:'batch',minutes:30}")]
+    [InlineData("{kind:'event',event:'message',source:'chat1'}")]
+    [InlineData("{kind:'every',everyMinutes:30,event:'state'}")]
+    [InlineData("{kind:'cron',cron:'0 9 * * *',anchor:'2026-12-02T10:00:00Z'}")]
+    [InlineData("{kind:'at',at:'2026-12-02T10:30:00Z',unknown:true}")]
+    public void Unexpected_fields_are_rejected_for_both_task_trigger_forms(string json)
+    {
+        JObject request = Request($"[{json}]");
+        request["task"]["threadId"] = "chat1";
+        Assert.Contains("Unexpected trigger field", Build(request).Error);
+        request["task"]["triggers"] = new JArray();
+        request["trigger"] = JObject.Parse(json);
+        Assert.Contains("Unexpected trigger field", Build(request).Error);
+    }
+
+    [Theory]
     [InlineData("{mode:'linked'}")]
     [InlineData("{conditions:[]}")]
     [InlineData("{branches:[{if:{ai:'Run?'},actions:[{kind:'run'}]}]}")]

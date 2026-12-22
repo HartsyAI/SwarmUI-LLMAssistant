@@ -25,7 +25,9 @@ internal static class TaskEvents
 
     internal static void Subscribe(User user, JArray list)
     {
-        if (list.OfType<JObject>().Any(s => s.Value<bool>("enabled") && s["task"] is JObject))
+        if (list.OfType<JObject>().Any(s => s.Value<bool>("enabled") && s["task"] is JObject)
+            && user.HasPermission(LLMAssistantAPI.PermSchedules) && user.HasPermission(LLMAssistantAPI.PermChat)
+            && !ScheduleStore.Options(user).Value<bool>("paused"))
         {
             Mailboxes.GetOrAdd(user.UserID, _ => Channel.CreateBounded<JObject>(128));
         }
@@ -52,7 +54,12 @@ internal static class TaskEvents
         {
             return;
         }
-        Publish(user, message.Value<string>("role") == Roles.User ? "message" : "reply", thread.Value<string>("id"), message["content"]?.ToString());
+        bool sent = message.Value<string>("role") == Roles.User;
+        if (sent)
+        {
+            TaskRuntime.Sent(user, thread.Value<string>("id"));
+        }
+        Publish(user, sent ? "message" : "reply", thread.Value<string>("id"), message["content"]?.ToString(), messageId: message.Value<string>("id"));
     }
 
     internal static void AfterSession(User user, JObject thread)
@@ -63,23 +70,24 @@ internal static class TaskEvents
         }
     }
 
-    internal static bool Publish(User user, string kind, string source = "", string text = "", string status = "", int count = 0, JArray path = null, string target = null)
+    internal static bool Publish(User user, string kind, string source = "", string text = "", string status = "", int count = 0, JArray path = null, string target = null, string messageId = null)
     {
-        if (!Mailboxes.TryGetValue(user.UserID, out Channel<JObject> queue))
+        if (!Mailboxes.TryGetValue(user.UserID, out Channel<JObject> queue) || !user.HasPermission(LLMAssistantAPI.PermSchedules)
+            || !user.HasPermission(LLMAssistantAPI.PermChat) || kind is "message" or "reply" or "session" && !user.HasPermission(LLMAssistantAPI.PermThreads))
         {
             return false;
         }
         return queue.Writer.TryWrite(new JObject
         {
             ["kind"] = kind, ["sourceId"] = source, ["text"] = Clip(text), ["status"] = status, ["count"] = count,
-            ["at"] = DateTime.UtcNow.ToString("o"), ["path"] = path ?? [], ["target"] = target,
+            ["at"] = DateTime.UtcNow.ToString("o"), ["path"] = path ?? [], ["target"] = target, ["messageId"] = messageId,
         });
     }
 
     internal static bool Matches(JObject schedule, JObject signal)
     {
         string id = schedule.Value<string>("id");
-        if (!schedule.Value<bool>("enabled") || schedule["task"] is not JObject task
+        if (!schedule.Value<bool>("enabled") || schedule["task"] is not JObject task || signal.Value<string>("target") is string target && target != id
             || signal["path"] is JArray path && (path.Count >= 8 || path.Any(t => t.ToString() == id))
             || ScheduleTrigger.ReadDate(signal["at"]) < ScheduleTrigger.ReadDate(schedule["armedAt"] ?? schedule["createdAt"]))
         {
@@ -107,11 +115,31 @@ internal static class TaskEvents
     {
         if (Mailboxes.TryGetValue(user.UserID, out Channel<JObject> queue))
         {
-            // Bound the work done in a single pass, including events published by a task in this pass.
-            for (int i = 0; i < 32 && queue.Reader.TryRead(out JObject signal); i++)
+            // Take only the original batch so a conversation that is busy can wait until the next tick.
+            int take = Math.Min(queue.Reader.Count, 32);
+            for (int i = 0; i < take && queue.Reader.TryRead(out JObject signal); i++)
             {
                 foreach (JObject schedule in list.OfType<JObject>().Where(s => Matches(s, signal)))
                 {
+                    if (schedule["task"].Value<string>("mode") == "linked" && signal.Value<string>("messageId") is string messageId)
+                    {
+                        string chatId = signal.Value<string>("sourceId");
+                        JObject chat = ThreadStorageService.GetThread(user, chatId);
+                        string role = signal.Value<string>("kind") == "message" ? Roles.User : Roles.Assistant;
+                        JObject latest = ThreadStorageService.GetActivePath(chat).LastOrDefault(m => m.Value<string>("role") == role);
+                        if (latest?.Value<string>("id") != messageId)
+                        {
+                            continue;
+                        }
+                        if ((GenerationCancellationRegistry.IsActive(chatId) || TaskRuntime.IsTyping(user, chatId))
+                            && ScheduleTrigger.ReadDate(signal["at"]) > now.AddMinutes(-2))
+                        {
+                            JObject retry = (JObject)signal.DeepClone();
+                            retry["target"] = schedule["id"];
+                            queue.Writer.TryWrite(retry);
+                            continue;
+                        }
+                    }
                     await ScheduleService.StartOccurrence(user, schedule.Value<string>("id"), now, signal);
                 }
             }
@@ -123,7 +151,7 @@ internal static class TaskEvents
             {
                 await ScheduleService.StartOccurrence(user, id, now, new JObject { ["kind"] = "deferred", ["due"] = s["deferUntil"], ["path"] = s["deferPath"] });
             }
-            foreach (JObject trigger in Triggers(s).Where(t => t.Value<string>("kind") == "idle"))
+            foreach (JObject trigger in Triggers(s).Where(t => t.Value<string>("kind") == "idle" && user.HasPermission(LLMAssistantAPI.PermThreads)))
             {
                 string threadId = s["task"].Value<string>("threadId");
                 JObject thread = ThreadStorageService.GetThread(user, threadId);
@@ -142,7 +170,7 @@ internal static class TaskEvents
             }
         }
         foreach (IGrouping<string, JObject> group in list.OfType<JObject>().Where(s => s.Value<bool>("enabled")
-            && Triggers(s).Any(t => t.Value<string>("event") == "workspace")).GroupBy(s => s["task"].Value<string>("workspace")))
+            && Triggers(s).Any(t => t.Value<string>("kind") == "event" && t.Value<string>("event") == "workspace")).GroupBy(s => s["task"].Value<string>("workspace")))
         {
             if (!string.IsNullOrEmpty(group.Key) && user.HasPermission(LLMAssistantAPI.PermCodeMode) && Checking.TryAdd((user.UserID, group.Key), 0))
             {
@@ -188,7 +216,8 @@ internal static class TaskEvents
                 bool changed = false;
                 ScheduleStore.Mutate(user, id, s =>
                 {
-                    if (!s.Value<bool>("enabled") || s["task"]?["workspace"]?.ToString() != group.Key || s.Value<string>("workspaceStamp") == stamp)
+                    if (!s.Value<bool>("enabled") || !JToken.DeepEquals(s["armedAt"], item["armedAt"])
+                        || s["task"]?["workspace"]?.ToString() != group.Key || s.Value<string>("workspaceStamp") == stamp)
                     {
                         return false;
                     }
@@ -198,7 +227,10 @@ internal static class TaskEvents
                 });
                 if (changed)
                 {
-                    await ScheduleService.StartOccurrence(user, id, DateTime.UtcNow, new JObject { ["kind"] = "workspace", ["sourceId"] = group.Key, ["count"] = count });
+                    await ScheduleService.StartOccurrence(user, id, DateTime.UtcNow, new JObject
+                    {
+                        ["kind"] = "workspace", ["sourceId"] = group.Key, ["count"] = count, ["at"] = DateTime.UtcNow.ToString("o"),
+                    });
                 }
             }
         }

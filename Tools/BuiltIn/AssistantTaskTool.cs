@@ -39,14 +39,21 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
         {
             return false;
         }
-        return user is null || string.IsNullOrEmpty(threadId) || gate.Mode != ApprovalModes.Auto || gate.HasPriorCall || !gate.InteractiveChat
-            || !ScheduleStore.Options(user).Value<bool>("autoActivate") || !DirectRequest(ThreadStorageService.GetThread(user, threadId));
+        if (user is null || string.IsNullOrEmpty(threadId) || gate.Mode != ApprovalModes.Auto || gate.HasPriorCall || !gate.InteractiveChat
+            || !ScheduleStore.Options(user).Value<bool>("autoActivate"))
+        {
+            return true;
+        }
+        JObject chat = ThreadStorageService.GetThread(user, threadId);
+        // Project instruction files are injected separately from conversation history.
+        return !DirectRequest(chat) || SessionManager.EffectiveToolIds(user, chat).Overlaps(ToolConstants.CodeIds);
     }
 
     /// <summary>A saved tool result, session report or document anywhere in context also rules out automatic activation.</summary>
     internal static bool DirectRequest(JObject chat)
     {
-        if (chat is null || SessionManager.IsSession(chat) || chat[ScheduleFields.HostMarker] is not null || ChatDocuments.IsMarked(chat))
+        if (chat is null || SessionManager.IsSession(chat) || chat[ScheduleFields.HostMarker] is not null || ChatDocuments.IsMarked(chat)
+            || CodeModeService.IsCodeThread(chat) || !string.IsNullOrEmpty(chat.Value<string>("workspace")))
         {
             return false;
         }
@@ -234,6 +241,13 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
         }
         if (task["branches"] is JArray branches)
         {
+            foreach (JObject condition in branches.OfType<JObject>().Select(b => b["when"]).OfType<JObject>().SelectMany(w => w.DescendantsAndSelf().OfType<JObject>()))
+            {
+                if (condition.Value<string>("field")?.Split('.')[0] is "chat" or "assistant")
+                {
+                    return "Configure access to shared variables in Tasks.";
+                }
+            }
             foreach (JObject action in branches.OfType<JObject>().SelectMany(b => b["actions"].OfType<JObject>()))
             {
                 if (action["kind"]?.ToString() == "trigger" || action["scope"]?.ToString() is "chat" or "assistant")

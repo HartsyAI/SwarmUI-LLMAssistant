@@ -184,3 +184,51 @@ test('concurrent starts claim only one turn and Stop cancels it', async ({ llm }
     expect((await get(llm, id)).runCount).toBe(1);
     expect(JSON.stringify((await thread(llm, threadId)).messages)).not.toContain('Should never arrive');
 });
+
+test('manual deferral cannot rearm a disabled timer and a paused approval cannot resume it', async ({ llm }) => {
+    let timer = { kind: 'every', everyMinutes: 30 };
+    let off = await save(llm, {
+        triggers: [timer], branches: [{ actions: [{ kind: 'defer', minutes: 10 }] }]
+    }, { enabled: false });
+    await run(llm, off);
+    await expect.poll(async () => (await get(llm, off)).history?.[0]?.status).toBe('skipped');
+    expect((await get(llm, off)).enabled).toBe(false);
+    expect((await get(llm, off)).deferUntil).toBeUndefined();
+    let id = await save(llm, { triggers: [timer], branches: [{ actions: [
+        { kind: 'approval', text: 'Wait here' }, { kind: 'defer', minutes: 10 }
+    ] }] });
+    await run(llm, id);
+    await expect.poll(async () => (await get(llm, id)).pendingAction?.id).toBeTruthy();
+    let approvalId = (await get(llm, id)).pendingAction.id;
+    expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId: id, enabled: false })).success).toBe(true);
+    await expect.poll(async () => (await get(llm, id)).history?.[0]?.status).toBe('cancelled');
+    expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId: id, approvalId, approve: true })).success).not.toBe(true);
+    expect((await get(llm, id)).enabled).toBe(false);
+    expect((await get(llm, id)).deferUntil).toBeUndefined();
+});
+
+test('a timeout counts as a failure and stops future runs at the configured limit', async ({ llm }) => {
+    await setScenarios([{ match: 'runtime-test', rounds: [{ delayMs: 15000, text: 'too late' }] }]);
+    let id = await save(llm, { mode: 'independent', policy: { timeoutSeconds: 1, maxFailures: 1 } });
+    await run(llm, id);
+    await expect.poll(async () => (await get(llm, id)).history?.[0]?.status).toBe('failed');
+    expect(await get(llm, id)).toMatchObject({ enabled: false, failures: 1 });
+});
+
+test('message events dispatch a rule without sending paused messages to the task after resume', async ({ llm }) => {
+    let id = await save(llm, {
+        triggers: [{ kind: 'event', event: 'message' }],
+        branches: [{ when: { field: 'event.text', op: 'contains', value: 'ping' }, actions: [{ kind: 'increment', key: 'seen' }] }]
+    });
+    try {
+        expect((await api(llm, 'LLMAssistantSaveSchedule', { paused: true })).success).toBe(true);
+        await send(llm, 'ping while paused');
+        await expect(lastAssistant(llm)).toContainText('ping while paused');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveSchedule', { paused: false });
+    }
+    await send(llm, 'ping while active');
+    await expect(lastAssistant(llm)).toContainText('ping while active');
+    expect((await done(llm, id)).state).toEqual({ seen: 1 });
+});

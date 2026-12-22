@@ -46,11 +46,16 @@ class LLMASchedulesSettings {
     }
 
     /** Occupancy signal, never the text being typed. */
-    typing() {
+    typing(event) {
+        // Ignore restored drafts, queued sends, commands and synthetic input events.
+        if (!event.isTrusted || !event.target.value.trim() || document.activeElement != event.target) {
+            return;
+        }
         let id = LLMAState.activeThreadId;
-        if (this.linked.has(id) && (this.typingThread != id || Date.now() - this.lastTyping >= 8000)) {
+        if (this.linked.has(id) && (this.typingThread != id || this.typingLeaf != LLMAState.activeLeafId || Date.now() - this.lastTyping >= 8000)) {
             this.lastTyping = Date.now();
             this.typingThread = id;
+            this.typingLeaf = LLMAState.activeLeafId;
             this.checkNotices(id);
         }
     }
@@ -67,7 +72,7 @@ class LLMASchedulesSettings {
             let next = new Set();
             let approval = 0;
             let leaf = LLMAState.activeLeafId;
-            let leaves = new Set();
+            let leaves = new Map();
             for (let item of reply.notices || []) {
                 let key = item.id + '/' + item.at;
                 next.add(key);
@@ -75,8 +80,15 @@ class LLMASchedulesSettings {
                     approval++;
                 }
                 else if (item.status == 'linked' && item.threadId == LLMAState.activeThreadId) {
-                    if (item.leafId && item.leafId != leaf && !this.notices.has(key)) {
-                        leaves.add(item.leafId);
+                    if (item.leafId == leaf || LLMAState.messages.some(message => message.id == item.leafId)) {
+                        this.unread.delete(key);
+                    }
+                    else if (!this.notices.has(key) || this.unread.has(key)) {
+                        // Keep the badge and retry later when the user is typing, editing or generating.
+                        this.unread.add(key);
+                        if (item.leafId && !LLMAState.allNodes?.some(message => message.id == item.leafId)) {
+                            leaves.set(item.leafId, key);
+                        }
                     }
                 }
                 else if (!this.notices.has(key)) {
@@ -87,9 +99,13 @@ class LLMASchedulesSettings {
             this.unread = new Set([...this.unread].filter(key => next.has(key)));
             this.showCount(this.unread.size + approval);
             let safe = () => !LLMAState.isGenerating && LLMAState.activeLeafId == leaf
-                && !document.querySelector('#llma-messages textarea') && !document.getElementById('llma-input')?.value;
+                && !LLMAState.messages.some(m => m.unsaved) && !document.querySelector('#llma-messages textarea') && !document.getElementById('llma-input')?.value;
             if (leaves.size && safe()) {
                 await llmaReloadActiveThread(thread => safe() && leaves.has(thread.activeLeafId));
+                for (let message of LLMAState.messages) {
+                    this.unread.delete(leaves.get(message.id));
+                }
+                this.showCount(this.unread.size + approval);
             }
         }
         catch {
@@ -411,6 +427,9 @@ class LLMASchedulesSettings {
         document.getElementById('llma-sched-preview').addEventListener('click', () => this.preview());
         document.getElementById('llma-schedules-add').style.display = 'none';
         this.updateVisibility();
+        // Compare the form with its initial values. Controls can reorder tool IDs, round a date to
+        // the minute or normalize time zones. None of those should take ownership away from a chat.
+        this.originalDraft = schedule ? JSON.stringify({ ...this.definition(), enabled: undefined }) : null;
         editor.scrollIntoView({ block: 'start' });
     }
 
@@ -527,7 +546,14 @@ class LLMASchedulesSettings {
             if (!schedule) {
                 return;
             }
-            await llmaRequest('LLMAssistantSaveSchedule', { schedule });
+            if (this.editing && JSON.stringify({ ...schedule, enabled: undefined }) == this.originalDraft) {
+                if (schedule.enabled != this.editing.enabled) {
+                    await llmaRequest('LLMAssistantSaveSchedule', { scheduleId: schedule.id, enabled: schedule.enabled });
+                }
+            }
+            else {
+                await llmaRequest('LLMAssistantSaveSchedule', { schedule });
+            }
         }
         catch (error) {
             let out = document.getElementById('llma-sched-preview-out');
@@ -551,6 +577,7 @@ class LLMASchedulesSettings {
     /** Closes the editor. */
     closeEditor() {
         this.editing = null;
+        this.originalDraft = null;
         this.advanced = null;
         this.editorOpen = false;
         document.getElementById('llma-task-browser').hidden = false;
@@ -576,7 +603,7 @@ function llmaSetupSchedulesTab() {
     if (permissions.hasPermission('llm_schedules')) {
         link.hidden = false;
         link.addEventListener('click', () => manager.show());
-        document.getElementById('llma-input').addEventListener('input', () => manager.typing());
+        document.getElementById('llma-input').addEventListener('input', event => manager.typing(event));
         manager.checkNotices();
         setInterval(() => manager.checkNotices(), 30000);
     }

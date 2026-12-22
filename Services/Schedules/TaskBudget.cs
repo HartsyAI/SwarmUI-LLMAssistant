@@ -9,6 +9,9 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 /// A backend without usage reports (or a crash) leaves the reservation in place, independent of chat retention.</summary>
 internal sealed class TaskBudget(User user, string id, JObject policy)
 {
+    /// <summary>These tools can dispatch additional model requests outside the turn runner's accounting.</summary>
+    internal static bool NestedModel(string handler) => handler is ToolConstants.CaptionImage or ToolConstants.BatchCaptionFolder or ToolConstants.FuseImageDescriptions;
+
     private long _remaining = policy.Value<long?>("maxTokens") ?? long.MaxValue;
     private decimal _reserved;
     private int _requested;

@@ -242,6 +242,7 @@ public static class BackgroundTurnService
         {
             Logs.Error($"[LLMAssistant] Session {entry.ThreadId} stopped on an error: {ex.Message}");
             entry.Invocation?.Finish("failed", ex.Message);
+            entry.Invocation = null;
             SessionManager.FinishTurn(user, entry.ThreadId, SessionStatuses.Failed, ex.Message);
             lock (Gate)
             {
@@ -250,6 +251,12 @@ public static class BackgroundTurnService
         }
         finally
         {
+            // A Stop can drain the initial inbox between launch and the first dequeue.
+            if (entry.Invocation is not null)
+            {
+                entry.Invocation.Finish("cancelled", "Stopped before the first action.");
+                SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+            }
             Pump(entry.UserId);
         }
     }

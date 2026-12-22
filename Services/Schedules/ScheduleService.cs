@@ -178,6 +178,11 @@ public static class ScheduleService
                 else if (kind == "idle")
                 {
                     string key = signal.Value<string>("key");
+                    if (s["task"]?["threadId"]?.ToString() != signal.Value<string>("sourceId")
+                        || !TaskEvents.Triggers(s).Any(t => t.Value<string>("kind") == "idle" && t["minutes"]?.ToString() == key))
+                    {
+                        return false;
+                    }
                     s["idleLeaves"] ??= new JObject();
                     if (s["idleLeaves"][key]?.ToString() == signal.Value<string>("leaf"))
                     {
@@ -186,7 +191,7 @@ public static class ScheduleService
                     s["idleLeaves"][key] = signal["leaf"];
                 }
                 else if (kind == "workspace" && s["task"]?["workspace"]?.ToString() != signal.Value<string>("sourceId")
-                    || kind is not ("manual" or "workspace") && !TaskEvents.Matches(s, signal))
+                    || kind != "manual" && !TaskEvents.Matches(s, signal))
                 {
                     return false;
                 }
