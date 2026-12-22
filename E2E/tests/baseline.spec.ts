@@ -19,6 +19,36 @@ test('a message streams a reply and the model receives the system prompt and the
     expect(chat[0].stream).toBe(true);
 });
 
+test('a stale model-list snapshot does not claim a model is loading', async ({ llm }) => {
+    await setScenarios([{ match: 'status check', rounds: [{ text: 'ready', delayMs: 3000 }] }]);
+    for (let loaded of [false, true, false]) {
+        await llm.evaluate((isLoaded) => {
+            let state = (0, eval)('LLMAState');
+            let model = state.availableModels.find((item: any) => item.id === state.currentModel);
+            if (!model) throw new Error('Selected mock model was not found');
+            model.is_loaded = isLoaded;
+        }, loaded);
+        await send(llm, 'status check');
+        await expect(lastAssistant(llm).locator('.llma-load-status-text')).toHaveText('Processing prompt');
+        await expect(lastAssistant(llm)).toContainText('ready', { timeout: 15_000 });
+    }
+});
+
+test('backend model loading and ready events update the status', async ({ llm }) => {
+    let socket: import('@playwright/test').WebSocketRoute | undefined;
+    await llm.routeWebSocket(/LLMAssistantSendMessageWS/, ws => {
+        socket = ws;
+        ws.onMessage(() => ws.send(JSON.stringify({ status: 'loading_model', model: 'mock-model' })));
+    });
+    await send(llm, 'check explicit loading status');
+    await expect(lastAssistant(llm).locator('.llma-load-status-text')).toHaveText('Loading model mock-model…');
+    expect(socket).toBeTruthy();
+    socket!.send(JSON.stringify({ status: 'model_ready' }));
+    await expect(lastAssistant(llm).locator('.llma-load-status-text')).toHaveText('Processing prompt');
+    await llm.locator('#llma-stop-btn').click();
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
+});
+
 test('the chat is saved, titled and survives a reload', async ({ llm }) => {
     await setScenarios([{ match: 'remember this', rounds: [{ text: 'saved reply' }] }]);
     await send(llm, 'remember this');
