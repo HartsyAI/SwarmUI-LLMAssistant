@@ -16,6 +16,14 @@ What real backends do that the scripted mock does not, and what the extension do
 
 Scenarios ran with the composer's Thinking switch off. The local engine is the only provider covered, so nothing here says how an OpenAI-compatible server behaves.
 
+## Conversation cache follow-up
+
+On 2026-12-22, a separate browser test used SwarmUI 0.9.8.4 and HartsyInference Engine `2.0.0-alpha.499` on an RTX 3060 with 12 GB VRAM. The local backend used VRAM Mode Auto, Reuse Chat Memory on, Unload After Each Reply off and a free-RAM floor of 0. In one `Qwen3-4B-Q4_K_M.gguf` chat, the first request reported 119 prompt tokens, 0 cached and 408 ms to first token. The next reported 178 prompt tokens, 119 cached and 66 ms to first token. These two measurements show reuse in that run, not a general speed guarantee.
+
+In the same environment, several `Qwen3.5-9B-Q4_K_M.gguf` turns reported zero cached tokens. The model loaded through the SSM pipeline. In the source for alpha.499, the ordinary prefix store excludes SSM pipelines and recurrent prefix reuse requires an interface implemented by Qwen4, not Qwen3.5. Therefore Reuse Chat Memory does not provide conversation-prefix reuse for this model on this engine version. Other versions can behave differently. A zero cached count alone does not identify the reason for a miss.
+
+In alpha.499, Qwen4 recurrent reuse has a separate behavior: when no explicit prefix key is supplied, the engine can still use a fallback scoped to its tenant and loaded model if its recurrent reuse setting is enabled. It checks whether prompt tokens match the retained prefix. Consequently, switching off Reuse Chat Memory in this extension does not by itself guarantee that Qwen4 recurrent reuse is disabled in that engine version. An engine-level opt-out is needed for that guarantee.
+
 ## Results
 
 The latest full run: 8 passed, 3 failed, 1 skipped in 7.3 minutes, 22 model requests counted, about 73,000 tokens counted (both figures keep the worst case where usage was not reported), 1 image. Earlier full runs gave the same results. The three failures are the two defects below. Afterwards the run's 11 chats, 1 preset and 1 image were gone and the models it loaded were unloaded.

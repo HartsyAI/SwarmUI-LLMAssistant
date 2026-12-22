@@ -4,6 +4,7 @@ using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Compaction;
 using Hartsy.Extensions.LLMAssistant.Services.Context;
 using Hartsy.Extensions.LLMAssistant.Services.Memory;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -12,6 +13,27 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <summary>Fitting the history into the window: the newest messages that fit, a summary kept at the front, the reply's reserve, and the per-model replay and memory caps.</summary>
 public class ContextFitTests
 {
+    [Fact]
+    public void CompareFitsEachLaneIndependentlyWithoutChangingSavedHistory()
+    {
+        List<ChatMessageData> history = Conversation(10);
+        ModelContextProfile profile = ModelContextProfile.Defaults with { AutoCompact = false };
+        (List<ChatMessageData> small, int omitted) = ChatEndpoints.FitCompareHistory(history, false, 1000, profile, 0, 0.25);
+        (List<ChatMessageData> big, int bigOmitted) = ChatEndpoints.FitCompareHistory(history, false, 10000, profile, 0, 0.25);
+        Assert.True(omitted > 0);
+        Assert.Equal(0, bigOmitted);
+        Assert.Equal(10, history.Count);
+        Assert.Contains(history[^1].Content, small[^1].Content);
+        Assert.Same(history, big);
+        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, false, 100, profile, 100, 0.25));
+    }
+
+    [Fact]
+    public void CompareRefusesWhenSummaryAndNewestCannotFitTogether()
+    {
+        List<ChatMessageData> history = [Msg(0), Msg(1)];
+        Assert.Throws<InvalidOperationException>(() => ChatEndpoints.FitCompareHistory(history, true, 150, ModelContextProfile.Defaults, 0, 0.25));
+    }
     // Each message is 400 characters, which is 100 tokens. Its first two characters name it, so a test can tell which were kept.
     private static ChatMessageData Msg(int i, string role = "user") => new() { Role = role, Content = $"{i:D2}" + new string('x', 398) };
 

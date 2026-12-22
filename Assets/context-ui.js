@@ -663,6 +663,8 @@ class LLMAContextProfiles {
         if (reply?.success && request == this.profileRequest && scope == this.scope && JSON.stringify(values) == JSON.stringify(this.draft)) {
             this.dirty = false;
             llmaShowToast(translate('Context profile saved.'), 'success');
+            await llmaLoadSettings();
+            llmaContext.updateBar();
             await this.select();
         }
     }
@@ -678,6 +680,8 @@ class LLMAContextProfiles {
         if (reply?.success && request == this.profileRequest && scope == this.scope) {
             this.dirty = false;
             llmaShowToast(translate('Context profile reset.'), 'success');
+            await llmaLoadSettings();
+            llmaContext.updateBar();
             await this.select();
         }
     }

@@ -18,6 +18,7 @@ public static class ContextEndpoints
     private static readonly (string Key, string Label, string Hint)[] ProfileFields =
     [
         ("autoCompact", "Shorten Long Chats", "Summarize the start of a chat on its own when it nears the limit."),
+        ("contextWindow", "Working Context Window", "Practical context budget for this model in tokens. Leave blank to use the global or model limit."),
         ("compactThreshold", "Shorten At", "The share of the window that triggers shortening, 0 to 1."),
         ("keepRecentMessages", "Keep Recent Messages", "How many of the newest messages a summary leaves as they are, 1 to 64."),
         ("summaryMaxTokens", "Summary Max Tokens", "The most tokens a summary may take, 200 to 8000."),
@@ -379,7 +380,7 @@ public static class ContextEndpoints
         {
             return "shared";
         }
-        if (parameters is not null && key is "autoCompact" or "compactThreshold" && parameters[key] is JValue { Type: JTokenType.Boolean or JTokenType.Float or JTokenType.Integer })
+        if (parameters is not null && key is "autoCompact" or "compactThreshold" or "contextWindow" && parameters[key] is JValue { Type: JTokenType.Boolean or JTokenType.Float or JTokenType.Integer })
         {
             return "global";
         }
@@ -409,6 +410,7 @@ public static class ContextEndpoints
     private static JToken ProfileValue(ModelContextProfile profile, string key) => key switch
     {
         "autoCompact" => profile.AutoCompact,
+        "contextWindow" => profile.ContextWindow,
         "compactThreshold" => profile.CompactThreshold,
         "keepRecentMessages" => profile.KeepRecentMessages,
         "summaryMaxTokens" => profile.SummaryMaxTokens,

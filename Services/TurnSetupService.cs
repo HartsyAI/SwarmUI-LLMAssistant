@@ -80,7 +80,7 @@ public static class TurnSetupService
         // The chat-model style for the model answering this turn goes right after the instruction, before anything else is appended; its tools task is on when tools are really sent (see LlmAddendumService).
         (systemPrompt, LlmAddendum addendum) = await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, model, modelInfo, enabledTools.Count > 0);
         // A chat in code mode is told how to work as a coding agent. The text never changes within a chat, so it goes early, where it keeps the reused prefix long (see CodeModePromptService).
-        systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
+        systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings, thread));
         systemPrompt = thread.Value<bool>("taskInCharacter")
             ? systemPrompt + "\n\nStay in character. Write only your contribution to the scene. Do not speak for the user or add a work report."
             : SessionManager.AppendSessionNote(systemPrompt, thread);
@@ -118,9 +118,11 @@ public static class TurnSetupService
         }
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
-        int window = ContextWindowService.Resolve(modelInfo, settings);
+        int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
+        string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
+        CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
         // Each message's size before any trim, for the budget's recent/older split.
         List<long> fullSizes = history.Select(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar)).ToList();
         long fixedTokens = CompactionPlanner.Tokens(systemPrompt, tokensPerChar) + toolTokens;
@@ -128,16 +130,21 @@ public static class TurnSetupService
         bool leadsWithSummary = LeadsWithSummary(thread);
         List<ChatMessageData> fitted = FitHistory(history, leadsWithSummary, window, profile, fixedTokens, tokensPerChar);
         int historyOverflow = history.Count - fitted.Count;
+        if (historyOverflow > 0)
+        {
+            fitted = FitHistory(history, leadsWithSummary, window, profile, fixedTokens + 128, tokensPerChar);
+            historyOverflow = history.Count - fitted.Count;
+        }
         // The smallest request that can be sent is the instructions, the tools, the reserve and the newest message. When even that overflows, no trimming makes
         // this reply fit: it is said plainly rather than sent silently over.
         long newestTokens = history.Count > 0 ? MessageTokens(history[^1], profile.ToolReplayChars, tokensPerChar) : 0;
-        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newestTokens + profile.ReserveOutputTokens) && notify is not null && !dryRun)
+        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newestTokens + profile.ReserveOutputTokens) && !dryRun)
         {
-            await notify(new JObject { ["windowTooSmall"] = new JObject { ["window"] = window, ["fixedTokens"] = fixedTokens + newestTokens } });
+            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Reduce them or increase the window.");
         }
-        if (historyOverflow > 0 && profile.AutoCompact)
+        if (historyOverflow > 0)
         {
-            // The last tier: pruning and summarizing did not make the request fit (or the summary failed). The oldest messages are left out of this request only,
+            // The last tier: pruning and summarizing did not make the request fit, failed, or were switched off. The oldest messages are left out of this request only,
             // never from the chat, and the model is told so; the client is told too.
             history = WithOmittedNotice(JoinUserRuns(fitted), historyOverflow);
             if (notify is not null && !dryRun)
@@ -145,10 +152,12 @@ public static class TurnSetupService
                 await notify(new JObject { ["contextTrimmed"] = historyOverflow });
             }
         }
+        if (!dryRun && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + history.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar))))
+        {
+            throw new InvalidOperationException("The instructions, retained conversation and reply reserve exceed the working context window. Reduce them or increase the window.");
+        }
         // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
-        string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
-        CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
-        bool sentTrimmed = historyOverflow > 0 && profile.AutoCompact;
+        bool sentTrimmed = historyOverflow > 0;
         JObject budget = BuildBudget(window, profile, tokensPerChar, fixedTokens, toolTokens, memorySection, fullSizes, leadsWithSummary ? 1 : 0, fitted.Count - (leadsWithSummary ? 1 : 0), history, sentTrimmed, historyOverflow, wouldCompact);
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
         input.RequestSession = session;
@@ -157,7 +166,7 @@ public static class TurnSetupService
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
-        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);
+        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);
     }
 
     /// <summary>The request's window spent slice by slice, for the dry run and the context inspector: the reply's reserve, the instructions (which include the
@@ -214,8 +223,7 @@ public static class TurnSetupService
     /// <paramref name="window"/> beside <paramref name="fixedTokens"/> (the instructions and the tools' definitions). The allocator gives the history what
     /// is left after the reserve and the fixed parts; <see cref="ContextBudget.KeepNewest"/> keeps the newest messages that fit, and always the newest
     /// <see cref="ModelContextProfile.KeepRecentMessages"/>. When those newest messages alone do not fit, only the newest message is kept. A summary at the front is
-    /// never dropped. An unknown window, or a history that already fits, is returned as it is. Whether the trimmed history is sent is the caller's choice: a chat with
-    /// automatic compaction off is sent whole, as it always was, and the caller reports the overflow (<see cref="PreparedTurn.HistoryOverflowMessages"/>).</summary>
+    /// never dropped. An unknown window, or a history that already fits, is returned as it is. The caller reports any messages omitted from the request.</summary>
     internal static List<ChatMessageData> FitHistory(List<ChatMessageData> history, bool leadsWithSummary, int window, ModelContextProfile profile, long fixedTokens,
         double tokensPerChar = TokenCalibrationService.DefaultTokensPerChar)
     {

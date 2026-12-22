@@ -113,6 +113,25 @@ test('the Context Window setting overrides what the model states', async ({ llm 
     await expect(llm.locator('#llma-ctx-tokens')).toHaveText('Last context: 1,200 / 10,000 tokens');
 });
 
+test('model working window applies with shortening off and warns when old turns are omitted', async ({ llm }) => {
+    await setContext(llm, { auto: false });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-profile-model').selectOption('mock-model');
+    await llm.locator('#llma-profile-contextWindow').fill('2000');
+    await llm.locator('.llma-profile-save').click();
+    await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
+    await llm.locator('#llma-settings-close').click();
+    await setScenarios([exchange('first long', 'A'.repeat(2000), 300), exchange('second long', 'B'.repeat(2000), 400), exchange('last short', 'Finished.', 500)]);
+    await exchangeWith(llm, 'first long ' + 'x'.repeat(1800), 'AAAA');
+    await exchangeWith(llm, 'second long ' + 'y'.repeat(1800), 'BBBB');
+    await exchangeWith(llm, 'last short', 'Finished.');
+    await expect(llm.locator('.llma-toast')).toContainText('oldest messages were left out');
+    let [request] = await requestsFor('last short');
+    expect(JSON.stringify(conversation(request))).not.toContain('first long');
+    await expect(llm.locator('#llma-ctx-tokens')).toContainText('/ 2,000 tokens');
+});
+
 test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }) => {
     await setScenarios([
         summarizer('SUMMARY: the user greeted and counted to two.'),

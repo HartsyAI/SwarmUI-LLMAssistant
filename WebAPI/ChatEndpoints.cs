@@ -1305,13 +1305,24 @@ public static class ChatEndpoints
                 // Each lane gets the chat-model style of its own model (the same call as a single-model turn makes in TurnSetupService).
                 systemPrompt = (await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, L.Model, modelInfo, enabledTools.Count > 0)).Prompt;
                 // The code-mode preamble, sized to this lane's own model.
-                systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings));
+                systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings, thread));
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
                 systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
-                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(CodeModePromptService.WithTurnNote(baseHistory, laneNote), systemPrompt, L.Model, session.User, ContextProfileService.Resolve(L.Model, settings, thread).ToolReplayChars);
+                ModelContextProfile laneProfile = ContextProfileService.Resolve(L.Model, settings, thread);
+                int laneWindow = ContextWindowService.Resolve(modelInfo, settings, thread);
+                double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
+                long fixedTokens = CompactionPlanner.Tokens(systemPrompt, ratio) + (long)Math.Ceiling(ContextWindowService.ToolDefinitionChars(OfferedTools(enabledTools, session, assistantId)) * ratio);
+                List<ChatMessageData> laneHistory = CodeModePromptService.WithTurnNote(baseHistory, laneNote);
+                (List<ChatMessageData> fittedHistory, int omitted) = FitCompareHistory(laneHistory, TurnSetupService.LeadsWithSummary(thread), laneWindow, laneProfile, fixedTokens, ratio);
+                laneHistory = fittedHistory;
+                if (omitted > 0)
+                {
+                    await SendJsonLane(socket, sendLock, lane, new JObject { ["contextTrimmed"] = omitted });
+                }
+                ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(laneHistory, systemPrompt, L.Model, session.User, laneProfile.ToolReplayChars);
                 input.RequestSession = session;
                 input.ConversationId = ThreadConversationId(threadId);
                 input.BackendId = L.BackendId;
@@ -1403,6 +1414,28 @@ public static class ChatEndpoints
     /// <see cref="LLMMediaAttachment"/>s and propagated so vision-capable backends can pass them.
     /// <para>With a <paramref name="user"/>, the text of attached documents is put in front of the messages that carry them, as quoted data, within the room a window of
     /// <paramref name="contextWindow"/> tokens leaves (see <see cref="ChatDocuments.AddToHistory"/>).</para></summary>
+    internal static (List<ChatMessageData> History, int Omitted) FitCompareHistory(List<ChatMessageData> history, bool summary, int window, ModelContextProfile profile, long fixedTokens, double ratio)
+    {
+        long newest = history.Count > 0 ? TurnSetupService.MessageTokens(history[^1], profile.ToolReplayChars, ratio) : 0;
+        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + newest + profile.ReserveOutputTokens))
+        {
+            throw new InvalidOperationException("The instructions, tools, newest message and reply reserve exceed the working context window. Reduce them or increase the window.");
+        }
+        List<ChatMessageData> fitted = TurnSetupService.FitHistory(history, summary, window, profile, fixedTokens, ratio);
+        int omitted = history.Count - fitted.Count;
+        if (omitted > 0)
+        {
+            fitted = TurnSetupService.FitHistory(history, summary, window, profile, fixedTokens + 128, ratio);
+            omitted = history.Count - fitted.Count;
+        }
+        List<ChatMessageData> result = omitted > 0 ? TurnSetupService.WithOmittedNotice(TurnSetupService.JoinUserRuns(fitted), omitted) : history;
+        if (window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + result.Sum(m => (long)TurnSetupService.MessageTokens(m, profile.ToolReplayChars, ratio))))
+        {
+            throw new InvalidOperationException("The instructions, retained conversation and reply reserve exceed the working context window. Reduce them or increase the window.");
+        }
+        return (result, omitted);
+    }
+
     internal static List<ChatMessageData> BuildHistoryFromThread(JObject thread, JObject settings, JObject rawInput, User user = null, int contextWindow = 0)
     {
         List<ChatMessageData> history = [];
@@ -1486,7 +1519,7 @@ public static class ChatEndpoints
         }
         List<JObject> path = ThreadStorageService.GetActivePath(thread);
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
-        int window = ContextWindowService.Resolve(modelInfo, settings);
+        int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         int documentBudget = DocumentCaps.From(settings).Budget(window);
         // What this model's text takes per character, as its replies have measured it (see TokenCalibrationService).
         double ratio = TokenCalibrationService.RatioFor(user, modelInfo?.Id);
