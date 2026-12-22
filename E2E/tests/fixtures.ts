@@ -288,6 +288,10 @@ export const test = base.extend<{ llm: Page }>({
             let deleted = await api(page, 'LLMAssistantDeleteThread', { threadId: thread.id });
             expect(deleted.success).toBe(true);
         }
+        // Clearing session state falls back to the user's last saved model. Reset that too so a previous
+        // tool-availability test cannot swap the comparison lanes or turn a picker change into a re-selection.
+        let resetModel = await api(page, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ currentModel: 'mock-model' }) });
+        expect(resetModel.success, JSON.stringify(resetModel)).toBe(true);
         let cleared = await api(page, 'LLMAssistantSetSessionState', { state: { activeThreadId: null, compareMode: null, compareModelB: null, currentModel: null } });
         expect(cleared.success).toBe(true);
         // The first-run guide would show to a user with no chats; the other specs start past it (onboarding.spec.ts runs it again).
