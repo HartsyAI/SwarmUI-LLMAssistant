@@ -26,6 +26,7 @@
 .llma-task-card svg { flex-shrink: 0; color: var(--text-soft); }
 .llma-task-card .small, .llma-tasks .small, .llma-tasks .text-muted { color: var(--text-soft) !important; }
 .llma-tasks .list-group-item { color: var(--text); border-color: var(--light-border); }
+.llma-tasks .input-group { width: 100%; max-width: none; }
 .llma-tasks .llma-schedule-text { min-width: 0; flex: 1 1 240px; }
 .llma-tasks .badge { max-width: 100%; white-space: normal; text-align: left; }
 .llma-task-history { font-size: 13px; overflow-wrap: anywhere; }

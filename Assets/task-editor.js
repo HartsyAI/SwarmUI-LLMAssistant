@@ -5,12 +5,19 @@ class LLMATaskEditor {
         this.data = manager.data;
         this.root = document.getElementById('llma-task-advanced');
         this.task = structuredClone(schedule.task || { mode: 'independent' });
+        this.original = schedule.task;
         this.task.triggers ??= [schedule.trigger];
         this.task.branches ??= [];
         this.task.policy ??= {};
         this.toolIds = schedule.toolIds || [];
         this.threads = [['', translate('No chat')], ...(this.data.threads || []).map(t => [t.id, t.title || t.id])];
-        this.references = manager.items.filter(t => t.id != schedule.id).map(t => [t.id, t.title]);
+        this.references = manager.items.filter(t => t.id != schedule.id && t.task).map(t => [t.id, t.title]);
+    }
+
+    /** Only switch to the compact timer form if that can represent the entire saved definition. */
+    static requiresAdvanced(task) {
+        return !!task && (task.mode != 'independent' || task.triggers?.length != 1 || !['cron', 'at', 'every'].includes(task.triggers[0].kind)
+            || Object.keys(task).some(key => key != 'mode' && key != 'triggers'));
     }
 
     /** Starting points are off until reviewed. No hidden tool grants. */
@@ -19,7 +26,7 @@ class LLMATaskEditor {
             code: {
                 title: translate('Review workspace changes'), approvalMode: 'plan',
                 prompt: translate('Review the latest changes in this workspace and flag concrete risks.'),
-                toolIds: (data.codeTools || []).filter(t => ['code_git', 'code_read', 'code_list'].includes(t.id)).map(t => t.id),
+                toolIds: (data.codeTools || []).filter(t => ['code_git', 'code_read', 'code_glob'].includes(t.id)).map(t => t.id),
                 task: { mode: 'independent', workspace: data.workspaces?.[0]?.id, triggers: [{ kind: 'event', event: 'workspace' }] },
             },
             scene: {
@@ -203,7 +210,7 @@ class LLMATaskEditor {
         this.root.replaceChildren();
         let fields = document.createElement('datalist');
         fields.id = 'llma-task-fields';
-        for (let field of ['event.kind', 'event.text', 'event.count', 'event.status', 'event.sourceId', 'time.hour', 'run.count', 'run.failures', 'workspace.changed', 'state.count', 'chat.count', 'assistant.count']) {
+        for (let field of ['event.kind', 'event.text', 'event.count', 'event.status', 'event.sourceId', 'time.hour', 'run.count', 'run.failures', 'run.status', 'workspace.changed', 'workspace.count', 'state.count', 'chat.count', 'assistant.count']) {
             fields.appendChild(new Option(field, field));
         }
         this.root.appendChild(fields);
@@ -228,14 +235,14 @@ class LLMATaskEditor {
         this.button(this.row(triggers), '+ Trigger', () => task.triggers.push({ kind: 'event', event: 'message' }), task.triggers.length >= 8);
         this.branches = this.section('Conditions and actions', 'The first matching branch runs. With no branches the assistant runs the default prompt. Quote numeric text to keep it as text.');
         this.drawBranches();
-        let policy = this.section('Limits', 'Leave fields empty to use server defaults.');
+        let policy = this.section('Limits', 'Leave fields empty to use server defaults. Set model prices in Usage before adding a daily cost limit.');
         let limits = this.row(policy);
-        for (let [key, label] of Object.entries({maxRunsPerDay: 'Runs per day', maxRuns: 'Total runs', maxTokens: 'Tokens', maxCostPerDay: 'Daily cost', timeoutSeconds: 'Timeout (seconds)', cooldownMinutes: 'Cooldown (minutes)', maxFailures: 'Failure limit'})) {
+        for (let [key, label] of Object.entries({maxRunsPerDay: 'Runs per day', maxRuns: 'Total runs', maxTokens: 'Output tokens per run', maxCostPerDay: 'Daily cost', timeoutSeconds: 'Timeout (seconds)', cooldownMinutes: 'Cooldown (minutes)', maxFailures: 'Failure limit'})) {
             this.input(limits, label, task.policy, key, 'number');
         }
         this.input(limits, 'Expires', task.policy, 'expiresAt', 'date');
         let test = this.section('Simulation', 'Provide sample facts as JSON. Test conditions only previews the branch, without performing its actions. For AI conditions use {"ai":{"your question":true}}.');
-        this.facts ??= { sample: JSON.stringify({ event: { kind: task.triggers[0]?.event || 'manual', count: 1 }, state: this.manager.editing?.state || {} }) };
+        this.facts ??= { sample: JSON.stringify({ event: { kind: this.firstEvent(), count: 1 }, state: this.manager.editing?.state || {} }) };
         this.input(this.row(test), 'Sample facts', this.facts, 'sample', 'json').id = 'llma-task-facts';
     }
 
@@ -247,14 +254,17 @@ class LLMATaskEditor {
         this.select(row, 'Trigger', choices, trigger.event || trigger.kind, kind => {
             let defaults = { every: { everyMinutes: 30 }, cron: { cron: '0 9 * * *' }, at: {}, idle: { minutes: 20 }, manual: {} };
             triggers[index] = defaults[kind] ? { kind, ...defaults[kind] } : { kind: 'event', event: kind };
+            if (index == 0) {
+                this.facts = null;
+            }
             this.draw();
         }).classList.add('llma-task-trigger');
         if (trigger.kind == 'event') {
-            let options = ['message', 'reply', 'session'].includes(trigger.event) ? this.threads.slice(1) : trigger.event == 'task' ? this.references : null;
+            let options = ['message', 'reply'].includes(trigger.event) ? this.threads.slice(1) : ['task', 'state'].includes(trigger.event) ? this.references : null;
             if (options) {
                 this.select(row, 'Source', [['', translate('Any')], ...options], trigger.sourceId, id => trigger.sourceId = id);
             }
-            else {
+            else if (!['batch', 'workspace'].includes(trigger.event) || trigger.sourceId) {
                 this.input(row, 'Source ID (optional)', trigger, 'sourceId');
             }
         }
@@ -306,9 +316,15 @@ class LLMATaskEditor {
         }
     }
 
+    /** Timers share a single runtime event kind. */
+    firstEvent() {
+        let trigger = this.task.triggers[0];
+        return ['every', 'at', 'cron'].includes(trigger.kind) ? 'time' : trigger.event || trigger.kind;
+    }
+
     /** A common first comparison that is easy to change. */
     newCondition() {
-        return { field: 'event.kind', op: 'eq', value: this.task.triggers[0]?.event || 'manual' };
+        return { field: 'event.kind', op: 'eq', value: this.firstEvent() };
     }
 
     /** Recursive condition builder. Wrapping a comparison in AND, OR or NOT keeps its existing values. */
@@ -421,6 +437,14 @@ class LLMATaskEditor {
                     action.args = JSON.parse(action.args || '{}');
                 }
             }
+        }
+        // Inserting empty objects into an assistant-made task would turn a simple enable into a
+        // user takeover of the definition. Preserve the original shape for unchanged controls.
+        if (!definition.branches.length && !this.original?.branches) {
+            delete definition.branches;
+        }
+        if (!Object.keys(definition.policy).length && !this.original?.policy) {
+            delete definition.policy;
         }
         return definition;
     }

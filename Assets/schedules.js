@@ -26,7 +26,7 @@ class LLMASchedulesSettings {
         card.dataset.callId = callId;
         card.innerHTML = `<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 3"/></svg>
             <div><strong>${escapeHtml(result.title || translate('Task'))}</strong>
-            <div class="small">${result.enabled ? translate('Activated') : translate('Saved off')} · ${escapeHtml(result.when || '')}</div></div>
+            <div class="small">${result.enabled ? translate('Active') : translate('Off')} · ${escapeHtml(result.when || '')}</div></div>
             <button type="button" class="basic-button ms-auto">${translate('Open')}</button>`;
         card.querySelector('button').addEventListener('click', () => this.show(result.id));
         return card;
@@ -142,7 +142,7 @@ class LLMASchedulesSettings {
         document.getElementById('llma-task-paused').hidden = !reply.paused;
         document.getElementById('llma-task-auto').checked = !!reply.autoActivate;
         this.items = reply.schedules || [];
-        this.linked = new Set(this.items.filter(s => s.enabled && s.task?.threadId).map(s => s.task.threadId));
+        this.linked = new Set(this.items.filter(s => s.task?.threadId && (s.task.mode == 'linked' || s.task.triggers?.some(t => t.kind == 'idle'))).map(s => s.task.threadId));
         this.showCount(this.items.filter(s => s.pendingAction).length);
         this.toolChoices = reply.toolChoices || [];
         this.max = reply.max || 20;
@@ -187,6 +187,8 @@ class LLMASchedulesSettings {
             let id = escapeHtml(s.id);
             let fromAssistant = s.source == 'assistant';
             let status = s.lastStatus ? `<span class="ms-1">${llmaSessions.dotHtml(s.lastStatus)} ${escapeHtml(llmaSessions.label(s.lastStatus))}</span>` : '';
+            let recent = s.history?.[0];
+            let summary = recent ? [recent.status, recent.reason].filter(Boolean).join(' · ') : translate('No activity');
             let next = s.enabled && s.nextRunAt ? `${translate('Next')}: ${escapeHtml(this.when(s.nextRunAt))}` : (s.enabled ? '' : translate('Off'));
             let last = s.lastRunAt ? `${translate('Last')}: ${escapeHtml(this.when(s.lastRunAt))}${status}` : translate('Never run');
             html += `<li class="list-group-item bg-transparent" data-schedule-id="${id}">`
@@ -199,7 +201,7 @@ class LLMASchedulesSettings {
                 + (s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(translate('Skipped'))}: ${escapeHtml(s.lastSkipped)}</small>` : '')
                 + `</span>`
                 + `<span class="d-flex flex-wrap gap-2 ms-auto">`
-                + `<button type="button" class="basic-button llma-schedule-run">${translate('Run now')}</button>`
+                + `<button type="button" class="basic-button llma-schedule-run" ${this.data.paused ? 'disabled' : ''}>${translate('Run now')}</button>`
                 + (s.threadId ? `<button type="button" class="basic-button llma-schedule-open">${translate('Open')}</button>` : '')
                 + `<button type="button" class="basic-button llma-schedule-edit">${translate('Edit')}</button>`
                 + `<button type="button" class="basic-button llma-schedule-delete">${translate('Delete')}</button>`
@@ -208,7 +210,7 @@ class LLMASchedulesSettings {
                     <button type="button" class="basic-button llma-task-approve">${translate('Approve')}</button>
                     <button type="button" class="basic-button llma-task-deny">${translate('Deny')}</button></div>` : '')
                 + (s.history?.length || s.task ? `<details class="llma-task-history mt-2" ${filter == 'history' ? 'open' : ''}>
-                    <summary>${translate('History and state')} · ${escapeHtml(s.history?.[0]?.reason || s.history?.[0]?.status || translate('No activity'))}</summary></details>` : '')
+                    <summary>${translate('History and state')} · ${escapeHtml(summary)}</summary></details>` : '')
                 + '</li>';
         }
         html += '</ul>';
@@ -266,7 +268,7 @@ class LLMASchedulesSettings {
 
     /** Turns a schedule on or off, keeping everything else about it. */
     async setEnabled(schedule, enabled) {
-        return this.change({ schedule: { ...schedule, enabled } });
+        return this.change({ scheduleId: schedule.id, enabled });
     }
 
     /** Starts a run now. */
@@ -284,7 +286,7 @@ class LLMASchedulesSettings {
     /** Closes the settings and opens the chat the schedule's runs are listed under. */
     open(schedule) {
         document.getElementById('llma-settings-close')?.click();
-        llmaSwitchThread(schedule.threadId);
+        llmaSwitchThread(schedule.lastStatus == 'awaiting_approval' ? schedule.lastThreadId : schedule.threadId);
     }
 
     /** Deletes a schedule (its chat and runs stay). */
@@ -351,7 +353,7 @@ class LLMASchedulesSettings {
         }
         this.editing = schedule ? { ...schedule } : null;
         this.editorOpen = true;
-        let kind = value.task ? 'advanced' : this.kindOf(value);
+        let kind = LLMATaskEditor.requiresAdvanced(value.task) ? 'advanced' : this.kindOf(value);
         let trigger = value.trigger || {};
         let weekday = kind == 'weekly' ? (trigger.cron || '').split(' ')[4] : '1';
         let models = LLMAState.availableModels || [];
@@ -384,13 +386,16 @@ class LLMASchedulesSettings {
             + `<button type="button" class="basic-button" id="llma-sched-cancel">${translate('Cancel')}</button>`
             + `<button type="button" class="basic-button" id="llma-sched-preview">${translate('Show the next runs')}</button></div>`
             + '<div id="llma-sched-preview-out" role="status" class="small mt-2"></div>';
+        if (schedule?.task && schedule.source == 'assistant' && !schedule.managedByUser) {
+            html = `<div class="llma-settings-note mb-2">${translate('Editing this task’s instructions, triggers, tools or context transfers control from its chat to you. Switching it on or off preserves chat access.')}</div>` + html;
+        }
         let editor = document.getElementById('llma-schedules-editor');
         document.getElementById('llma-task-browser').hidden = true;
         editor.innerHTML = html;
         editor.style.display = '';
         this.advanced = new LLMATaskEditor(this, value);
         let picker = document.getElementById('llma-sched-kind');
-        picker.disabled = !!value.task;
+        picker.disabled = kind == 'advanced';
         picker.addEventListener('change', () => {
             if (picker.value == 'advanced' && !this.advanced.initialized) {
                 picker.value = kind;
@@ -490,12 +495,17 @@ class LLMASchedulesSettings {
         if (!trigger) {
             return;
         }
+        // New timer tasks use the same history and limits as more complex rules. A legacy schedule stays
+        // in its original format until the user explicitly switches to advanced controls.
+        if (!task && (!this.editing || this.editing.task)) {
+            task = { mode: 'independent', triggers: [trigger] };
+        }
         let schedule = {
             title: get('llma-sched-title').value.trim(),
             prompt: get('llma-sched-prompt').value,
             trigger: trigger,
             task,
-            timezone: task ? get('llma-sched-zone').value.trim() : this.zoneFor(trigger),
+            timezone: this.advanced.visible ? get('llma-sched-zone').value.trim() : this.zoneFor(trigger),
             approvalMode: get('llma-sched-approval').value,
             model: get('llma-sched-model').value,
             enabled: get('llma-sched-enabled').checked,

@@ -70,3 +70,25 @@ test('advanced editor adds triggers, grouped conditions, state and limits and ke
         await api(llm, 'LLMAssistantSaveSchedule', { paused: false });
     }
 });
+
+test('simple tasks keep their compact timer editor and existing schedules keep their format', async ({ llm }) => {
+    let original = { title: 'Legacy', prompt: 'Existing', enabled: false, trigger: {kind: 'every', everyMinutes: 45}, toolIds: [] };
+    expect((await api(llm, 'LLMAssistantSaveSchedule', {schedule: original})).success).toBe(true);
+    await llm.locator('#llma-tasks-btn').click();
+    await llm.locator('#llma-schedules-list .llma-schedule-edit').click();
+    await expect(llm.locator('#llma-sched-every')).toHaveValue('45');
+    await llm.locator('#llma-sched-title').fill('Earlier schedule');
+    await llm.locator('#llma-sched-save').click();
+    await expect(llm.locator('#llma-schedules-list')).toContainText('Earlier schedule');
+    await llm.locator('#llma-schedules-add').click();
+    await llm.locator('#llma-sched-title').fill('New timer');
+    await llm.locator('#llma-sched-prompt').fill('Review changes');
+    await llm.locator('#llma-sched-every').fill('30');
+    await llm.locator('#llma-sched-save').click();
+    await llm.locator('#llma-schedules-list li', {hasText:'New timer'}).locator('.llma-schedule-edit').click();
+    await expect(llm.locator('#llma-sched-kind')).toHaveValue('every');
+    await expect(llm.locator('#llma-sched-every')).toHaveValue('30');
+    let [legacy, timer] = (await api(llm, 'LLMAssistantGetSchedules')).schedules;
+    expect(legacy.task).toBeUndefined();
+    expect(timer.task).toMatchObject({mode: 'independent', triggers: [{kind: 'every', everyMinutes: 30}]});
+});
