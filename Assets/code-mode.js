@@ -342,6 +342,39 @@ class LLMACodeMode {
         dialog.showModal();
     }
 
+    /** Ask for a private workspace name and optional starter instructions without browser-native dialogs. */
+    newWorkspaceDialog() {
+        return new Promise(resolve => {
+            let dialog = document.createElement('dialog');
+            dialog.className = 'llma-folder-dialog';
+            dialog.setAttribute('aria-labelledby', 'llma-new-workspace-title');
+            dialog.innerHTML = `<form class="d-flex flex-column gap-3">
+                <h5 id="llma-new-workspace-title">${translate('New workspace')}</h5>
+                <label>${translate('Workspace name (lowercase letters, digits, - and _; start with a letter or digit)')}
+                    <input class="form-control" name="name" required pattern="[a-z0-9](?:[a-z0-9_]|-){0,39}" maxlength="40" autocomplete="off" autofocus></label>
+                <label class="d-flex gap-2 align-items-start"><input type="checkbox" name="starter">
+                    ${translate('Add starter agent instructions for SwarmUI work (AGENTS.md)')}</label>
+                <div class="d-flex justify-content-end gap-2">
+                    <button class="basic-button" type="button">${translate('Cancel')}</button>
+                    <button class="basic-button btn-primary" type="submit">${translate('Create workspace')}</button>
+                </div></form>`;
+            document.body.appendChild(dialog);
+            let result = null;
+            let form = dialog.querySelector('form');
+            form.querySelector('[type=button]').onclick = () => dialog.close();
+            form.onsubmit = event => {
+                event.preventDefault();
+                result = { name: form.elements.namedItem('name').value.trim(), template: form.elements.namedItem('starter').checked ? 'swarmui' : 'blank' };
+                dialog.close();
+            };
+            dialog.onclose = () => {
+                dialog.remove();
+                resolve(result);
+            };
+            dialog.showModal();
+        });
+    }
+
     /** The dropdown changed: switch workspace, or make a new one. */
     async onPickWorkspace(value) {
         let threadId = LLMAState.activeThreadId;
@@ -353,14 +386,13 @@ class LLMACodeMode {
             return;
         }
         if (value == '__new__') {
-            let name = (prompt(translate('Name the new workspace (lowercase letters, digits, - and _)'), '') || '').trim();
-            if (name == '') {
+            this.fillPicker();
+            let selection = await this.newWorkspaceDialog();
+            if (!selection) {
                 this.fillPicker();
                 return;
             }
-            // A starter AGENTS.md tells the model the project's layout, rules and check commands from its first turn.
-            let template = confirm(translate('Start the workspace with agent instructions for SwarmUI work (an AGENTS.md file)?')) ? 'swarmui' : 'blank';
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantCreateWorkspace', { name: name, template: template }), translate('Could not make the workspace'));
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantCreateWorkspace', selection), translate('Could not make the workspace'));
             if (!reply) {
                 this.fillPicker();
                 return;

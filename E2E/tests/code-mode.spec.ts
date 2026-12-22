@@ -246,8 +246,11 @@ test('the workspace picker lists the user\'s workspaces, makes a new one, and po
     await expect(lastAssistant(llm)).toContainText('Default written.');
     await expect(llm.locator('.llma-code-tree .llma-code-entry')).toHaveText([/only-in-default\.txt/]);
 
-    llm.once('dialog', dialog => dialog.accept('my-project'));
     await picker.selectOption('__new__');
+    let dialog = llm.getByRole('dialog', { name: 'New workspace' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Workspace name', { exact: false }).fill('my-project');
+    await dialog.getByRole('button', { name: 'Create workspace' }).click();
     await expect(picker).toHaveValue('user:my-project');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:my-project');
@@ -265,6 +268,26 @@ test('the workspace picker lists the user\'s workspaces, makes a new one, and po
     await expect(lastAssistant(llm)).toContainText('Started.');
     let newest = (await api(llm, 'LLMAssistantGetThreads')).threads.find((t: any) => t.id !== threadId);
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: newest.id })).thread.workspace).toBe('user:my-project');
+});
+
+test('new workspace dialog validates names and can be cancelled without changing the workspace', async ({ llm }) => {
+    await goCode(llm);
+    let picker = llm.locator('#llma-workspace-select');
+    await picker.selectOption('__new__');
+    let dialog = llm.getByRole('dialog', { name: 'New workspace' });
+    let name = dialog.getByLabel('Workspace name', { exact: false });
+    await expect(name).toBeFocused();
+    await name.fill('Bad Name!');
+    await dialog.getByRole('button', { name: 'Create workspace' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(picker).toHaveValue('user:default');
+    await picker.selectOption('__new__');
+    await expect(dialog).toBeVisible();
+    await llm.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(picker).toHaveValue('user:default');
 });
 
 test('the mode switch and workspace controls fit a phone', async ({ llm }) => {
@@ -386,11 +409,12 @@ test('a new workspace can start with SwarmUI agent instructions, which the next 
     await expect(lastAssistant(llm)).toContainText('Before.');
     expect((await sentWith('before')).system).toContain('has no AGENTS.md');
 
-    let answer = (dialog: any) => (dialog.type() === 'prompt' ? dialog.accept('starter') : dialog.accept());
-    llm.on('dialog', answer);
     await llm.locator('#llma-workspace-select').selectOption('__new__');
+    let dialog = llm.getByRole('dialog', { name: 'New workspace' });
+    await dialog.getByLabel('Workspace name', { exact: false }).fill('starter');
+    await dialog.getByRole('checkbox').check();
+    await dialog.getByRole('button', { name: 'Create workspace' }).click();
     await expect(llm.locator('#llma-workspace-select')).toHaveValue('user:starter');
-    llm.off('dialog', answer);
     await expect(llm.locator('.llma-code-entry[data-path="AGENTS.md"]')).toBeVisible();
     await expect(llm.locator('.llma-code-add-instructions')).toHaveText('Add local agent instructions');
 
