@@ -350,6 +350,12 @@
             LLMAState._activeSocket = makeWSRequest(wsEndpoint, payload, data => {
                 takenUp(data);
                 // Before the reply starts, a long chat may be summarized (compacting / compaction / compactionFailed).
+                if (data.compacting) {
+                    llmaShowLoadStatusInBubble(bubble, translate('Shortening the chat so the reply fits…'));
+                }
+                else if (data.compaction || data.compactionFailed || data.compactionSkipped) {
+                    llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
+                }
                 if (llmaContext.onFrame(data)) {
                     return;
                 }

@@ -12,8 +12,8 @@ function exchange(match: string, reply: string, prompt: number, completion = 100
 }
 
 /** The scripted answer to the summarizer's request (its prompt opens "Conversation to summarize:" or "Summary so far:"). */
-function summarizer(text: string) {
-    return { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text }] };
+function summarizer(text: string, delayMs = 0) {
+    return { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text, delayMs }] };
 }
 
 /** Sets the Context settings through the dialog. Defaults are restored by the `afterEach` below. */
@@ -146,7 +146,7 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
     test.setTimeout(120_000);
     await setContext(llm, { auto: false });
     await setScenarios([
-        summarizer('SUMMARY: all earlier notes remain available.'),
+        summarizer('SUMMARY: all earlier notes remain available.', 3000),
         ...Array.from({length: 6}, (_, i) => exchange('long turn ' + i, 'reply ' + i + ' ' + 'r'.repeat(3000), i == 5 ? 3500 : 200)),
         exchange('finish bounded', 'Bounded complete.', 400)
     ]);
@@ -161,7 +161,10 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
     await llm.locator('#llma-profile-contextWindow').fill('4096');
     await llm.locator('.llma-profile-save').click();
     await llm.locator('#llma-settings-save').click();
-    await exchangeWith(llm, 'finish bounded', 'Bounded complete.');
+    await send(llm, 'finish bounded');
+    await expect(lastAssistant(llm).locator('.llma-load-status-text')).toHaveText('Shortening the chat so the reply fits…');
+    await expect(lastAssistant(llm)).toContainText('Bounded complete.', { timeout: 90_000 });
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
     let summaryCalls = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('Conversation to summarize:') || JSON.stringify(r.messages).includes('Summary so far:'));
     expect(summaryCalls.length).toBeGreaterThan(1);
     expect(JSON.stringify(summaryCalls[0].messages)).toContain('long turn 0');
@@ -229,6 +232,24 @@ test('a deliberate message limit alone does not trigger automatic shortening', a
     expect(JSON.stringify(conversation(chat))).not.toContain('limited turn 0');
     let summaryCalls = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('Conversation to summarize:') || JSON.stringify(r.messages).includes('Summary so far:'));
     expect(summaryCalls).toHaveLength(0);
+    await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
+});
+
+test('a short chat with no summary plan sends a skipped completion frame', async ({ llm }) => {
+    await setContext(llm, { auto: true, window: 4000 });
+    await setScenarios([exchange('short first', 'First reply.', 3300), exchange('short second', 'Second reply.', 400)]);
+    await exchangeWith(llm, 'short first', 'First reply.');
+    let frames: any[] = [];
+    llm.on('websocket', ws => {
+        if (ws.url().includes('LLMAssistantSendMessageWS')) {
+            ws.on('framereceived', frame => {
+                try { frames.push(JSON.parse(String(frame.payload))); } catch { /* Ignore non-JSON frames. */ }
+            });
+        }
+    });
+    await exchangeWith(llm, 'short second', 'Second reply.');
+    expect(frames.some(frame => frame.compacting === true)).toBe(true);
+    expect(frames.some(frame => frame.compactionSkipped === true)).toBe(true);
     await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
 });
 

@@ -143,6 +143,9 @@ class LLMAContext {
             llmaShowToast(translate('Shortening the chat so the reply fits…'), 'info');
             return true;
         }
+        if (data.compactionSkipped) {
+            return true;
+        }
         if (data.compaction) {
             this.activeCompaction = data.compaction;
             this.renderMarker();

@@ -1579,6 +1579,7 @@ public static class ChatEndpoints
             CompactionRecord record = await CompactionService.CompactAsync(session, threadId, model, null, ct);
             if (record is null)
             {
+                await Notify(notify, new JObject { ["compactionSkipped"] = true });
                 return thread;
             }
             await Notify(notify, new JObject { ["compaction"] = CompactionJson(record) });
