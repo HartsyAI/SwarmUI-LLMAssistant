@@ -129,6 +129,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
 
     LLMAState.activeAssistantId = assistantId;
     LLMAState.activeThreadId    = null;
+    LLMAState.draftParams       = null;
     llmaCodeMode.onNewChat();
     LLMAState.activeThreadAssistantId = null;
     LLMAState.activeThreadToolsEnabled = null;
@@ -602,8 +603,8 @@ function llmaSetupParamsPopover() {
         popover.style.display = open ? '' : 'none';
         btn.classList.toggle('active', open);
 
-        if (open && LLMAState.activeThreadId) {
-            const tp = LLMAState.threadParams[LLMAState.activeThreadId] || {};
+        if (open) {
+            const tp = (LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams) || {};
             const d  = LLMAState.settings?.parameters || {};
             const get = (k) => tp[k] ?? d[k];
             llmaSetEl('llma-p-temperature',     get('temperature')        ?? 0.8);
@@ -623,15 +624,23 @@ function llmaSetupParamsPopover() {
 
     if (apply) {
         apply.addEventListener('click', () => {
-            if (!LLMAState.activeThreadId) { llmaShowToast('No active chat', 'info'); return; }
-            LLMAState.threadParams[LLMAState.activeThreadId] = {
-                temperature:     parseFloat(document.getElementById('llma-p-temperature')?.value) || undefined,
+            let readNumber = id => {
+                let value = parseFloat(document.getElementById(id)?.value);
+                return Number.isFinite(value) ? value : undefined;
+            };
+            let params = {
+                temperature:     readNumber('llma-p-temperature'),
                 maxTokens:       parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined,
-                topP:               parseFloat(document.getElementById('llma-p-top-p')?.value) || undefined,
+                topP:               readNumber('llma-p-top-p'),
                 maxContextMessages: parseInt(document.getElementById('llma-p-context')?.value, 10) || 0,
                 // Clamped to the input's range; unset (0) leaves the saved and backend defaults in force and shows them next time.
                 loops:              llmaReadBoundedInt('llma-p-loops') || undefined,
             };
+            if (LLMAState.activeThreadId) {
+                LLMAState.threadParams[LLMAState.activeThreadId] = params;
+            } else {
+                LLMAState.draftParams = params;
+            }
             llmaShowToast('Parameters applied to this chat', 'success');
             popover.style.display = 'none';
             btn.classList.remove('active');
@@ -641,6 +650,7 @@ function llmaSetupParamsPopover() {
     if (reset) {
         reset.addEventListener('click', () => {
             if (LLMAState.activeThreadId) delete LLMAState.threadParams[LLMAState.activeThreadId];
+            else LLMAState.draftParams = null;
             llmaShowToast('Chat parameters reset', 'info');
             popover.style.display = 'none';
             btn.classList.remove('active');

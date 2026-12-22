@@ -25,6 +25,7 @@ const LLMAState = {
     assistants:        [],
     settings:          {},
     threadParams:      {},
+    draftParams:       null,
     currentModel:      null,
     availableModels:   [],
     // Side-by-side compare: when compareMode is on and compareModelB is set, a send fans the prompt

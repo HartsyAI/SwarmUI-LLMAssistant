@@ -736,6 +736,11 @@ async function llmaCreateThread(assistantId) {
     // The user may have left the draft while the server was creating its thread.
     if (!stillInDraft()) return null;
 
+    if (LLMAState.draftParams) {
+        LLMAState.threadParams[thread.id] = LLMAState.draftParams;
+        LLMAState.draftParams = null;
+    }
+
     LLMAState.threads.unshift({
         id:           thread.id,
         title:        thread.title,
