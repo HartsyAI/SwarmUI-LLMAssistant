@@ -141,6 +141,41 @@ test('model working window applies with shortening off and warns when old turns 
     await expect(llm.locator('#llma-ctx-tokens')).toContainText('/ 2,000 tokens');
 });
 
+test('a long existing chat is summarized in bounded chunks for a smaller model window', async ({ llm }) => {
+    test.setTimeout(120_000);
+    await setContext(llm, { auto: false });
+    await setScenarios([
+        summarizer('SUMMARY: all earlier notes remain available.'),
+        ...Array.from({length: 6}, (_, i) => exchange('long turn ' + i, 'reply ' + i + ' ' + 'r'.repeat(3000), i == 5 ? 3500 : 200)),
+        exchange('finish bounded', 'Bounded complete.', 400)
+    ]);
+    for (let i = 0; i < 6; i++) {
+        await exchangeWith(llm, 'long turn ' + i + ' ' + 'x'.repeat(3000), 'reply ' + i);
+    }
+    await setContext(llm, { auto: true });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-s-max-tokens').fill('256');
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-profile-model').selectOption('mock-model');
+    await llm.locator('#llma-profile-contextWindow').fill('4096');
+    await llm.locator('.llma-profile-save').click();
+    await llm.locator('#llma-settings-save').click();
+    await exchangeWith(llm, 'finish bounded', 'Bounded complete.');
+    let summaryCalls = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('Conversation to summarize:') || JSON.stringify(r.messages).includes('Summary so far:'));
+    expect(summaryCalls.length).toBeGreaterThan(1);
+    expect(JSON.stringify(summaryCalls[0].messages)).toContain('long turn 0');
+    expect(JSON.stringify(summaryCalls.at(-1).messages)).toContain('Summary so far:');
+    let [chat] = await requestsFor('finish bounded');
+    expect(JSON.stringify(conversation(chat))).toContain('SUMMARY: all earlier notes remain available.');
+    await expect(llm.locator('.llma-compaction-marker')).toHaveCount(1);
+    let threads = (await api(llm, 'LLMAssistantGetThreads')).threads;
+    let thread = (await api(llm, 'LLMAssistantGetThread', { threadId: threads[0].id })).thread;
+    let record = thread.compactions.at(-1);
+    let index = thread.messages.findIndex((m: any) => m.id === record.upToMessageId);
+    expect(index + 1).toBe(record.messageCount);
+    expect(record.messageCount).toBeGreaterThan(2);
+});
+
 test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }) => {
     await setScenarios([
         summarizer('SUMMARY: the user greeted and counted to two.'),

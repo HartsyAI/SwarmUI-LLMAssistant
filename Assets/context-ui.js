@@ -300,7 +300,7 @@ class LLMAContextUI {
                 + `<button type="button" class="basic-button btn-sm llma-ctx-edit">${translate('Edit')}</button>`
                 + `<button type="button" class="basic-button btn-sm llma-ctx-undo">${translate('Undo')}</button>`
                 + `</div>`
-                + `<div class="llma-ctx-summary small text-secondary pt-1">${llmaEscapeHtml((record.summary || '').slice(0, 600))}${(record.summary || '').length > 600 ? '…' : ''}</div>`
+                + `<div class="llma-ctx-summary small pt-1">${llmaEscapeHtml((record.summary || '').slice(0, 600))}${(record.summary || '').length > 600 ? '…' : ''}</div>`
                 + `<div class="llma-ctx-editbox" style="display:none;">`
                 + `<textarea class="form-control form-control-sm llma-ctx-summary-edit" rows="8">${llmaEscapeHtml(record.summary || '')}</textarea>`
                 + `<div class="d-flex gap-2 pt-1"><button type="button" class="basic-button btn-sm llma-ctx-save">${translate('Save')}</button>`

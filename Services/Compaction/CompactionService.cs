@@ -42,6 +42,7 @@ public static class CompactionService
         {
             JObject thread = ThreadStorageService.GetThread(session.User, threadId) ?? throw new SwarmReadableErrorException($"Chat '{threadId}' not found.");
             (CompactionRecord record, JObject update) = await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize);
+            ct.ThrowIfCancellationRequested();
             if (record is not null)
             {
                 // The summarizer's working-memory update stays on its own record: it applies only while that record's covered messages do (see
@@ -86,43 +87,93 @@ public static class CompactionService
         List<string> touchedFiles = WorkingMemoryService.TouchedFiles(session?.User, thread);
         string summary = null;
         JObject update = null;
-        string extra = extraInstructions;
-        for (int attempt = 0; ; attempt++)
+        bool bounded = ContextProfileService.HasWorkingWindow(model, profileSettings, thread);
+        double ratio = bounded ? TokenCalibrationService.RatioFor(session?.User, model) : 0;
+        CompactionRecord previous = plan.Previous;
+        int offset = 0;
+        while (offset < plan.ToSummarize.Count)
         {
-            ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(plan, extra), CompactionPlanner.SummarizerSystemPrompt, model);
-            input.MaxTokens = profile.SummaryMaxTokens;
-            input.Temperature = SummaryTemperature;
-            if (ContextProfileService.HasWorkingWindow(model, profileSettings, thread))
+            ct.ThrowIfCancellationRequested();
+            // Select a contiguous prefix. Intermediate boundaries leave the next user turn together;
+            // a single exceptionally large turn fails safely rather than claiming unprocessed coverage.
+            CompactionPlan chunk = bounded ? null : plan;
+            for (int count = 1; bounded && count <= plan.ToSummarize.Count - offset; count++)
             {
-                double ratio = TokenCalibrationService.RatioFor(session?.User, model);
-                if (!SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
+                int end = offset + count;
+                if (end < plan.ToSummarize.Count && plan.ToSummarize[end]["role"]?.ToString() != "user")
                 {
+                    continue;
+                }
+                CompactionPlan candidate = new(plan.AnchorIndex - plan.ToSummarize.Count + end, previous, plan.ToSummarize.Skip(offset).Take(count).ToList());
+                ExtendedLLMInput probe = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(candidate, extraInstructions, preserveFullText: true), CompactionPlanner.SummarizerSystemPrompt, model);
+                if (bounded && !SummaryFitsWindow(profile.ContextWindow, probe.SentChars(), ratio, profile.SummaryMaxTokens))
+                {
+                    break;
+                }
+                chunk = candidate;
+            }
+            if (chunk is null)
+            {
+                throw new InvalidOperationException("The conversation to summarize and summary reply exceed the working context window. Increase the window, reduce Summary Max Tokens, or shorten the conversation manually.");
+            }
+            string extra = extraInstructions;
+            string chunkSummary = null;
+            JObject chunkUpdate = null;
+            for (int attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(chunk, extra, preserveFullText: bounded), CompactionPlanner.SummarizerSystemPrompt, model);
+                input.MaxTokens = profile.SummaryMaxTokens;
+                input.Temperature = SummaryTemperature;
+                if (bounded && !SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
+                {
+                    // The optional gap-check retry may not fit even when the first prompt did.
+                    if (attempt > 0 && !string.IsNullOrWhiteSpace(chunkSummary))
+                    {
+                        break;
+                    }
                     throw new InvalidOperationException("The conversation to summarize and summary reply exceed the working context window. Increase the window, reduce Summary Max Tokens, or shorten the conversation manually.");
                 }
+                input.RequestSession = session;
+                input.ConversationId = null;
+                LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
+                ct.ThrowIfCancellationRequested();
+                if (bounded && result?.FinishReason == LLMGenerateResult.Length)
+                {
+                    // A cut-off answer is not safe to use as a rolling summary or mark as covering messages.
+                    // A failed optional retry leaves its already-complete first answer intact.
+                    if (attempt > 0 && !string.IsNullOrWhiteSpace(chunkSummary))
+                    {
+                        break;
+                    }
+                    throw new SwarmReadableErrorException("The summary was cut off, so the chat was left as it is. Increase Summary Max Tokens or use a model that writes shorter summaries.");
+                }
+                string candidate = WorkingMemory.SplitUpdate(result?.Response, out JObject candidateUpdate);
+                if (attempt > 0 && string.IsNullOrWhiteSpace(candidate))
+                {
+                    break;
+                }
+                chunkSummary = candidate;
+                chunkUpdate = candidateUpdate ?? chunkUpdate;
+                if (string.IsNullOrWhiteSpace(chunkSummary))
+                {
+                    throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."
+                        + (result?.FinishReason == LLMGenerateResult.Length ? " It ran out of tokens first; try a model that thinks less." : ""));
+                }
+                List<string> gaps = CompactionChecker.Gaps(chunkSummary, openTasks, touchedFiles);
+                if (offset + chunk.ToSummarize.Count < plan.ToSummarize.Count || gaps.Count == 0 || attempt >= 1)
+                {
+                    break;
+                }
+                extra = string.IsNullOrWhiteSpace(extraInstructions) ? CompactionChecker.RetryInstruction(gaps) : $"{extraInstructions.Trim()} {CompactionChecker.RetryInstruction(gaps)}";
             }
-            input.RequestSession = session;
-            // No conversation id: the summarizer's prompt is not the chat's, and must not evict the chat's prefix cache.
-            input.ConversationId = null;
-            LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
-            string candidate = WorkingMemory.SplitUpdate(result?.Response, out JObject candidateUpdate);
-            if (attempt > 0 && string.IsNullOrWhiteSpace(candidate))
+            summary = chunkSummary;
+            if (chunkUpdate is not null)
             {
-                // The optional gap check must not discard a usable first answer.
-                break;
+                update = WorkingMemory.Merge(update, chunkUpdate);
             }
-            summary = candidate;
-            update = candidateUpdate ?? update;
-            if (string.IsNullOrWhiteSpace(summary))
-            {
-                throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."
-                    + (result?.FinishReason == LLMGenerateResult.Length ? " It ran out of tokens first; try a model that thinks less." : ""));
-            }
-            List<string> gaps = CompactionChecker.Gaps(summary, openTasks, touchedFiles);
-            if (gaps.Count == 0 || attempt >= 1)
-            {
-                break;
-            }
-            extra = string.IsNullOrWhiteSpace(extraInstructions) ? CompactionChecker.RetryInstruction(gaps) : $"{extraInstructions.Trim()} {CompactionChecker.RetryInstruction(gaps)}";
+            offset += chunk.ToSummarize.Count;
+            previous = new CompactionRecord("", path[chunk.AnchorIndex]["id"]?.ToString(), "", summary, chunk.AnchorIndex + 1, 0, model ?? "", "");
         }
         // Attached documents count as far as a request would carry them.
         int documentBudget = int.MaxValue;

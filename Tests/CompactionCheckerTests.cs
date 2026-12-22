@@ -134,6 +134,170 @@ public class CompactionCheckerTests
     }
 
     [Fact]
+    public async Task LongHistoryIsSummarizedInBoundedConsecutiveChunks()
+    {
+        JObject thread = Thread(20);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = message["id"] + ":" + new string('x', 3000);
+        }
+        string arguments = new string('a', 500) + "_TOOL_ARGUMENT_END";
+        thread["messages"][1]["toolCalls"] = new JArray(new JObject
+        {
+            ["name"] = "code_read",
+            ["arguments"] = new JObject { ["path"] = arguments },
+            ["result"] = new JObject { ["success"] = true },
+        });
+        List<ExtendedLLMInput> calls = [];
+        (CompactionRecord record, JObject update) = await CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (input, _) =>
+        {
+            calls.Add(input);
+            return Task.FromResult(new LLMGenerateResult($"Write calibration tests; chunk {calls.Count}\nWORKING_MEMORY: {{\"decisions\":[\"step {calls.Count}\"]}}", "", LLMGenerateResult.Stop));
+        });
+        Assert.True(calls.Count > 1);
+        Assert.All(calls, input => Assert.True(CompactionService.SummaryFitsWindow(4096, input.SentChars(), 0.25, input.MaxTokens)));
+        Assert.DoesNotContain("Summary so far:", calls[0].UserMessage);
+        Assert.Contains("Summary so far:", calls[1].UserMessage);
+        for (int i = 0; i < 16; i++)
+        {
+            string marker = $"m{i}:";
+            Assert.Single(calls.Where(input => input.UserMessage.Contains(marker)));
+        }
+        Assert.Single(calls.Where(input => input.UserMessage.Contains(arguments)));
+        Assert.Equal("m15", record.UpToMessageId);
+        Assert.Equal(16, record.MessageCount);
+        Assert.Equal(CompactionPlanner.Fingerprint(ThreadStorageService.GetActivePath(thread).Take(16)), record.CoverHash);
+        Assert.Equal(calls.Count, ((JArray)update["decisions"]).Count);
+        Assert.Null(thread["compactions"]);
+    }
+
+    [Fact]
+    public async Task IncrementalSummaryContinuesFromActivePriorSummary()
+    {
+        JObject thread = Thread(20);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = message["id"] + ":" + new string('x', 3000);
+        }
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        CompactionRecord prior = new("old", "m3", CompactionPlanner.Fingerprint(path.Take(4)), "older facts", 4, 0, "model-a", "");
+        thread["compactions"] = new JArray(prior.ToJson());
+        List<string> prompts = [];
+        CompactionRecord record = await CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None, (input, _) =>
+        {
+            prompts.Add(input.UserMessage);
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests; ongoing facts", "", LLMGenerateResult.Stop));
+        });
+        Assert.True(prompts.Count > 1);
+        Assert.Contains("older facts", prompts[0]);
+        Assert.DoesNotContain("m0:", prompts[0]);
+        Assert.Contains("m4:", prompts[0]);
+        Assert.Equal("m15", record.UpToMessageId);
+        Assert.Equal(CompactionPlanner.Fingerprint(path.Take(16)), record.CoverHash);
+        Assert.Single((JArray)thread["compactions"]);
+    }
+
+    [Fact]
+    public async Task FailedLaterChunkDoesNotMutateThread()
+    {
+        JObject thread = Thread(20);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = new string('x', 3000);
+        }
+        string original = thread.ToString();
+        int calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            if (++calls == 2) throw new InvalidOperationException("model failure");
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests", "", LLMGenerateResult.Stop));
+        }));
+        Assert.Equal(2, calls);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Fact]
+    public async Task CancellationBetweenChunksLeavesTheThreadUnchanged()
+    {
+        JObject thread = Thread(20);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = new string('x', 3000);
+        }
+        string original = thread.ToString();
+        using CancellationTokenSource source = new();
+        int calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, source.Token, (_, _) =>
+        {
+            calls++;
+            source.Cancel();
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests", "", LLMGenerateResult.Stop));
+        }));
+        Assert.Equal(1, calls);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Fact]
+    public async Task OneTurnTooBigFailsWithoutSummarizingOrMutating()
+    {
+        JObject thread = Thread(8);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 2048, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = new string('x', 6000);
+        }
+        string original = thread.ToString();
+        int calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests", "", LLMGenerateResult.Stop));
+        }));
+        Assert.Equal(0, calls);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Fact]
+    public async Task BoundedSummaryIncludesContentPastOldClipLimit()
+    {
+        JObject thread = Thread(8);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8192, ["summaryMaxTokens"] = 500 };
+        thread["messages"][0]["content"] = new string('x', 7000) + " END_SENTINEL";
+        List<string> prompts = [];
+        CompactionRecord record = await CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None, (input, _) =>
+        {
+            prompts.Add(input.UserMessage);
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests", "", LLMGenerateResult.Stop));
+        });
+        Assert.Contains(prompts, prompt => prompt.Contains("END_SENTINEL"));
+        Assert.Equal("m3", record.UpToMessageId);
+    }
+
+    [Fact]
+    public async Task TruncatedChunkNeverClaimsCoverage()
+    {
+        JObject thread = Thread(20);
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
+        {
+            message["content"] = new string('x', 3000);
+        }
+        string original = thread.ToString();
+        int calls = 0;
+        await Assert.ThrowsAnyAsync<Exception>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new LLMGenerateResult("Write calibration tests", "", calls == 2 ? LLMGenerateResult.Length : LLMGenerateResult.Stop));
+        }));
+        Assert.Equal(2, calls);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Fact]
     public void ThePlannerPromptAsksForTheTemplateAndTheUpdate()
     {
         foreach (string heading in CompactionPlanner.SummaryHeadings)

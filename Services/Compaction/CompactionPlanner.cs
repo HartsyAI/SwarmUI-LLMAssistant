@@ -301,8 +301,8 @@ public static class CompactionPlanner
         => window > 0 && threshold is > 0 and <= 1 && contextTokens >= window * threshold;
 
     /// <summary>The text of <paramref name="messages"/> for the summarizer to read: role, text, and one line per tool call, each message cut to
-    /// <paramref name="perMessageChars"/> characters so one huge tool result cannot crowd out the rest.</summary>
-    public static string BuildTranscript(IEnumerable<JObject> messages, int perMessageChars = 6000)
+    /// <paramref name="perMessageChars"/> characters and tool arguments to <paramref name="perToolArgsChars"/> characters.</summary>
+    public static string BuildTranscript(IEnumerable<JObject> messages, int perMessageChars = 6000, int perToolArgsChars = 300)
     {
         StringBuilder sb = new();
         foreach (JObject message in messages)
@@ -314,15 +314,16 @@ public static class CompactionPlanner
                 foreach (JObject call in calls.OfType<JObject>())
                 {
                     string outcome = call["result"]?["success"]?.Value<bool?>() == false ? "failed" : "ok";
-                    sb.Append("  [tool ").Append(call["name"]).Append(' ').Append(Clip(call["arguments"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "", 300)).Append(" -> ").Append(outcome).AppendLine("]");
+                    sb.Append("  [tool ").Append(call["name"]).Append(' ').Append(Clip(call["arguments"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "", perToolArgsChars)).Append(" -> ").Append(outcome).AppendLine("]");
                 }
             }
         }
         return sb.ToString();
     }
 
-    /// <summary>The prompt that asks the summarizer for the new summary: the previous summary (if any), then the messages to fold in.</summary>
-    public static string BuildPrompt(CompactionPlan plan, string extraInstructions = null)
+    /// <summary>The prompt that asks the summarizer for the new summary: the previous summary (if any), then the messages to fold in.
+    /// When <paramref name="preserveFullText"/> is true, do not clip message text or tool arguments.</summary>
+    public static string BuildPrompt(CompactionPlan plan, string extraInstructions = null, bool preserveFullText = false)
     {
         StringBuilder sb = new();
         if (plan.Previous is not null)
@@ -334,7 +335,7 @@ public static class CompactionPlanner
         {
             sb.AppendLine("Conversation to summarize:");
         }
-        sb.AppendLine(BuildTranscript(plan.ToSummarize));
+        sb.AppendLine(BuildTranscript(plan.ToSummarize, preserveFullText ? int.MaxValue : 6000, preserveFullText ? int.MaxValue : 300));
         if (!string.IsNullOrWhiteSpace(extraInstructions))
         {
             sb.AppendLine().Append("Also: ").AppendLine(extraInstructions.Trim());
