@@ -1,4 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
@@ -104,17 +105,44 @@ public static class WorkspaceEndpoints
     /// <summary>The most entries one folder listing returns.</summary>
     public const int MaxListed = 1000;
 
-    /// <summary>Lists one folder of a chat's workspace, for the files panel. Request: <c>{ threadId, path? }</c> (empty is the workspace's top). Returns
+    /// <summary>Lists one folder of a chat's workspace, for the files panel. Request: <c>{ threadId, path?, search? }</c>. Search matches workspace-relative file paths. Returns
     /// <c>{success, path, entries[], truncated}</c>, each entry <c>{name, type, size}</c> with <c>type</c> <c>dir</c> or <c>file</c>, folders first. Links are left out
     /// (they could lead outside), and nothing names a host path. Needs <c>llm_code_mode</c>; not a model call, so it is not approved, hooked or audited.</summary>
-    public static Task<JObject> LLMAssistantListWorkspaceFiles(Session session, string threadId, string path = "")
+    public static Task<JObject> LLMAssistantListWorkspaceFiles(Session session, string threadId, string path = "", string search = "")
     {
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
         if (workspace is null)
         {
             return Task.FromResult(failure);
         }
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            return Task.FromResult(SearchFiles(workspace, search.Trim()));
+        }
         return Task.FromResult(ListFolder(workspace, path));
+    }
+
+    /// <summary>Find paths with the same sandbox, link exclusions and traversal limit as the code tools.</summary>
+    internal static JObject SearchFiles(Workspace workspace, string search)
+    {
+        JArray entries = [];
+        int visited = 0;
+        foreach (string file in CodeToolBase.WalkFiles(workspace.Root, CodeGlobTool.MaxVisited, CancellationToken.None))
+        {
+            visited++;
+            string relative = PathSandbox.Relative(workspace.Root, file);
+            if (!relative.Contains(search, StringComparison.OrdinalIgnoreCase) || System.IO.Path.GetFileName(file).StartsWith(".llma-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            entries.Add(new JObject { ["name"] = relative, ["type"] = "file" });
+            if (entries.Count == CodeGlobTool.MaxResults)
+            {
+                break;
+            }
+        }
+        bool truncated = entries.Count == CodeGlobTool.MaxResults || visited == CodeGlobTool.MaxVisited;
+        return new JObject { ["success"] = true, ["entries"] = entries, ["truncated"] = truncated };
     }
 
     /// <summary>The listing of one folder in <paramref name="workspace"/>; separate from the route so it can be tested without a session.</summary>
@@ -236,6 +264,10 @@ public static class WorkspaceEndpoints
             return Task.FromResult(failure);
         }
         ChangeJournalService.RevertResult result = ChangeJournalService.Revert(session.User, threadId, workspace, string.IsNullOrEmpty(path) ? null : path, force);
+        if (result.Reverted.Count > 0)
+        {
+            ThreadStorageService.InvalidateChecks(session.User, threadId);
+        }
         return Task.FromResult(RevertReply(result));
     }
 

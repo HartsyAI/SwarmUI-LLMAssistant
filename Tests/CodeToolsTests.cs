@@ -13,6 +13,22 @@ public sealed class CodeToolsTests : IDisposable
     private readonly string _base = Path.Combine(Path.GetTempPath(), "llma-code-" + Guid.NewGuid().ToString("N")[..8]);
     private readonly Workspace _workspace;
 
+    [Fact]
+    public void InvalidatedChecksRemainStaleAfterReloadButNewChecksDoNot()
+    {
+        JObject check = new() { ["name"] = "code_check" };
+        JObject read = new() { ["name"] = "code_read" };
+        JArray calls = new(check, read);
+        JObject thread = new() { ["messages"] = new JArray(new JObject { ["toolCalls"] = calls }) };
+        Assert.True(ThreadStorageService.InvalidateChecks(thread));
+        Assert.False(ThreadStorageService.InvalidateChecks(thread));
+        calls.Add(new JObject { ["name"] = "code_check" });
+        JToken saved = JObject.Parse(thread.ToString())["messages"][0]["toolCalls"];
+        Assert.True(saved[0].Value<bool>("checkStale"));
+        Assert.Null(saved[1]["checkStale"]);
+        Assert.Null(saved[2]["checkStale"]);
+    }
+
     public CodeToolsTests()
     {
         string root = Path.Combine(_base, "ws");
@@ -70,7 +86,42 @@ public sealed class CodeToolsTests : IDisposable
         return result.Value<string>("error")!;
     }
 
-    // ---- read ----
+    // ---- focused edits and discovery ----
+
+    [Fact]
+    public async Task ScopedEditPreservesOtherMatchesAndRequiresExactText()
+    {
+        Put("x.cs", "one\r\none\r\n", new UTF8Encoding(true));
+        Ok(await Edit(("path", "x.cs"), ("line", 2), ("oldText", "one"), ("newText", "two")));
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(Path_("x.cs")));
+        byte[] expected = File.ReadAllBytes(Path_("x.cs"));
+        Assert.True(expected.AsSpan().StartsWith(Encoding.UTF8.Preamble));
+        foreach (int line in new[] { -1, 0, 2, 20 })
+        {
+            Failed(await Edit(("path", "x.cs"), ("line", line), ("oldText", "one"), ("newText", "other")));
+        }
+        Failed(await Edit(("path", "x.cs"), ("line", 1), ("oldText", "one"), ("newText", "other"), ("replaceAll", true)));
+        Assert.Equal(expected, File.ReadAllBytes(Path_("x.cs")));
+    }
+
+    [Fact]
+    public async Task MissingLiteralPathFindsNestedFileOnlyWithinItsDirectory()
+    {
+        Put("src/deep/a.cs", "one");
+        Put("other/a.cs", "two");
+        JObject fallback = await Glob(("pattern", "src/a.cs"));
+        Assert.True(fallback.Value<bool>("recursiveFallback"));
+        Assert.Equal("src/deep/a.cs", Assert.Single((JArray)fallback["files"]!).ToString());
+        foreach (string pattern in new[] { "src/a.cs", "src/**/a.cs" })
+        {
+            JObject scoped = await Glob(("path", "src"), ("pattern", pattern));
+            Assert.Equal("src/deep/a.cs", Assert.Single((JArray)scoped["files"]!).ToString());
+        }
+        Assert.Empty((JArray)(await Glob(("pattern", "src/*.cs")))["files"]!);
+        Put("src/a.cs", "three");
+        JObject exact = await Glob(("pattern", "src/a.cs"));
+        Assert.Equal("src/a.cs", Assert.Single((JArray)exact["files"]!).ToString());
+    }
 
     [Fact]
     public async Task ReadReturnsTheTextAndItsLineRange()
@@ -380,7 +431,7 @@ public sealed class CodeToolsTests : IDisposable
         Assert.Contains("..", Failed(await CodeBashTool.Run(_workspace, Args(("command", list), ("workingDirectory", "../outside")), CancellationToken.None)));
         Assert.Contains("does not exist", Failed(await CodeBashTool.Run(_workspace, Args(("command", list), ("workingDirectory", "nope")), CancellationToken.None)));
 
-        string sleeper = OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1" : "sleep 30";
+        string sleeper = OperatingSystem.IsWindows() ? "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 30" : "sleep 30";
         DateTime start = DateTime.UtcNow;
         JObject stopped = await CodeBashTool.Run(_workspace, Args(("command", sleeper), ("timeoutSeconds", 1)), CancellationToken.None);
         Assert.True(stopped.Value<bool>("timedOut"));

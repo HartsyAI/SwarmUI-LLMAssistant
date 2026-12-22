@@ -22,7 +22,7 @@ const OUTPUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 
 
 /** The folders of the harness user's default workspace (the user folder is made when the workspaces are first listed). */
 function defaultWorkspaces(): string[] {
-    return fs.readdirSync(OUTPUT).map(user => path.join(OUTPUT, user, 'llm_assistant', 'workspaces', 'default')).filter(p => fs.existsSync(p));
+    return ['', ...fs.readdirSync(OUTPUT)].map(user => path.join(OUTPUT, user, 'llm_assistant', 'workspaces', 'default')).filter(p => fs.existsSync(p));
 }
 
 /** Puts a file in the default workspace before the chat starts, so the assistant edits something that was already there. */
@@ -53,6 +53,26 @@ async function editAndCreate(page: Page) {
     await expect(lastAssistant(page)).toContainText('Changed.');
 }
 
+test('filter files, jump to a line and reference it without sending', async ({ llm }) => {
+    await editAndCreate(llm);
+    await tab(llm, 'files').click();
+    await llm.locator('.llma-filter').fill('new.txt');
+    await llm.locator('.llma-filter').press('Enter');
+    await expect(llm.locator('.llma-code-entry[data-path="docs/new.txt"]')).toBeVisible();
+    await llm.locator('.llma-filter').fill('app.txt');
+    await llm.locator('.llma-code-entry[data-path="app.txt"]').click();
+    let viewer = llm.locator('.llma-code-viewer');
+    await viewer.getByRole('spinbutton').fill('2');
+    await viewer.getByRole('button', { name: 'Go', exact: true }).click();
+    await expect(viewer.locator('pre')).not.toContainText('alpha');
+    await expect(viewer.locator('pre')).toContainText('BETA');
+    await viewer.getByRole('button', { name: 'Reference' }).click();
+    await expect(llm.locator('#llma-input')).toHaveValue('@"app.txt:2" ');
+    await llm.locator('#llma-input').fill('Check @app');
+    await llm.locator('#llma-input').press('Enter');
+    await expect(llm.locator('#llma-input')).toHaveValue('Check @"app.txt" ');
+});
+
 test('the panel has Files, Changes, Terminal and Tasks tabs', async ({ llm }) => {
     await goCode(llm);
     await expect(llm.locator('.llma-code-tabs .nav-link')).toHaveText(['Files', 'Changes', 'Terminal', 'Tasks']);
@@ -73,6 +93,8 @@ test('the Changes tab lists what the assistant changed with line counts and open
 
     await edited.locator('.llma-change-toggle').click();
     await expect(edited.locator('.llma-diff-del')).toHaveText('-beta');
+    await edited.getByRole('button', { name: 'Side by side' }).click();
+    await expect(edited.locator('.llma-split-diff')).toBeVisible();
     await expect(edited.locator('.llma-diff-add')).toHaveText('+BETA');
     await edited.locator('.llma-change-toggle').click();
     await expect(edited.locator('.llma-diff')).toHaveCount(0);
@@ -159,7 +181,7 @@ test('the change routes refuse paths outside the workspace and a chat that is no
 test('a command\'s output shows in the Terminal tab while it runs, and its exit when it ends', async ({ llm }) => {
     // Prints a line, waits, prints another: the first must be on screen while the command is still going.
     let command = process.platform == 'win32'
-        ? 'echo first-line& ping -n 5 127.0.0.1 >nul& echo second-line 1>&2'
+        ? 'echo first-line& powershell.exe -NoProfile -Command "Start-Sleep -Seconds 4"& echo second-line 1>&2'
         : 'echo first-line; sleep 4; echo second-line 1>&2';
     await setScenarios([turn('run slow', [{ name: 'code_bash', arguments: { command } }], 'Done running.')]);
     await goCode(llm);
@@ -305,7 +327,7 @@ test('an HTML file previews in a sandboxed frame and goes back to its source', a
 });
 
 test('code_map, code_check and code_git answer a code-mode chat', async ({ llm }) => {
-    seed('src/a.cs', 'class A {}\n');
+    seed('src/a.cs', 'class A {}\n// first\n// problem\n');
     seed('.llma.json', '{"checks": [{"name": "lint", "command": "echo src/a.cs:3:4: error: CS100: broken"}]}');
     let [folder] = defaultWorkspaces();
     test.skip(repoWithOneCommit() === null, 'git is not installed');
@@ -332,4 +354,12 @@ test('code_map, code_check and code_git answer a code-mode chat', async ({ llm }
     expect(results[1].checks[0].diagnostics[0].severity).toBe('error');
     expect(results[1].checks[0].diagnostics[0].message).toContain('CS100');
     expect(results[2].files.map((f: any) => f.path)).toContain('src/a.cs');
+    await tab(llm, 'tasks').click();
+    let checks = llm.locator('.llma-verification');
+    await expect(checks).toContainText('Last checks failed');
+    await checks.getByRole('button', { name: 'src/a.cs:3:4', exact: true }).click();
+    await expect(llm.locator('.llma-code-file')).toContainText('// problem');
+    await expect(llm.locator('.llma-code-file')).not.toContainText('// first');
+    await tab(llm, 'terminal').click();
+    await expect(llm.locator('.llma-terminal')).toContainText('CS100');
 });

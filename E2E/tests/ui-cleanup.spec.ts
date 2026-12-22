@@ -62,7 +62,7 @@ test('on a phone the settings tabs are one row that scrolls, and the tab showing
     await openSettings(llm);
     let tops = await llm.locator('.llma-modal-tab').evaluateAll(tabs => [...new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top)))]);
     expect(tops).toHaveLength(1);
-    expect((await llm.locator('.llma-modal-tabs').boundingBox())!.height).toBeLessThan(70);
+    expect((await llm.locator('#llma-settings-overlay .llma-modal-tabs').boundingBox())!.height).toBeLessThan(70);
     // The tool cards are one column, not two with the second cut off.
     await tab(llm, 'tools').click();
     await expect(llm.locator('.llma-tool-list-item').nth(1)).toBeAttached();
@@ -172,6 +172,8 @@ test('a narrow window picks the model from the chip, whose list opens beside it'
     await expect(llm.locator('#llma-model-select-wrap')).toBeInViewport({ ratio: 1 });
     await llm.keyboard.press('Escape');
     await llm.locator('#llma-asst-toggle').click();
+    // Keep the bar compact even after the side panel closes and gives its width back.
+    await llm.setViewportSize({ width: 800, height: 768 });
     await llm.locator('#llma-model-chip').click();
     await llm.locator('#llma-model-select-wrap .select2-selection').click();
     await llm.locator('.select2-results__option', { hasText: 'mock-model-b' }).click();

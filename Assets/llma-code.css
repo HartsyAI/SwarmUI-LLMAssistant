@@ -1,12 +1,19 @@
 /* Code mode. The panel is Bootstrap's nav-tabs, list-group and badge; this only lays out the two areas of the Files tab and sets the file viewer's type. */
 
+.llma-image-only-warning { display: none !important; }
+.llma-edit-preview { min-width: 0; }
+.llma-edit-preview strong { display: block; }
+
 .llma-code-body {
     display: flex;
     flex-direction: column;
     min-height: 0;
     flex: 1 1 auto;
+    overflow: auto;
 }
 
+.llma-code-tree:has(+ .llma-code-viewer:empty) { flex-basis: 100%; }
+.llma-code-viewer:empty { display: none; }
 .llma-code-tree {
     flex: 0 1 45%;
     min-height: 6rem;
@@ -26,7 +33,7 @@
     padding: 0.4rem 0.5rem;
     overflow: auto;
     font-family: var(--font-monospace);
-    font-size: 12px;
+    font-size: 0.875rem;
     color: var(--text);
     background: var(--background-soft);
     white-space: pre;
@@ -38,7 +45,7 @@
     min-height: 0;
     width: 100%;
     border: 0;
-    background: #fff;
+    background: var(--background);
 }
 
 .llma-code-entry.active {
@@ -48,18 +55,34 @@
 
 .llma-workspace-select {
     width: auto;
-    max-width: 11rem;
+    max-width: min(23rem, 100%, 70vw);
+    text-overflow: ellipsis;
 }
 
+.llma-folder-dialog {
+    width: min(31rem, 94vw);
+    color: var(--text);
+    background: var(--background-soft);
+    border: 1px solid var(--text-soft);
+    border-radius: 0.5rem;
+}
+.llma-folder-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.llma-tool-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+
 /* A diff in a tool result: the removed and added lines. */
-.llma-diff div { white-space: pre; }
-.llma-diff .llma-diff-add { color: var(--bs-success, #2a9d5c); }
-.llma-diff .llma-diff-del { color: var(--bs-danger, #d4533b); }
+.llma-diff div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.llma-split-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.llma-split-diff div { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.llma-split-diff .llma-diff-del { grid-column: 1; }
+.llma-split-diff .llma-diff-add { grid-column: 2; }
+.llma-diff .llma-diff-add { color: var(--backend-running); }
+.llma-diff .llma-diff-del { color: var(--backend-errored); }
 .llma-diff .llma-diff-hunk { color: var(--text-soft); }
 
 /* The four tabs sit on one line and are the size of the rest of the panel, not of a page-level tab strip; a panel narrower than they are scrolls. */
 .llma-code-tabs {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: flex-end;
     overflow-x: auto;
     overflow-y: hidden;
@@ -86,7 +109,7 @@
     max-height: 18rem;
     overflow: auto;
     margin: 0.25rem 0 0;
-    font-size: 12px;
+    font-size: 0.875rem;
 }
 
 .llma-change-path {
@@ -116,7 +139,7 @@
 }
 
 .llma-terminal-err {
-    color: var(--bs-danger, #d4533b);
+    color: var(--backend-errored);
 }
 
 .llma-terminal-status {

@@ -888,19 +888,18 @@ video.llma-msg-image {
 .llma-input-actions {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     /* Wrap on a narrow screen so the model chip and Send button stay on it instead of running off the edge. */
     flex-wrap: wrap;
     width: 100%;
-    gap: 8px;
+    gap: 4px;
 }
-.llma-input-actions-left,
 .llma-input-actions-right {
     display: flex;
     align-items: center;
     gap: 4px;
 }
-.llma-input-actions-left { flex-wrap: wrap; }
+.llma-input-actions-left { display: contents; }
 /* Where the right-hand buttons take a row of their own they stay on the right, so the model chip's list (opening leftwards from it) is whole. */
 .llma-input-actions-right { margin-left: auto; }
 /* Claude-style "/" tools button — opens the tool picker without typing a slash. Bottom-left row. */
@@ -1018,8 +1017,6 @@ video.llma-msg-image {
 }
 /* On a phone the button groups share one wrapping row, so Send and the model chip sit beside the approval switch instead of on rows of their own. */
 @media (max-width: 680px) {
-    .llma-input-actions { column-gap: 4px; row-gap: 4px; justify-content: flex-start; }
-    .llma-input-actions-left,
     .llma-input-actions-right { display: contents; }
     .llma-attach-label { order: 1; }
     .llma-approval-group, .llma-workspace-select, .llma-chip-anchor, .llma-send-btn, .llma-stop-btn { order: 2; }

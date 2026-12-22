@@ -103,6 +103,10 @@ async function llmaToggleThreadTools() {
 function llmaPickerToken(input) {
     const pos = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, pos);
+    let reference = before.match(/(?:^|\s)@([^\s@"']*)$/);
+    if (reference) {
+        return { reference: true, query: reference[1].toLowerCase(), start: pos - reference[1].length - 1, end: pos };
+    }
     const m = before.match(/(?:^|\s)\/([\w-]*)$/);
     if (!m) return null;
     return { query: m[1].toLowerCase(), start: pos - m[1].length - 1, end: pos };
@@ -184,10 +188,35 @@ function llmaPickerOpenAll() {
 }
 
 // Recompute on each input change.
+function llmaReferenceItems() {
+    let items = [];
+    if (llmaCodeMode.isCode) {
+        let sources = new Map(llmaCodeMode.listings);
+        if (llmaCodeMode.searchResults) {
+            sources.set('', llmaCodeMode.searchResults);
+        }
+        for (let [folder, listing] of sources) {
+            for (let entry of listing.entries) {
+                if (entry.type != 'dir') {
+                    let path = folder ? folder + '/' + entry.name : entry.name;
+                    items.push({ kind: 'file', id: path, description: translate('Insert a workspace path') });
+                }
+            }
+        }
+    }
+    for (let thread of LLMAState.threads || []) {
+        if (thread.parentThreadId == LLMAState.activeThreadId && thread.sessionStatus != 'archived' && llmaSessions.isSession(thread)) {
+            items.push({ kind: 'agent', id: thread.id, name: thread.title, description: thread.title });
+        }
+    }
+    return items;
+}
+
+/** Filter slash commands or reference suggestions at the caret. */
 function llmaPickerOnInput(input) {
     const tok = llmaPickerToken(input);
     if (!tok) { llmaPickerClose(); return; }
-    const all = llmaPickerItems();
+    let all = tok.reference ? llmaReferenceItems() : llmaPickerItems();
     const items = tok.query
         ? all.filter(t => `${t.id} ${t.name || ''}`.toLowerCase().includes(tok.query))
         : all;
@@ -199,7 +228,10 @@ function llmaPickerOnInput(input) {
             ? (llmaEffectiveToolsEnabled() ? translate('No tools are enabled for this assistant.') : translate('Tool calling is off for this chat.'))
             : `${translate('No tools match')} "/${tok.query}".`)
         : null;
-    LLMAToolPicker.items = items;
+    if (tok.reference && !items.length) {
+        LLMAToolPicker.emptyMessage = translate('No matching files or agents. Expand a folder in Files to include it.');
+    }
+    LLMAToolPicker.items = tok.reference ? items.slice(0, 30) : items;
     LLMAToolPicker.tokenStart = tok.start;
     LLMAToolPicker.active = 0;
     LLMAToolPicker.open = true;
@@ -217,10 +249,10 @@ function llmaPickerRender() {
     el.innerHTML =
         LLMAToolPicker.items.map((t, i) => `
             <div class="llma-tool-popup-item${i === LLMAToolPicker.active ? ' active' : ''}" id="llma-tool-opt-${i}" data-idx="${i}" role="option" aria-selected="${i === LLMAToolPicker.active}">
-                <div class="llma-tool-popup-name">/${llmaEscapeHtml(t.id)}${t.kind == 'tool' ? '' : ` <span class="badge text-bg-secondary">${translate(t.kind == 'skill' ? 'Skill' : 'Command')}</span>`}</div>
+                <div class="llma-tool-popup-name">${['file', 'agent'].includes(t.kind) ? '@' : '/'}${llmaEscapeHtml(t.id)}${t.kind == 'tool' ? '' : ` <span class="badge text-bg-secondary">${translate({ file: 'File', agent: 'Agent', skill: 'Skill', command: 'Command' }[t.kind])}</span>`}</div>
                 <div class="llma-tool-popup-desc">${llmaEscapeHtml(t.description || t.name || '')}</div>
             </div>`).join('') +
-        `<div class="llma-tool-popup-foot">${translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command · Enter to send')}</div>`;
+        `<div class="llma-tool-popup-foot">${['file', 'agent'].includes(LLMAToolPicker.items[0]?.kind) ? translate('Enter or click to insert a reference. No file contents are attached.') : translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command · Enter to send')}</div>`;
     el.style.display = '';
     const input = document.getElementById('llma-input');
     if (input) {
@@ -250,6 +282,11 @@ function llmaPickerOnKeydown(e) {
     if (!LLMAToolPicker.open) return false;
     if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); llmaPickerMove(1); return true; }
     if (e.key === 'ArrowUp'   || (e.key === 'Tab' && e.shiftKey))  { e.preventDefault(); llmaPickerMove(-1); return true; }
+    if (e.key == 'Enter' && !e.shiftKey && ['agent', 'file'].includes(LLMAToolPicker.items[LLMAToolPicker.active]?.kind)) {
+        e.preventDefault();
+        llmaPickerSelect(LLMAToolPicker.items[LLMAToolPicker.active]);
+        return true;
+    }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         const t = LLMAToolPicker.items[LLMAToolPicker.active];
@@ -268,7 +305,7 @@ function llmaPickerSelect(item) {
     const input = document.getElementById('llma-input');
     if (item.kind != 'tool') {
         if (input) {
-            const text = `/${item.id} `;
+            let text = ['file', 'agent'].includes(item.kind) ? '@' + JSON.stringify(item.id) + ' ' : `/${item.id} `;
             if (LLMAToolPicker.tokenStart >= 0) {
                 const pos = input.selectionStart ?? input.value.length;
                 input.value = input.value.slice(0, LLMAToolPicker.tokenStart) + text + input.value.slice(pos);

@@ -576,6 +576,9 @@ public static class ToolTurnRunner
     /// <summary>Runs the engine's tool calls through the host: the dispatch hook when set, else the executor.</summary>
     private sealed class HostToolDispatcher(ToolTurnContext ctx, ExtendedLLMInput input) : IToolDispatcher
     {
+        /// <summary>Rejected matches in this turn. A different edit or successful write can still make progress.</summary>
+        private readonly HashSet<string> Misses = new(StringComparer.Ordinal);
+
         /// <inheritdoc/>
         public IReadOnlyList<ToolDefinition> Definitions { get; } = LLMMessageMapping.ToEngineTools(input.Tools);
 
@@ -593,7 +596,25 @@ public static class ToolTurnRunner
                     ["error"] = $"The arguments for {call.Name} were not valid JSON ({problem}). Call the tool again with its arguments as one JSON object.",
                 }.ToString(Newtonsoft.Json.Formatting.None);
             }
+            string key = null;
+            if (call.Name == "code_edit")
+            {
+                JObject args = ParseObject(call.Arguments);
+                key = new JArray(args["path"], args["line"], args["oldText"]).ToString(Newtonsoft.Json.Formatting.None);
+                if (Misses.Contains(key))
+                {
+                    return new JObject { ["success"] = false, ["error"] = "This exact match already failed. No edit ran. Use code_read and choose a smaller exact substring, or ask for help." }.ToString(Newtonsoft.Json.Formatting.None);
+                }
+            }
             JObject result = await ctx.Dispatch(call, cancel);
+            if (key is not null && result?["reason"]?.ToString() == "text_mismatch")
+            {
+                Misses.Add(key);
+            }
+            else if (result?["success"]?.Value<bool>() == true && call.Name is "code_edit" or "code_write" or "code_bash" or "code_git")
+            {
+                Misses.Clear();
+            }
             return (result ?? new JObject()).ToString(Newtonsoft.Json.Formatting.None);
         }
     }

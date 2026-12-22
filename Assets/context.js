@@ -93,7 +93,7 @@ class LLMAContext {
             if (limit > 0) {
                 text += ` / ${limit.toLocaleString()}`;
             }
-            tokens.textContent = `${translate('Context')}: ${text} ${translate('tokens')}`;
+            tokens.textContent = `${translate(used.reported ? 'Last context' : 'History estimate')}: ${text} ${translate('tokens')}`;
             tokens.title = limit > 0
                 ? translate('Tokens the conversation holds, out of what the model can hold.')
                 : translate('Tokens the conversation holds. This model does not say how many it can hold; set it in Settings > Context.');

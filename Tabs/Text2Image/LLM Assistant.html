@@ -3,7 +3,7 @@
     <aside class="llma-sidebar" id="llma-sidebar" aria-label="Chat list">
         <div class="llma-sidebar-header">
             <span class="llma-sidebar-label translate">Chats</span>
-            <button class="llma-select-toggle llma-group-toggle translate" id="llma-thread-group-toggle" type="button" title="Switch between grouping chats by date or by assistant">By date</button>
+            <button class="llma-select-toggle llma-group-toggle translate" id="llma-thread-group-toggle" type="button" title="Group chats by date, assistant or workspace">By date</button>
             <button class="llma-select-toggle translate" id="llma-thread-select-toggle" type="button" title="Select several chats to delete them" aria-pressed="false">Select</button>
         </div>
         <div class="llma-search-wrap">
@@ -127,10 +127,10 @@
 
         <!-- Context Bar -->
         <div class="llma-context-bar">
-            <div class="llma-ctx-left llma-ctx-open" id="llma-ctx-open" title="How full the chat is, and what the window is spent on">
+            <button type="button" class="llma-ctx-left llma-ctx-open" id="llma-ctx-open" title="How full the chat is, and what the window is spent on">
                 <span id="llma-ctx-label">No active chat</span>
-                <div class="llma-ctx-track"><div class="llma-ctx-fill" id="llma-ctx-fill"></div></div>
-            </div>
+                <span class="llma-ctx-track"><span id="llma-ctx-fill" class="llma-ctx-fill d-block"></span></span>
+            </button>
             <div class="llma-ctx-right">
                 <button type="button" class="llma-usage-thread" id="llma-usage-thread" title="Tokens and cost of this chat, today and this week" style="display:none;"></button>
                 <span id="llma-ctx-tokens"></span>
@@ -196,8 +196,9 @@
                         </div>
                     </div>
                     <div class="llma-tools-banner alert alert-warning py-1 px-2 small mb-2" id="llma-tools-banner" role="status" hidden></div>
+                    <div class="d-flex align-items-center gap-1" id="llma-followup" aria-live="polite"></div>
                     <div class="llma-input-wrap">
-                        <textarea class="llma-input translate" id="llma-input" placeholder="Type a message, or / for tools…" aria-label="Message" aria-describedby="llma-input-hint" rows="1"></textarea>
+                        <textarea class="llma-input translate" id="llma-input" placeholder="Type a message, @ for references or / for tools…" aria-label="Message" aria-describedby="llma-input-hint" rows="1"></textarea>
                         <div class="llma-input-actions">
                             <div class="llma-input-actions-left">
                                 <button class="llma-tools-btn translate" id="llma-tools-btn" type="button" title="Tools (/)" aria-label="Open tools menu">
@@ -367,6 +368,7 @@
         <div class="llma-modal llma-settings-modal">
             <div class="llma-modal-header">
                 <h3 class="translate">Settings</h3>
+                <select id="llma-settings-jump" class="auto-dropdown w-50" aria-label="Jump to settings section"></select>
                 <button class="llma-modal-close" id="llma-settings-close" aria-label="Close settings">&times;</button>
             </div>
             <div class="llma-modal-tabs nav nav-tabs" role="tablist">

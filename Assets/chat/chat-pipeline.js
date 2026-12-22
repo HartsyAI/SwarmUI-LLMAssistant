@@ -7,14 +7,92 @@
 (function () {
     'use strict';
 
-    /** Read the composer, post the user message, and kick off streaming. */
+    /** One unsent plain-text message, held in memory during the current turn. */
+    let followup = null;
+
+    /** A queued message is valid only for the chat and execution settings the user saw. */
+    function followupTarget() {
+        return JSON.stringify([LLMAState.activeThreadId, LLMAState.activeAssistantId, LLMAState.currentModel,
+            llmaCodeMode.mode, llmaCodeMode.workspaceId, LLMAState.approvalMode, llmaEffectiveToolsEnabled()]);
+    }
+
+    /** Queue one plain text message. Attachments and commands need an explicit send. */
+    function queueFollowup() {
+        let input = document.getElementById('llma-input');
+        if (!input.value.trim()) {
+            input.focus();
+            return;
+        }
+        if (followup || !LLMAState.activeThreadId || input.value.trim().startsWith('/') || LLMAState.attachedImage || llmaChatDocuments.hasPending() || llmaChatDocuments.isReading() || llmaIsCompareActive()) {
+            llmaShowToast(translate('Queue one text message at a time in a single chat. Send commands or attachments after the reply.'), 'info');
+            return;
+        }
+        followup = { text: input.value, target: followupTarget() };
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+        drawFollowup();
+    }
+
+    /** Stopping or editing restores queued text. Only a clean finish may send it automatically. */
+    function finishFollowup(completed) {
+        let pending = followup;
+        followup = null;
+        if (!pending) {
+            return;
+        }
+        let input = document.getElementById('llma-input');
+        let send = completed && !input.value && pending.target == followupTarget() && !LLMAState.attachedImage
+            && !llmaChatDocuments.hasPending() && !llmaChatDocuments.isReading() && !llmaIsCompareActive();
+        llmaPutBackText(pending.text);
+        if (send) {
+            llmaSendMessage();
+        }
+    }
+
+    /** Show the queued text separately from the current draft. */
+    function drawFollowup() {
+        let bar = document.getElementById('llma-followup');
+        bar.replaceChildren();
+        if (!LLMAState.isGenerating || llmaIsCompareActive()) {
+            return;
+        }
+        if (followup) {
+            let preview = createDiv('', 'text-truncate flex-grow-1');
+            preview.textContent = translate('Queued') + ' - ' + followup.text;
+            bar.appendChild(preview);
+            llmaCodeMode.action(bar, 'Edit', () => {
+                finishFollowup(false);
+                drawFollowup();
+            });
+            llmaCodeMode.action(bar, 'Remove', () => {
+                followup = null;
+                drawFollowup();
+            });
+        }
+        else {
+            llmaCodeMode.action(bar, 'Queue next', queueFollowup);
+        }
+        llmaCodeMode.action(bar, 'Stop and edit', () => {
+            llmaStopGeneration();
+            document.getElementById('llma-input').focus();
+        });
+    }
+
+    /** Send the current composer contents or queue a follow-up during a reply. */
     async function llmaSendMessage() {
         const input = document.getElementById('llma-input');
         if (!input) return;
         const typed = input.value;
         let message = typed?.trim();
         if (!message && !LLMAState.attachedImage && !llmaChatDocuments.hasPending()) return;
-        if (LLMAState.isGenerating) return;
+        if (LLMAState.isGenerating) {
+            queueFollowup();
+            return;
+        }
+        if (llmaCodeMode.workspaceChange) {
+            llmaShowToast(translate('Wait for the workspace change to finish before sending.'), 'info');
+            return;
+        }
         if (llmaChatDocuments.isReading()) {
             llmaShowToast(translate('Still reading the attached document. Send again in a moment.'), 'info');
             return;
@@ -254,6 +332,33 @@
         const bubble = document.querySelector(`[data-msg-id="${assistantMsgId}"] .llma-msg-bubble`);
         const startTime = performance.now();
         let firstChunk = true;
+        let selected = LLMAState.availableModels?.find(model => model.id == payload.model);
+        llmaShowLoadStatusInBubble(bubble, selected?.is_loaded === false ? translate('Loading model') : translate('Processing prompt'));
+        // Some local engines only report placement through the model list. Stop polling once the stream moves on.
+        let waitingForLoad = selected?.is_loaded === false;
+        let checkPlacement = async () => {
+            if (!waitingForLoad || !bubble?.isConnected || LLMAState._streamingMsgId != assistantMsgId) {
+                return;
+            }
+            try {
+                let result = await llmaRequest('LLMAssistantGetModels', {});
+                if (waitingForLoad && result?.models?.some(model => model.id == selected.id && model.backend_id == selected.backend_id && model.is_loaded)) {
+                    waitingForLoad = false;
+                    llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
+                    return;
+                }
+            }
+            catch {
+                // A failed status lookup must never affect the generation.
+                return;
+            }
+            if (waitingForLoad) {
+                setTimeout(checkPlacement, 5000);
+            }
+        };
+        if (waitingForLoad) {
+            setTimeout(checkPlacement, 3000);
+        }
         // Every chunk of the reply across tool iterations (the renderer's own text restarts at each one).
         let streamedRaw = '';
         // Text content containers per iteration; tool call/result bubbles sit between them. Owns the
@@ -268,6 +373,9 @@
         try {
             LLMAState._activeSocket = makeWSRequest(wsEndpoint, payload, data => {
                 takenUp(data);
+                if (data.status || data.chunk || data.tool_call || data.done) {
+                    waitingForLoad = false;
+                }
                 // Before the reply starts, a long chat may be summarized (compacting / compaction / compactionFailed).
                 if (llmaContext.onFrame(data)) {
                     return;
@@ -279,7 +387,7 @@
                     if (data.status === 'loading_model') {
                         llmaShowLoadStatusInBubble(bubble, `${translate('Loading model')} ${data.model || ''}…`);
                     } else if (data.status === 'model_ready') {
-                        llmaShowLoadStatusInBubble(bubble, null);
+                        llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
                     } else if (data.status === 'queued') {
                         // The engine holds the request behind others on the same model: say so instead of a silent wait.
                         llmaShowLoadStatusInBubble(bubble, translate('Waiting in queue'));
@@ -315,8 +423,7 @@
                         firstChunk = false;
                         const typing = bubble?.querySelector('.llma-typing');
                         if (typing) typing.remove();
-                        // Drop any lingering load-status indicator the moment real tokens start flowing.
-                        llmaShowLoadStatusInBubble(bubble, null);
+                        llmaShowLoadStatusInBubble(bubble, translate('Generating response'));
                     }
                     renderer.appendChunk(data.chunk);
                     streamedRaw += data.chunk;
@@ -324,10 +431,12 @@
                     llmaScrollToBottom();
                 }
                 if (data.iteration !== undefined) {
+                    llmaShowLoadStatusInBubble(bubble, translate('Generating response'));
                     // New agentic iteration beginning: start a fresh text segment
                     renderer.breakSegment();
                 }
                 if (data.tool_call) {
+                    llmaShowLoadStatusInBubble(bubble, null);
                     // Append tool call bubble inline
                     renderer.breakSegment();
                     const msgObj = LLMAState.messages.find(m => m.id === assistantMsgId);
@@ -372,6 +481,7 @@
                     }
                 }
                 if (data.done) {
+                    llmaShowLoadStatusInBubble(bubble, null);
                     // Cancel any trailing throttled render so it can't overwrite the final asset-swapped render.
                     renderer.cancelPendingRender();
                     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
@@ -430,10 +540,11 @@
                     else {
                         llmaA11y.announce(data.stopReason === 'length' ? translate('Reply cut off at the max token limit') : translate('Reply complete'));
                     }
-                    llmaFinishStreamState();
+                    llmaFinishStreamState(!data.failure && !data.truncated && data.stopReason != 'length');
                     if (onComplete) onComplete(cleanFinal);
                 }
             }, 0, (err, data) => {
+                waitingForLoad = false;
                 // An error frame from the server and a failed socket both come here (core's helper never hands an error frame to the callback above).
                 // err is a string; pass it straight through so the humanizer can recognize it instead of collapsing to "WebSocket error".
                 // It can be the first frame of a turn the server took up.
@@ -538,31 +649,40 @@
         llmaUsage.refreshAfterStop();
     }
 
-    /** Toggle the generating UI state (send/stop buttons, input disabled). File-private. */
+    /** Switch the composer between sending and queueing. */
     /** Terminal state of a chat stream, shared by a finished reply and a failed one: detaches the socket and refreshes the
      *  thread list, context bar and token counts. The caller keeps its own bubble and completion callback. */
-    function llmaFinishStreamState() {
+    function llmaFinishStreamState(completed = false) {
         // The socket stays open after the reply (a title or a memory notice may still arrive on it); it is remembered so opening another chat can close it.
         LLMAState._lingerSocket = LLMAState._activeSocket || LLMAState._lingerSocket;
         LLMAState._activeSocket = null;
         LLMAState._streamingMsgId = null;
         LLMAState._streamingText = '';
-        llmaSetStreaming(false);
+        llmaSetStreaming(false, completed);
         llmaSaveActiveThread();
         llmaUpdateContextBar();
         llmaCodeMode.onTurnFinished();
+        if (completed) {
+            finishFollowup(true);
+        }
         // Fire-and-forget exact-count refresh: lands async and patches the context bar once the server responds.
         if (typeof llmaRefreshExactTotalTokens === 'function') llmaRefreshExactTotalTokens();
     }
 
-    function llmaSetStreaming(active) {
+    function llmaSetStreaming(active, completed = false) {
         LLMAState.isGenerating = active;
+        let picker = document.getElementById('llma-workspace-select');
+        if (picker) {
+            picker.disabled = active || !!llmaCodeMode.workspaceChange;
+        }
         const sendBtn = document.getElementById('llma-send-btn');
         const stopBtn = document.getElementById('llma-stop-btn');
-        const input   = document.getElementById('llma-input');
         if (sendBtn) sendBtn.style.display = active ? 'none' : '';
         if (stopBtn) stopBtn.style.display = active ? '' : 'none';
-        if (input) input.disabled = active;
+        if (!active && !completed) {
+            finishFollowup(false);
+        }
+        drawFollowup();
         // A reply that has ended (finished, stopped, or failed) has nothing left waiting for an answer, and a Stop closes the socket
         // before any result for the waiting call can arrive, so drop its Allow / Deny row here.
         if (!active) {

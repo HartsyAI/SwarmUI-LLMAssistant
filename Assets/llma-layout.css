@@ -11,10 +11,10 @@
         var(--llma-splitbar-w, 5px)
         1fr
         var(--llma-splitbar-w, 5px)
-        var(--llma-panel-w, 260px);
+        min(var(--llma-panel-w, var(--llma-chat-w, 260px)), max(180px, 100% - var(--llma-sidebar-w, 260px) - 430px));
     grid-template-rows: 1fr;
     height: 100%;
-    min-height: 520px;
+    min-height: min(520px, 75dvh);
     overflow: hidden;
     position: relative;
     background: var(--background);
@@ -25,7 +25,9 @@
    beats a regular class selector. Custom properties respect !important and this lets the
    collapsed class win over the inline width without us having to clear the inline style. */
 .llma-container.sidebar-collapsed { --llma-sidebar-w: 0px !important; }
-.llma-container.panel-collapsed   { --llma-panel-w:   0px !important; }
+.llma-container.llma-code-mode { --llma-panel-w: var(--llma-code-w, clamp(360px, 34vw, 640px)); }
+.llma-container.llma-code-mode.llma-wide { --llma-panel-w: 65%; }
+.llma-container.panel-collapsed { --llma-panel-w: 0px !important; }
 
 /* ── Splitter bars (resizable dividers) ─────────────────────────
    Reuses SwarmUI's global .splitter-bar class (genpage.css) for the
@@ -39,6 +41,13 @@
     user-select: none;
     transition: background-color 0.12s, box-shadow 0.12s;
     z-index: 2;
+}
+.llma-resize-handle {
+    position: absolute;
+    inset: 0;
+}
+.llma-resize-handle:focus-visible {
+    outline: 2px solid var(--emphasis);
 }
 .llma-splitbar:hover,
 .llma-splitbar.dragging {

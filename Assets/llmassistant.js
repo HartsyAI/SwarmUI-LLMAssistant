@@ -96,6 +96,7 @@ async function llmaInit() {
     llmaSetupKeyboardShortcuts();
     llmaSetupResponsive();
     if (typeof llmaSetupAssets === 'function') llmaSetupAssets();
+    llmaContextUI.buildOverlay();
     llmaA11y.setup();
 
     // Restore the last active thread from session state if present and still exists.
@@ -731,7 +732,7 @@ function llmaSetupAssistantPanel() {
                 // Use the same container-level toggle as the split bar quickbutton
                 const isCollapsed = cont.classList.contains('panel-collapsed');
                 cont.classList.toggle('panel-collapsed', !isCollapsed);
-                localStorage.setItem('llma_panel_collapsed', !isCollapsed ? 'true' : 'false');
+                localStorage.setItem(llmaCodeMode.isCode ? 'llma_code_collapsed' : 'llma_panel_collapsed', !isCollapsed ? 'true' : 'false');
                 const rightBtn = document.getElementById('llma-split-right-btn');
                 if (rightBtn) {
                     rightBtn.innerHTML = !isCollapsed ? '&#x21DA;' : '&#x21DB;';
@@ -746,11 +747,12 @@ function llmaSetupSplitBars() {
     const container = document.getElementById('llma-container');
     if (!container) return;
 
-    // Restore saved sizes
-    const savedLeft  = parseInt(localStorage.getItem('llma_sidebar_w') || '0', 10);
-    const savedRight = parseInt(localStorage.getItem('llma_panel_w')   || '0', 10);
-    if (savedLeft  > 0) container.style.setProperty('--llma-sidebar-w', `${savedLeft}px`);
-    if (savedRight > 0) container.style.setProperty('--llma-panel-w',   `${savedRight}px`);
+    for (let [key, prop, max] of [['sidebar', 'sidebar', LLMA_CONSTANTS.MAX_SIDEBAR_PX], ['panel', 'chat', LLMA_CONSTANTS.MAX_PANEL_PX], ['code', 'code', 1600]]) {
+        let size = parseInt(localStorage.getItem('llma_' + key + '_w'), 10);
+        if (size >= 180) {
+            container.style.setProperty('--llma-' + prop + '-w', Math.min(max, size) + 'px');
+        }
+    }
 
     const leftBar  = document.getElementById('llma-split-left');
     const rightBar = document.getElementById('llma-split-right');
@@ -766,18 +768,45 @@ function llmaSetupSplitBars() {
         if (!bar) return;
         let dragging = false;
 
-        const onMove = (e) => {
-            if (!dragging) return;
-            const rect = container.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            if (which === 'left') {
-                const w = Math.max(MIN_SIDEBAR, Math.min(MAX_SIDEBAR, x));
-                container.style.setProperty('--llma-sidebar-w', `${w}px`);
-            } else {
-                const fromRight = rect.width - x - BAR_WIDTH;
-                const w = Math.max(MIN_PANEL, Math.min(MAX_PANEL, fromRight));
-                container.style.setProperty('--llma-panel-w', `${w}px`);
+        let left = which == 'left';
+        let isCode = () => !left && container.classList.contains('llma-code-mode');
+        let prop = () => left ? '--llma-sidebar-w' : isCode() ? '--llma-code-w' : '--llma-chat-w';
+        let key = () => left ? 'llma_sidebar_w' : isCode() ? 'llma_code_w' : 'llma_panel_w';
+        let resize = width => {
+            let max = left ? MAX_SIDEBAR : isCode() ? Math.max(MIN_PANEL, container.clientWidth - 430 - leftBar.previousElementSibling.offsetWidth) : MAX_PANEL;
+            let size = Math.max(left ? MIN_SIDEBAR : MIN_PANEL, Math.min(max, Math.round(width)));
+            if (!left) {
+                container.classList.remove('llma-wide');
+                container.querySelector('.llma-wide-toggle')?.setAttribute('aria-pressed', 'false');
             }
+            container.style.setProperty(prop(), size + 'px');
+        };
+        // The resize separator and collapse button are independent keyboard controls.
+        let handle = document.createElement('div');
+        handle.className = 'llma-resize-handle';
+        bar.prepend(handle);
+        handle.tabIndex = 0;
+        handle.setAttribute('role', 'separator');
+        handle.setAttribute('aria-orientation', 'vertical');
+        handle.setAttribute('aria-label', translate(left ? 'Resize conversations' : 'Resize panel'));
+        let pane = left ? bar.previousElementSibling : bar.nextElementSibling;
+        new ResizeObserver(() => {
+            handle.setAttribute('aria-valuenow', Math.round(100 * pane.offsetWidth / (container.clientWidth || 1)));
+        }).observe(pane);
+        handle.addEventListener('keydown', event => {
+            if (event.target != handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                return;
+            }
+            event.preventDefault();
+            resize(pane.offsetWidth + ((event.key == 'ArrowRight') == left ? 24 : -24));
+            localStorage.setItem(key(), parseInt(container.style.getPropertyValue(prop()), 10));
+        });
+        let onMove = e => {
+            if (!dragging) {
+                return;
+            }
+            let rect = container.getBoundingClientRect();
+            resize(left ? e.clientX - rect.left : rect.right - e.clientX - BAR_WIDTH);
             e.preventDefault();
         };
 
@@ -789,14 +818,9 @@ function llmaSetupSplitBars() {
             document.body.style.userSelect = '';
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
-            // Persist
-            const cs = getComputedStyle(container);
-            if (which === 'left') {
-                const px = parseInt(cs.getPropertyValue('--llma-sidebar-w'), 10);
-                if (px > 0) localStorage.setItem('llma_sidebar_w', `${px}`);
-            } else {
-                const px = parseInt(cs.getPropertyValue('--llma-panel-w'), 10);
-                if (px > 0) localStorage.setItem('llma_panel_w', `${px}`);
+            let px = parseInt(container.style.getPropertyValue(prop()), 10);
+            if (px > 0) {
+                localStorage.setItem(key(), px);
             }
         };
 
@@ -810,7 +834,7 @@ function llmaSetupSplitBars() {
                 if (lb) lb.innerHTML = '&#x21DA;';
             } else if (which === 'right' && container.classList.contains('panel-collapsed')) {
                 container.classList.remove('panel-collapsed');
-                localStorage.setItem('llma_panel_collapsed', 'false');
+                localStorage.setItem(llmaCodeMode.isCode ? 'llma_code_collapsed' : 'llma_panel_collapsed', 'false');
                 const rb = document.getElementById('llma-split-right-btn');
                 if (rb) rb.innerHTML = '&#x21DB;';
             }
@@ -825,13 +849,12 @@ function llmaSetupSplitBars() {
 
         // Double-click to reset to default
         bar.addEventListener('dblclick', () => {
-            if (which === 'left') {
-                container.style.removeProperty('--llma-sidebar-w');
-                localStorage.removeItem('llma_sidebar_w');
-            } else {
-                container.style.removeProperty('--llma-panel-w');
-                localStorage.removeItem('llma_panel_w');
+            container.style.removeProperty(prop());
+            if (!left) {
+                container.classList.remove('llma-wide');
+                container.querySelector('.llma-wide-toggle')?.setAttribute('aria-pressed', 'false');
             }
+            localStorage.removeItem(key());
         });
     };
 
@@ -852,7 +875,7 @@ function llmaSetupSplitBars() {
 
     const applyPanelState = (collapsed) => {
         container.classList.toggle('panel-collapsed', collapsed);
-        localStorage.setItem('llma_panel_collapsed', collapsed ? 'true' : 'false');
+        localStorage.setItem(llmaCodeMode.isCode ? 'llma_code_collapsed' : 'llma_panel_collapsed', collapsed ? 'true' : 'false');
         if (rightBtn) {
             rightBtn.innerHTML = collapsed ? '&#x21DA;' : '&#x21DB;';
         }
@@ -862,8 +885,8 @@ function llmaSetupSplitBars() {
     const sidebarCollapsed = localStorage.getItem('llma_sidebar_collapsed') === 'true';
     // The assistant panel starts collapsed on a first visit: chat gets the width, and inline cards
     // already show generated content. Once the user opens or closes it, their choice sticks.
-    const panelStored      = localStorage.getItem('llma_panel_collapsed');
-    const panelCollapsed   = panelStored === null ? true : panelStored === 'true';
+    let panelStored = localStorage.getItem(llmaCodeMode.isCode ? 'llma_code_collapsed' : 'llma_panel_collapsed');
+    const panelCollapsed   = panelStored === null ? !llmaCodeMode.isCode : panelStored === 'true';
     if (sidebarCollapsed) { applySidebarState(true); }
     if (panelCollapsed)   { applyPanelState(true);   }
 
@@ -1427,6 +1450,26 @@ function llmaSetupSettingsModal() {
         });
     }
 
+    // A grouped shortcut to the same tabs, especially on a short or narrow display.
+    let jump = document.getElementById('llma-settings-jump');
+    let groups = [
+        ['Chat', ['general', 'models', 'assistants', 'prompt-styles']],
+        ['Automation', ['tools', 'skills', 'hooks', 'mcp', 'schedules']],
+        ['Context and activity', ['knowledge', 'memory', 'usage', 'companion']]
+    ];
+    for (let [label, ids] of groups) {
+        let group = document.createElement('optgroup');
+        group.label = translate(label);
+        for (let id of ids) {
+            let tab = document.querySelector(`.llma-modal-tab[data-tab="${id}"]`);
+            if (tab) {
+                group.appendChild(new Option(tab.textContent, id));
+            }
+        }
+        jump.appendChild(group);
+    }
+    jump.onchange = () => document.querySelector(`.llma-modal-tab[data-tab="${jump.value}"]`)?.click();
+
     // Tab switching
     document.querySelectorAll('.llma-modal-tab').forEach(tab => {
         tab.addEventListener('click', () => {
@@ -1434,6 +1477,7 @@ function llmaSetupSettingsModal() {
                 t.classList.remove('active');
                 t.setAttribute('aria-selected', 'false');
             });
+            jump.value = tab.dataset.tab;
             tab.classList.add('active');
             tab.setAttribute('aria-selected', 'true');
             document.querySelectorAll('.llma-modal-panel').forEach(p => { p.style.display = 'none'; });
@@ -1507,6 +1551,9 @@ function llmaOpenSettings() {
     if (document.getElementById('llma-settings-usage').style.display != 'none') {
         llmaUsageSettings.load();
     }
+    if (document.getElementById('llma-settings-models').style.display != 'none') {
+        llmaContextProfiles.load();
+    }
     overlay.style.display = '';
     llmaUpdateSettingsFooter();
     llmaRevealSettingsTab();
@@ -1532,7 +1579,7 @@ function llmaToolEditorIsOpen() {
 // through here — a single choke point, so the discard guard below covers all of them at once.
 // Returns false if the user backed out of discarding (callers should skip any "saved"/"closed" toast).
 function llmaCloseSettings() {
-    if ((llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty) && !confirm(translate('Discard unsaved changes?'))) {
+    if ((llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty) && !confirm(translate('Discard unsaved changes?'))) {
         return false;
     }
     const overlay = document.getElementById('llma-settings-overlay');
@@ -1540,6 +1587,7 @@ function llmaCloseSettings() {
     llmaRemoveFocusTrap(overlay);
     document.getElementById('llma-asst-editor').style.display = 'none';
     document.getElementById('llma-tool-editor').style.display = 'none';
+    llmaContextProfiles.dirty = false;
     llmaUsageSettings.discard();
     // The main switch, the entry point switches, a model rule or an assistant may have changed.
     llmaRewriteControls.refresh();

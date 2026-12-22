@@ -36,6 +36,9 @@
         code_glob: ['Listed files', 'listed files {n} times', 'Listing files'],
         code_grep: ['Searched the files', 'searched the files {n} times', 'Searching the files'],
         code_bash: ['Ran a command', 'ran {n} commands', 'Running a command'],
+        code_check: ['Ran checks', 'ran checks {n} times', 'Running checks'],
+        code_git: ['Used Git', 'used Git {n} times', 'Running Git'],
+        code_map: ['Mapped the workspace', 'mapped the workspace {n} times', 'Mapping the workspace'],
         code_todo: ['Updated the task list', 'updated the task list {n} times', 'Updating the task list'],
         session_start: ['Started a session', 'started {n} sessions', 'Starting a session'],
         session_send: ['Messaged a session', 'messaged sessions {n} times', 'Messaging a session'],
@@ -259,6 +262,28 @@
         const question = document.createElement('span');
         question.textContent = `${translate('Allow')} ${llmaFormatToolName(req.name)}?`;
         row.appendChild(question);
+        if (req.name?.startsWith('code_')) {
+            let detail = createDiv('', 'w-100 small text-break');
+            let workspace = document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId;
+            detail.textContent = translate('Workspace') + ': ' + workspace + '. ' + translate(
+                ['code_check', 'code_bash'].includes(req.name) ? 'Runs commands on the server. Review the arguments above.' :
+                req.name == 'code_git' ? 'May change repository state. Review the action above.' : 'May change files. Review the path and contents above.');
+            row.appendChild(detail);
+            let args = req.arguments;
+            if (req.name == 'code_edit' && typeof args?.oldText == 'string' && typeof args.newText == 'string') {
+                let preview = createDiv('', 'w-100 llma-edit-preview');
+                let target = document.createElement('strong');
+                target.className = 'text-break';
+                target.textContent = args.path + (args.line ? ':' + args.line : '') + (args.replaceAll ? ' · ' + translate('All matches') : '');
+                preview.appendChild(target);
+                for (let [label, text] of [[translate('Before'), args.oldText], [translate('After'), args.newText]]) {
+                    let code = document.createElement('pre');
+                    code.textContent = text || translate('(delete selection)');
+                    preview.append(label, code);
+                }
+                row.appendChild(preview);
+            }
+        }
         const choices = [
             { decision: 'allow', label: 'Allow once', primary: true },
             { decision: 'allow_chat', label: 'Allow for this chat', primary: false },
@@ -551,7 +576,8 @@
         if (!bubble || !toolResult) return;
         const callBubble = bubble.querySelector(`.llma-tool-call-bubble[data-tool-id="${toolResult.id}"]`);
         const result = toolResult.result || {};
-        const success = result.success !== false && !result.error;
+        let success = result.success !== false && !result.error
+            && (toolResult.name != 'code_check' || llmaCodeMode.checksPassed(result));
 
         const target = callBubble || bubble;
         if (callBubble) {
@@ -585,6 +611,9 @@
         resultLabel.className = 'llma-tool-call-label';
         resultLabel.textContent = success ? translate('Result') : translate('Error');
         resultWrap.appendChild(resultLabel);
+        if (llmaCodeMode.isCode && success && toolResult.name?.startsWith('code_') && result.path && toolResult.name != 'code_map') {
+            llmaCodeMode.action(resultWrap, 'Open file', () => llmaCodeMode.reveal(result.path, result.startLine));
+        }
 
         // Tool-specific previews
         const name = toolResult.name || '';
@@ -674,7 +703,21 @@
                 pre.textContent = result.body.length > 4000 ? result.body.slice(0, 4000) + '\n…' : result.body;
                 resultWrap.appendChild(pre);
             }
-        } else if (success && name === 'code_edit') {
+        }
+        else if (name == 'code_check' && result.checks?.length) {
+            llmaCodeMode.renderChecks(resultWrap, result);
+        }
+        else if (success && (name == 'code_map' || name == 'code_git')) {
+            let pre = document.createElement('pre');
+            pre.className = 'llma-tool-result-filecontent';
+            pre.tabIndex = 0;
+            let summary = result.map || (Array.isArray(result.files)
+                ? [result.branch || translate('Detached HEAD'), ...result.files.map(file => file.status + ' ' + file.path)].join('\n')
+                : result.stdout || JSON.stringify(result, null, 2));
+            pre.textContent = [summary, result.stderr, result.note, result.truncated ? translate('Output truncated') : ''].filter(Boolean).join('\n');
+            resultWrap.appendChild(pre);
+        }
+        else if (success && name == 'code_edit') {
             let info = document.createElement('div');
             info.className = 'llma-tool-result-fileinfo';
             info.textContent = `${result.path || ''} (${result.replacements ?? 1} ${translate(result.replacements == 1 ? 'change' : 'changes')})`;
@@ -697,6 +740,11 @@
             pre.textContent = result.content.length > 4000 ? result.content.slice(0, 4000) + '\n…' : result.content;
             resultWrap.appendChild(pre);
         } else if (success && name === 'code_glob' && Array.isArray(result.files)) {
+            if (result.recursiveFallback) {
+                let note = createDiv('', 'small');
+                note.textContent = translate('Exact path missing. Showing matching names in nested folders.');
+                resultWrap.appendChild(note);
+            }
             let pre = document.createElement('pre');
             pre.className = 'llma-tool-result-filecontent';
             pre.textContent = result.files.length ? result.files.join('\n') + (result.truncated ? '\n…' : '') : translate('No files match.');
@@ -788,17 +836,32 @@
     function llmaRenderDiff(diff) {
         let wrap = document.createElement('pre');
         wrap.className = 'llma-tool-result-filecontent llma-diff';
+        let position = 1;
+        let removed = 0;
+        let added = 0;
         for (let line of diff.split('\n')) {
             let row = document.createElement('div');
             row.textContent = line;
+            // Align corresponding runs of removed and added lines in the optional grid view.
             if (line.startsWith('+')) {
                 row.className = 'llma-diff-add';
+                row.style.gridRow = position + added++;
             }
             else if (line.startsWith('-')) {
+                if (added) {
+                    position += Math.max(added, removed);
+                    added = removed = 0;
+                }
                 row.className = 'llma-diff-del';
+                row.style.gridRow = position + removed++;
             }
-            else if (line.startsWith('@@')) {
-                row.className = 'llma-diff-hunk';
+            else {
+                position += Math.max(added, removed);
+                added = removed = 0;
+                row.style.gridRow = position++;
+                if (line.startsWith('@@')) {
+                    row.className = 'llma-diff-hunk';
+                }
             }
             wrap.appendChild(row);
         }

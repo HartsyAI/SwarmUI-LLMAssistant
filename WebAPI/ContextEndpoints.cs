@@ -44,11 +44,25 @@ public static class ContextEndpoints
         JObject sharedEntry = (shared[ContextProfileService.ModelsKey] as JObject)?[modelId] as JObject;
         JObject personalEntry = (personal[ContextProfileService.ModelsKey] as JObject)?[modelId] as JObject;
         JObject parameters = settings["parameters"] as JObject;
+        // Exclude the layer being edited and any higher-priority layer.
+        ModelContextProfile personalBase = ContextProfileService.Resolve(modelId, new JObject
+        {
+            ["parameters"] = parameters,
+            [ContextProfileService.ModelsKey] = shared[ContextProfileService.ModelsKey]
+        });
+        ModelContextProfile sharedBase = ContextProfileService.Resolve(null, shared);
+        JObject personalDefaults = [], sharedDefaults = [], limits = [];
+        foreach ((string key, double min, double max) in ContextProfileService.EntryFields)
+        {
+            limits[key] = new JObject { ["min"] = min, ["max"] = max };
+        }
         JObject sources = [];
         JObject values = [];
         foreach ((string key, _, _) in ProfileFields)
         {
             values[key] = ProfileValue(profile, key);
+            personalDefaults[key] = ProfileValue(personalBase, key);
+            sharedDefaults[key] = ProfileValue(sharedBase, key);
             sources[key] = SourceOf(key, personalEntry, sharedEntry, parameters);
         }
         return new JObject
@@ -60,6 +74,8 @@ public static class ContextEndpoints
             ["modelWindow"] = info?.ContextLength ?? 0,
             ["values"] = values,
             ["sources"] = sources,
+            ["limits"] = limits,
+            ["inherited"] = new JObject { ["personal"] = personalDefaults, ["shared"] = sharedDefaults },
             ["fields"] = new JArray(ProfileFields.Select(f => new JObject { ["key"] = f.Key, ["label"] = f.Label, ["hint"] = f.Hint })),
             ["shared"] = sharedEntry,
             ["personal"] = personalEntry,

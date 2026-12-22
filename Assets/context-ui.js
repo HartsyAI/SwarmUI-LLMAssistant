@@ -10,24 +10,16 @@
 
 /** Display names and colors for the budget slices, in the order ContextBudget reports them. */
 const LLMA_BUDGET_SLICES = {
-    reservedOutput:   { label: 'Reply reserve',       color: '#6c757d' },
-    instructions:     { label: 'Instructions & notes', color: '#0d6efd' },
-    toolDefinitions:  { label: 'Tools',               color: '#20c997' },
-    workingMemory:    { label: 'Working memory',      color: '#fd7e14' },
-    recentTurns:      { label: 'Recent messages',     color: '#6610f2' },
-    olderHistory:     { label: 'Older history',       color: '#dc3545' },
-    memoryNotes:      { label: 'Memory notes',        color: '#0dcaf0' },
-    skillsIndex:      { label: 'Skills index',        color: '#198754' },
-    projectInstructions: { label: 'Project instructions', color: '#ffc107' },
-    documents:        { label: 'Documents',           color: '#6f42c1' },
-};
-
-/** Where a profile field's value comes from, for the editor's badges. */
-const LLMA_PROFILE_SOURCES = {
-    personal: 'yours',
-    shared: 'shared',
-    global: 'all chats',
-    default: 'default',
+    reservedOutput:   { label: 'Reply reserve',       color: 'var(--light-border)' },
+    instructions:     { label: 'Instructions & notes', color: 'var(--emphasis)' },
+    toolDefinitions:  { label: 'Tools',               color: 'var(--backend-running)' },
+    workingMemory:    { label: 'Working memory',      color: 'var(--backend-disabled)' },
+    recentTurns:      { label: 'Recent messages',     color: 'var(--border-color)' },
+    olderHistory:     { label: 'Older history',       color: 'var(--backend-errored)' },
+    memoryNotes:      { label: 'Memory notes',        color: 'var(--text-soft)' },
+    skillsIndex:      { label: 'Skills index',        color: 'var(--backend-idle)' },
+    projectInstructions: { label: 'Project instructions', color: 'var(--backend-waiting)' },
+    documents:        { label: 'Documents',           color: 'var(--text-strong)' },
 };
 
 /** The context inspector: one dialog with the chat's budget, its summaries and its working memory. */
@@ -51,11 +43,15 @@ class LLMAContextUI {
             this.buildOverlay();
         }
         this.overlay.style.display = '';
+        this.overlay.querySelector('.llma-modal-close').focus();
         this.showTab('budget');
     }
 
     /** Builds the dialog once: a header, three section tabs and a body the loaders fill. */
     buildOverlay() {
+        if (this.overlay) {
+            return;
+        }
         this.overlay = document.createElement('div');
         this.overlay.className = 'llma-overlay llma-context-overlay';
         this.overlay.style.display = 'none';
@@ -75,21 +71,43 @@ class LLMAContextUI {
         for (let tab of this.overlay.querySelectorAll('[data-ctx-tab]')) {
             tab.addEventListener('click', () => this.showTab(tab.dataset.ctxTab));
         }
-        document.body.appendChild(this.overlay);
+        document.getElementById('llma-container').appendChild(this.overlay);
+        llmaA11y.setupTabList(this.overlay.querySelector('.llma-modal-tabs'), '[data-ctx-tab]', null);
     }
 
     /** Closes the inspector. */
     close() {
         if (this.overlay) {
+            if (!this.discardMemory()) {
+                return;
+            }
+            this.request = {};
             this.overlay.style.display = 'none';
+            document.getElementById('llma-ctx-open')?.focus();
         }
+    }
+
+    /** A tab switch, unpin or close would replace the editor. */
+    discardMemory() {
+        if (this.memoryDirty && !confirm(translate('Discard unsaved memory changes?'))) {
+            return false;
+        }
+        this.memoryDirty = false;
+        return true;
     }
 
     /** Switches the inspector to a section and loads it. */
     showTab(tab) {
+        if (!this.discardMemory()) {
+            return;
+        }
+        this.request = {};
         this.tab = tab;
         for (let button of this.overlay.querySelectorAll('[data-ctx-tab]')) {
-            button.classList.toggle('active', button.dataset.ctxTab == tab);
+            let selected = button.dataset.ctxTab == tab;
+            button.classList.toggle('active', selected);
+            button.setAttribute('aria-selected', selected);
+            button.tabIndex = selected ? 0 : -1;
         }
         let body = document.getElementById('llma-context-body');
         if (body) {
@@ -102,7 +120,15 @@ class LLMAContextUI {
             this.loadSummaries();
         }
         else {
-            this.loadCompactions().then(() => this.renderMemory());
+            let request = this.request;
+            this.loadCompactions().then(data => {
+                if (request == this.request && data) {
+                    this.renderMemory();
+                }
+                else if (request == this.request && body) {
+                    body.textContent = translate('Could not load memory.');
+                }
+            });
         }
     }
 
@@ -115,6 +141,9 @@ class LLMAContextUI {
 
     /** Fetches the reply's budget breakdown and draws it. */
     async loadBudget() {
+        let request = this.request;
+        let thread = this.threadId();
+        let model = LLMAState.currentModel;
         let body = document.getElementById('llma-context-body');
         if (!body) {
             return;
@@ -126,7 +155,7 @@ class LLMAContextUI {
         catch (ex) {
             reply = null;
         }
-        if (!body.isConnected) {
+        if (!body.isConnected || request != this.request || thread != this.threadId() || model != LLMAState.currentModel) {
             return;
         }
         if (!reply?.success) {
@@ -145,8 +174,7 @@ class LLMAContextUI {
         let budget = reply.budget || {};
         let window_ = budget.window || reply.contextWindow || 0;
         let slices = budget.slices || [];
-        let total = slices.reduce((sum, s) => sum + (s.granted || 0), 0);
-        let pct = window_ > 0 ? Math.min(100, total / window_ * 100) : 0;
+        let total = budget.estimatedTokens ?? slices.reduce((sum, s) => sum + (s.granted || 0), 0);
         let bar = '';
         if (window_ > 0) {
             for (let slice of slices) {
@@ -154,13 +182,13 @@ class LLMAContextUI {
                 if (width <= 0) {
                     continue;
                 }
-                let meta = LLMA_BUDGET_SLICES[slice.name] || { label: slice.name, color: '#999' };
+                let meta = LLMA_BUDGET_SLICES[slice.name] || { label: slice.name, color: 'var(--text-soft)' };
                 let trimmed = (slice.granted || 0) < (slice.wanted || 0) ? ' llma-ctx-slice-trimmed' : '';
                 bar += `<div class="llma-ctx-slice${trimmed}" style="width:${width.toFixed(2)}%;background:${meta.color}" title="${llmaEscapeHtml(meta.label)}: ${slice.granted} / ${slice.wanted}"></div>`;
             }
         }
         let rows = slices.map(slice => {
-            let meta = LLMA_BUDGET_SLICES[slice.name] || { label: slice.name, color: '#999' };
+            let meta = LLMA_BUDGET_SLICES[slice.name] || { label: slice.name, color: 'var(--text-soft)' };
             let trimmed = (slice.granted || 0) < (slice.wanted || 0);
             return `<li class="d-flex align-items-center gap-2 py-1">`
                 + `<span class="llma-ctx-swatch" style="background:${meta.color}"></span>`
@@ -170,7 +198,7 @@ class LLMAContextUI {
                 + `</li>`;
         }).join('');
         let notes = [];
-        if (budget.fits === false) {
+        if (window_ > 0 && budget.fits === false) {
             notes.push(`<div class="alert alert-warning py-1 px-2 small">${translate('The request does not fit the window even after trimming. The oldest messages are left out, or the chat is summarized first.')}</div>`);
         }
         if (budget.historyTrimmed) {
@@ -184,23 +212,47 @@ class LLMAContextUI {
         }
         body.innerHTML = `<div class="p-2">`
             + `<div class="d-flex justify-content-between small mb-1"><span>${llmaEscapeHtml(reply.model || '')}</span><span>${window_ > 0 ? `${(total).toLocaleString()} / ${window_.toLocaleString()} ${translate('tokens')}` : `${total.toLocaleString()} ${translate('tokens')}`}</span></div>`
+            + `<div class="small mb-1">${translate('Next request estimate, excluding unsent text and attachments')}`
+            + (window_ > 0 ? ` · ${Math.round(100 * total / window_)}% · ${Math.abs(window_ - total).toLocaleString()} ${translate(total > window_ ? 'tokens over' : 'tokens remaining')}` : '') + '</div>'
+            + `<div class="small llma-draft-count"></div>`
             + `<div class="llma-ctx-stacked">${bar}</div>`
+            + `<div class="small text-end mt-1">${translate('Allocated / requested')}</div>`
             + `<ul class="list-unstyled mb-2">${rows}</ul>`
             + notes.join('')
             + `<div class="small text-muted">${translate('Estimates at this model\'s measured token rate; the reply\'s own reserve is kept back.')}</div>`
             + `</div>`;
+        let draft = document.getElementById('llma-char-count')?.textContent;
+        if (draft) {
+            body.querySelector('.llma-draft-count').textContent = translate('Unsent text') + ' ' + draft;
+        }
+        let compact = llmaCodeMode.action(body.firstElementChild, 'Summarize older messages', async () => {
+            if (LLMAState.isGenerating || !confirm(translate('Summarize older messages in this chat now? This uses the selected model.'))) {
+                return;
+            }
+            compact.disabled = true;
+            await llmaContext.compact();
+            if (compact.isConnected && this.overlay.style.display != 'none') {
+                this.showTab('summaries');
+            }
+        });
+        compact.disabled = LLMAState.isGenerating || llmaContext.compacting;
     }
 
     // ---- summaries and working memory ------------------------------------------------------------------
 
     /** Fetches the compactions reply (summaries, prune mark, working memory) and keeps it for the other sections. */
     async loadCompactions() {
+        let request = this.request;
+        let thread = this.threadId();
         let reply = null;
         try {
             reply = await llmaRequest('LLMAssistantGetCompactions', { threadId: this.threadId() });
         }
         catch (ex) {
             reply = null;
+        }
+        if (request != this.request || thread != this.threadId()) {
+            return null;
         }
         this.compactions = reply?.success ? reply : null;
         return this.compactions;
@@ -212,8 +264,9 @@ class LLMAContextUI {
         if (!body) {
             return;
         }
+        let request = this.request;
         let data = await this.loadCompactions();
-        if (!body.isConnected) {
+        if (!body.isConnected || request != this.request) {
             return;
         }
         if (!data) {
@@ -243,7 +296,7 @@ class LLMAContextUI {
             let active = record.active ? ` <span class="badge text-bg-primary">${translate('active')}</span>` : '';
             return `<li class="list-group-item bg-transparent" data-compaction="${llmaEscapeHtml(record.id)}">`
                 + `<div class="d-flex align-items-center gap-2">`
-                + `<span class="flex-grow-1 small">${llmaEscapeHtml(when)} · ${record.messageCount} ${translate('messages')} · ${record.model || ''}${active}</span>`
+                + `<span class="flex-grow-1 small">${llmaEscapeHtml(when)} · ${record.messageCount} ${translate('messages')} · ${llmaEscapeHtml(record.model || '')}${active}</span>`
                 + `<button type="button" class="basic-button btn-sm llma-ctx-edit">${translate('Edit')}</button>`
                 + `<button type="button" class="basic-button btn-sm llma-ctx-undo">${translate('Undo')}</button>`
                 + `</div>`
@@ -321,6 +374,12 @@ class LLMAContextUI {
         let memory = data.workingMemory || {};
         let section = data.memorySection || '';
         let pinned = memory.pinned || [];
+        let fields = [['goal', 'Goal'], ['constraints', 'Constraints'], ['decisions', 'Decisions'], ['preferences', 'Preferences'], ['errors', 'Known errors']];
+        let notes = fields.map(([key, label]) => {
+            let value = key == 'goal' ? memory.goal || '' : (memory[key] || []).join('\n');
+            return `<label class="d-block my-2">${translate(label)}
+                <textarea class="form-control form-control-sm" data-note="${key}" rows="2">${llmaEscapeHtml(value)}</textarea></label>`;
+        }).join('');
         let pinnedHtml = pinned.length == 0
             ? `<div class="small text-muted">${translate('No pinned messages. Pin one from its actions under the message.')}</div>`
             : `<ul class="list-group list-group-flush">${pinned.map(p => `<li class="list-group-item bg-transparent d-flex align-items-start gap-2">`
@@ -330,13 +389,31 @@ class LLMAContextUI {
             + `<div class="small fw-bold mb-1">${translate('What the model sees')}</div>`
             + (section ? `<pre class="llma-mem-section small">${llmaEscapeHtml(section)}</pre>` : `<div class="small text-muted">${translate('Nothing yet: the memory fills as the chat works and as summaries are written.')}</div>`)
             + `<div class="small fw-bold mt-2 mb-1">${translate('Pinned messages')}</div>${pinnedHtml}`
-            + `<div class="small fw-bold mt-2 mb-1">${translate('Stored notes (JSON)')}</div>`
-            + `<textarea class="form-control form-control-sm llma-mem-json" rows="10" spellcheck="false">${llmaEscapeHtml(JSON.stringify(memory, null, 2))}</textarea>`
+            + `<div class="small text-muted mt-2">${translate('Stored for this chat. Enter one item per line in lists. Generated notes stay separate.')}</div>${notes}`
+            + `<details><summary>${translate('Advanced · Stored notes (JSON)')}</summary><textarea class="form-control llma-mem-json" rows="10" spellcheck="false">${llmaEscapeHtml(JSON.stringify(memory, null, 2))}</textarea></details>`
             + `<div class="d-flex gap-2 pt-1"><button type="button" class="basic-button btn-sm llma-mem-save">${translate('Save memory')}</button>`
             + `<span class="small text-muted align-self-center">${translate('Edits are cut to the memory\'s caps; the open tasks and touched files are not stored here.')}</span></div>`
             + `</div>`;
         for (let button of body.querySelectorAll('.llma-mem-unpin')) {
             button.addEventListener('click', () => this.unpin(button.dataset.pin));
+        }
+        let raw = body.querySelector('.llma-mem-json');
+        let inputs = body.querySelectorAll('[data-note]');
+        // Only one editor owns a draft at once. Preserve stored commands and pins.
+        raw.oninput = () => {
+            this.memoryDirty = true;
+            for (let input of inputs) {
+                input.disabled = true;
+            }
+        };
+        for (let input of inputs) {
+            input.oninput = () => {
+                this.memoryDirty = true;
+                raw.readOnly = true;
+                let draft = JSON.parse(raw.value);
+                draft[input.dataset.note] = input.dataset.note == 'goal' ? input.value : input.value.split('\n').map(line => line.trim()).filter(Boolean);
+                raw.value = JSON.stringify(draft, null, 2);
+            };
         }
         body.querySelector('.llma-mem-save').addEventListener('click', () => this.saveMemory());
     }
@@ -356,19 +433,29 @@ class LLMAContextUI {
             llmaShowToast(translate('The memory must be a JSON object.'), 'error');
             return;
         }
+        if (this.compactions?.threadId != this.threadId()) {
+            llmaShowToast(translate('Reopen memory for the selected chat.'), 'error');
+            return;
+        }
+        let request = this.request;
+        let original = textarea.value;
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetWorkingMemory', { threadId: this.threadId(), workingMemory: parsed }), translate('Could not save the memory'));
-        if (reply?.success) {
+        if (reply?.success && request == this.request && textarea.value == original) {
+            this.memoryDirty = false;
             llmaShowToast(translate('Working memory saved.'), 'success');
-            await this.loadCompactions();
-            this.renderMemory();
+            if (await this.loadCompactions() && request == this.request && !this.memoryDirty) {
+                this.renderMemory();
+            }
         }
     }
 
     /** Unpins a message from the working memory. */
     async unpin(messageId) {
+        if (!this.discardMemory()) {
+            return;
+        }
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantPinMessage', { threadId: this.threadId(), messageId: messageId, pinned: false }), translate('Could not unpin the message'));
-        if (reply?.success) {
-            await this.loadCompactions();
+        if (reply?.success && this.tab == 'memory' && await this.loadCompactions() && !this.memoryDirty) {
             this.renderMemory();
         }
     }
@@ -413,6 +500,9 @@ class LLMAContextProfiles {
     /** Fills the tab: the model picker and the editor for the model picked (the chat's own model first). */
     async load() {
         let host = document.getElementById('llma-model-profiles');
+        if (this.dirty && host?.querySelector('#llma-profile-editor')) {
+            return;
+        }
         if (!host) {
             return;
         }
@@ -432,6 +522,10 @@ class LLMAContextProfiles {
             + `<span class="small text-muted">${translate('Context profile: how much of the window a reply may use, and when a long chat is shortened.')}</span></div>`
             + `<div id="llma-profile-editor"><div class="text-muted p-2">${translate('Loading…')}</div></div>`;
         document.getElementById('llma-profile-model').addEventListener('change', event => {
+            if (!this.canDiscard()) {
+                event.target.value = this.model;
+                return;
+            }
             this.model = event.target.value;
             this.select();
         });
@@ -461,9 +555,20 @@ class LLMAContextProfiles {
             return;
         }
         this.data = reply;
-        this.draft = { ...(reply.values || {}) };
-        this.scope = 'personal';
+        this.loadLayer(reply.canWriteShared ? this.scope : 'personal');
         this.render();
+    }
+
+    /** Only explicit values belong in a write. */
+    loadLayer(scope) {
+        this.scope = scope;
+        this.draft = { ...this.data[scope] };
+        this.dirty = false;
+    }
+
+    /** Check before leaving a modified scope. */
+    canDiscard() {
+        return !this.dirty || confirm(translate('Discard unsaved changes?'));
     }
 
     /** Draws the field rows, the layer badges and the save/reset buttons. */
@@ -475,50 +580,79 @@ class LLMAContextProfiles {
         let fields = this.data.fields || [];
         let rows = fields.map(field => {
             let key = field.key;
-            let value = this.draft[key];
-            let source = LLMA_PROFILE_SOURCES[this.data.sources?.[key]] || this.data.sources?.[key] || 'default';
-            let input;
-            if (key == 'autoCompact') {
-                input = `<input type="checkbox" class="form-check-input llma-profile-field" data-field="${key}"${value ? ' checked' : ''}>`;
-            }
-            else {
-                input = `<input type="number" class="form-control form-control-sm llma-profile-field" data-field="${key}" value="${value ?? ''}" step="any">`;
-            }
-            return `<div class="d-flex align-items-center gap-2 py-1 border-bottom">`
-                + `<div class="flex-grow-1"><div class="small">${translate(field.label)}</div><div class="small text-muted">${translate(field.hint)}</div></div>`
-                + `<span class="badge text-bg-secondary llma-profile-source" data-field="${key}">${translate(source)}</span>`
-                + input + `</div>`;
+            let inherited = this.data.inherited[this.scope][key];
+            let own = Object.hasOwn(this.draft, key);
+            let value = own ? this.draft[key] : inherited;
+            let limits = this.data.limits[key];
+            let id = 'llma-profile-' + key;
+            let control = limits
+                ? llmaSettingsForms.number(id, field.label, field.hint, value, limits.min, limits.max, key == 'compactThreshold' ? 0.0001 : 1)
+                : llmaSettingsForms.checkbox(id, field.label, field.hint, value);
+            return `<div class="d-flex flex-wrap align-items-center gap-2 py-1"><div class="flex-grow-1">${control}</div>
+                <span class="small" ${own ? 'hidden' : ''}>${translate('Inherited')}</span>
+                <button type="button" class="basic-button" data-inherit="${key}" ${own ? '' : 'hidden'}>${translate('Use inherited')} (${inherited})</button></div>`;
         }).join('');
         let windowText = this.data.window > 0
             ? `${this.data.window.toLocaleString()} ${translate('tokens')}${this.data.modelWindow > 0 ? ` (${translate('model says')} ${this.data.modelWindow.toLocaleString()})` : ''}`
             : translate('unknown');
         let scopePicker = this.data.canWriteShared
-            ? `<select id="llma-profile-scope" class="form-select form-select-sm" style="width:auto;">`
+            ? `<select id="llma-profile-scope" class="form-select form-select-sm w-auto" aria-label="${translate('Settings scope')}">`
                 + `<option value="personal" selected>${translate('My settings')}</option>`
                 + `<option value="shared">${translate('Shared (all users)')}</option></select>`
             : '';
         editor.innerHTML = `<div class="p-2">`
-            + `<div class="d-flex align-items-center gap-2 pb-2 small">`
+            + `<div class="d-flex flex-wrap align-items-center gap-2 pb-2 small">`
             + `<span>${translate('Window')}: <b>${windowText}</b></span>${scopePicker}`
-            + `<span class="text-muted">${translate('The badge shows which layer the value comes from.')}</span></div>`
+            + `<span class="text-muted">${translate('Only overrides are saved. Use inherited to clear a field.')}</span></div>`
             + rows
             + `<div class="d-flex gap-2 pt-2">`
             + `<button type="button" class="basic-button btn-sm llma-profile-save">${translate('Save')}</button>`
             + `<button type="button" class="basic-button btn-sm llma-profile-reset">${translate('Reset this layer')}</button>`
             + `</div></div>`;
-        for (let input of editor.querySelectorAll('.llma-profile-field')) {
+        for (let button of editor.querySelectorAll('[data-inherit]')) {
+            let key = button.dataset.inherit;
+            let input = document.getElementById('llma-profile-' + key);
+            input.classList.add('llma-profile-field');
+            input.dataset.field = key;
             input.addEventListener('input', () => {
-                let key = input.dataset.field;
-                this.draft[key] = input.type == 'checkbox' ? input.checked : (input.value === '' ? null : Number(input.value));
+                this.dirty = true;
+                button.previousElementSibling.hidden = true;
+                button.hidden = false;
+                this.draft[key] = input.type == 'checkbox' ? input.checked : input.valueAsNumber;
             });
+            button.onclick = () => {
+                delete this.draft[key];
+                this.dirty = true;
+                this.render();
+                document.getElementById(input.id).focus();
+            };
         }
-        editor.querySelector('#llma-profile-scope')?.addEventListener('change', event => { this.scope = event.target.value; });
+        let scope = editor.querySelector('#llma-profile-scope');
+        if (scope) {
+            scope.value = this.scope;
+            scope.onchange = () => {
+                if (!this.canDiscard()) {
+                    scope.value = this.scope;
+                    return;
+                }
+                this.loadLayer(scope.value);
+                this.render();
+            };
+        }
         editor.querySelector('.llma-profile-save').addEventListener('click', () => this.save());
         editor.querySelector('.llma-profile-reset').addEventListener('click', () => this.reset());
     }
 
     /** Saves the draft to the chosen layer. */
     async save() {
+        let request = this.profileRequest;
+        let scope = this.scope;
+        for (let input of document.querySelectorAll('#llma-profile-editor input[type=number]')) {
+            input.required = true;
+            if (!input.reportValidity()) {
+                return;
+            }
+        }
         let values = {};
         for (let [key, value] of Object.entries(this.draft)) {
             if (value !== null && value !== undefined && value !== '') {
@@ -526,7 +660,8 @@ class LLMAContextProfiles {
             }
         }
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSaveContextProfile', { modelId: this.model, scope: this.scope, values: values }), translate('Could not save the profile'));
-        if (reply?.success) {
+        if (reply?.success && request == this.profileRequest && scope == this.scope && JSON.stringify(values) == JSON.stringify(this.draft)) {
+            this.dirty = false;
             llmaShowToast(translate('Context profile saved.'), 'success');
             await this.select();
         }
@@ -537,8 +672,11 @@ class LLMAContextProfiles {
         if (!confirm(translate('Remove this layer\'s context settings for {0}? The layers below apply again.').replace('{0}', this.model))) {
             return;
         }
+        let request = this.profileRequest;
+        let scope = this.scope;
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantResetContextProfile', { modelId: this.model, scope: this.scope }), translate('Could not reset the profile'));
-        if (reply?.success) {
+        if (reply?.success && request == this.profileRequest && scope == this.scope) {
+            this.dirty = false;
             llmaShowToast(translate('Context profile reset.'), 'success');
             await this.select();
         }

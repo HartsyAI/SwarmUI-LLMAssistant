@@ -201,6 +201,9 @@ test('a pinned chat is listed first under Pinned, stays there after a reload, an
     await expect(llm.locator('.llma-thread-group-label').first()).toHaveText('Pinned');
     await llm.locator('#llma-thread-group-toggle').click();
 
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveText('By workspace');
+    await llm.locator('#llma-thread-group-toggle').click();
+
     // Unpin both: back in date order, no Pinned group.
     for (let title of ['Bravo chat', 'Alpha chat']) {
         let row = rows(llm).filter({ hasText: title });

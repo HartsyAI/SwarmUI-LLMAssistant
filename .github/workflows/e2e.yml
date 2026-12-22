@@ -11,6 +11,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Keep all shards on a complete engine release, including while NuGet is indexing the next one.
+env:
+  HartsyInferenceVersion: '[2.0.0-alpha.498]'
+
 jobs:
   # Pull requests only: the unit tests (on the first runner), and the browser specs the pull request adds or changes, split test by test over
   # four runners. With no changed spec the other runners have nothing to do and stop after the checkout.

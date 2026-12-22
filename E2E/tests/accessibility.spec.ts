@@ -522,6 +522,10 @@ test('a dialog keeps Tab inside, and closing it returns focus to what opened it'
     let general = llm.locator('.llma-modal-tab[data-tab="general"]');
     await general.focus();
     await llm.keyboard.press('ArrowRight');
+    let models = llm.locator('.llma-modal-tab[data-tab="models"]');
+    await expect(models).toBeFocused();
+    await expect(models).toHaveAttribute('aria-selected', 'true');
+    await llm.keyboard.press('ArrowRight');
     let assistants = llm.locator('.llma-modal-tab[data-tab="assistants"]');
     await expect(assistants).toBeFocused();
     await expect(assistants).toHaveAttribute('aria-selected', 'true');

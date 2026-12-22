@@ -88,27 +88,29 @@ test('a failing model is asked and the generation request still comes back (the 
 
 test('an image a chat asks for is rewritten by the model of that chat, or by the rewrite model when one is chosen', async ({ llm }) => {
     await setAuto(llm, true);
-    /** Runs a turn on mock-model-b that makes an image, and returns the model the rewrite was asked of. */
+    /** Only the tool-capable model may run a headless image call under Auto. */
     let writerFor = async (words: string) => {
         await clearRequests();
         await setScenarios([
             { match: `draw the ${words}`, rounds: [{ toolCalls: [{ name: 'generate_image', arguments: { prompt: words, model: MYSTERY } }] }, { text: 'done' }] },
             { match: `<idea>\n${words}`, rounds: [{ text: `A rewritten ${words}.` }] }
         ]);
-        let reply = await api(llm, 'LLMAssistantRunTurn', { message: `draw the ${words}`, model: 'mock-model-b', approvalMode: 'auto' });
+        let reply = await api(llm, 'LLMAssistantRunTurn', { message: `draw the ${words}`, model: 'mock-model', approvalMode: 'auto' });
         expect(reply.success, JSON.stringify(reply)).toBe(true);
         let rewrites = (await mockRequests()).filter(r => String(r.messages[0].content).includes('text-to-image prompt expert'));
         expect(rewrites, JSON.stringify(reply.toolCalls)).toHaveLength(1);
         return rewrites[0].model;
     };
     try {
-        expect(await writerFor('chat model heron')).toBe('mock-model-b');
-        let saved = await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ promptRewrite: { auto: true, model: 'mock-model' } }) });
+        // Make the fallback different from the chat so a missing chat-model hint fails this assertion.
+        expect((await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ preferredModel: 'mock-model-b' }) })).success).toBe(true);
+        expect(await writerFor('chat model heron')).toBe('mock-model');
+        let saved = await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ promptRewrite: { auto: true, model: 'mock-model-b' } }) });
         expect(saved.success, JSON.stringify(saved)).toBe(true);
-        expect(await writerFor('chosen model heron')).toBe('mock-model');
+        expect(await writerFor('chosen model heron')).toBe('mock-model-b');
     }
     finally {
-        await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ promptRewrite: { auto: false, model: '' } }) });
+        await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ preferredModel: '', promptRewrite: { auto: false, model: '' } }) });
     }
 });
 

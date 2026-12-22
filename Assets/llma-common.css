@@ -6,7 +6,10 @@
 /* ── Toast Notifications ────────────────────────────────────── */
 .llma-toast {
     position: absolute;
-    bottom: 20px;
+    bottom: max(4rem, env(safe-area-inset-bottom));
+    width: max-content;
+    max-width: 92%;
+    color: var(--text);
     left: 50%;
     transform: translateX(-50%);
     padding: 8px 16px;
@@ -16,17 +19,16 @@
     z-index: 400;
     pointer-events: none;
     animation: llma-toast-in 0.2s ease, llma-toast-out 0.2s ease 2.3s forwards;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 .llma-toast.success {
-    background: color-mix(in srgb, var(--backend-running) 15%, transparent);
+    background: color-mix(in srgb, var(--backend-running) 15%, var(--background));
     border: 1px solid color-mix(in srgb, var(--backend-running) 30%, transparent);
-    color: var(--backend-running);
 }
 .llma-toast.error {
-    background: color-mix(in srgb, var(--backend-errored) 15%, transparent);
+    background: color-mix(in srgb, var(--backend-errored) 15%, var(--background));
     border: 1px solid color-mix(in srgb, var(--backend-errored) 30%, transparent);
-    color: var(--backend-errored);
 }
 .llma-toast.info {
     background: var(--background-soft);
@@ -94,15 +96,17 @@
 @media (max-width: 1050px) {
     .llma-container {
         grid-template-columns: var(--llma-sidebar-w, 200px) var(--llma-splitbar-w, 5px) 1fr;
-        --llma-panel-w: 0px;
+        --llma-panel-w: 260px;
     }
     #llma-split-right { display: none; }
+    .llma-code-mode .llma-asst-panel { --llma-drawer-w: 520px; }
+    .llma-code-mode.llma-wide .llma-asst-panel { width: 100%; }
     .llma-asst-panel {
         position: absolute;
         right: 0;
         top: 0;
         bottom: 0;
-        width: 260px;
+        width: min(92%, var(--llma-drawer-w, 260px));
         z-index: 100;
         box-shadow: -4px 0 20px color-mix(in srgb, var(--black) 40%, transparent);
         transform: translateX(100%);
