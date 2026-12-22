@@ -362,16 +362,37 @@ public sealed class CodeEditTool : CodeToolBase
         {
             return Task.FromResult(Fail("oldText and newText are the same, so nothing would change."));
         }
-        int count = CountOccurrences(content, oldText);
+        int start = 0;
+        string scope = content;
+        if (args["line"] is JToken lineToken)
+        {
+            if (lineToken.Type != JTokenType.Integer || !int.TryParse(lineToken.ToString(), out int line) || line < 1 || replaceAll || oldText.Contains('\n'))
+            {
+                return Task.FromResult(Fail("Use a positive 1-based line with a single-line oldText and replaceAll=false."));
+            }
+            for (int current = 1; current < line; current++)
+            {
+                start = content.IndexOf('\n', start) + 1;
+                if (start == 0)
+                {
+                    return Task.FromResult(Fail("Line outside the file. Read the current file with code_read."));
+                }
+            }
+            int end = content.IndexOf('\n', start);
+            scope = content[start..(end < 0 ? content.Length : end)].TrimEnd('\r');
+        }
+        int count = CountOccurrences(scope, oldText);
         if (count == 0)
         {
-            return Task.FromResult(Fail("oldText was not found in the file. It must match exactly, including spaces, tabs and blank lines; read the file again and copy the text."));
+            JObject miss = Fail("oldText was not found in the file. It must match exactly. Read the current line with code_read and retry with a short exact substring on that line. Do not repeat this edit.");
+            miss["reason"] = "text_mismatch";
+            return Task.FromResult(miss);
         }
         if (count > 1 && !replaceAll)
         {
             return Task.FromResult(Fail($"oldText appears {count} times, so it is not clear which to change. Include more of the surrounding text to make it unique, or set replaceAll=true to change every one."));
         }
-        string updated = replaceAll ? content.Replace(oldText, newText, StringComparison.Ordinal) : ReplaceFirst(content, oldText, newText);
+        string updated = replaceAll ? content.Replace(oldText, newText, StringComparison.Ordinal) : content[..start] + ReplaceFirst(content[start..], oldText, newText);
         if (updated.Length > CodeWriteTool.MaxChars * 4)
         {
             return Task.FromResult(Fail("The result would be too large."));
@@ -493,11 +514,32 @@ public sealed class CodeGlobTool : CodeToolBase
             return Task.FromResult(Fail("The folder to search does not exist."));
         }
         List<string> matches = [];
+        // Keep a bounded fallback in the same walk. Never broaden wildcard patterns or leave the requested subtree.
+        string literal = (args["pattern"]?.ToString() ?? "").Replace('\\', '/');
+        string folder = PathSandbox.Relative(workspace.Root, start).TrimEnd('/') + "/";
+        // Some clients supply a workspace-relative pattern as well as its search directory.
+        // Compare both spellings inside the same scoped walk, never re-root the search.
+        bool includesFolder = literal.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+        if (includesFolder)
+        {
+            literal = literal[folder.Length..];
+        }
+        string name = Path.GetFileName(literal);
+        string prefix = literal[..(literal.Length - name.Length)];
+        bool recursive = name.Length > 0 && literal.IndexOfAny(['*', '?', '[', ']']) < 0;
+        List<string> nested = [];
         bool truncated = false;
         foreach (string file in WalkFiles(start, MaxVisited, ct))
         {
-            if (!PathGlob.IsMatch(pattern, PathSandbox.Relative(start, file)))
+            string relative = PathSandbox.Relative(start, file);
+            if (!PathGlob.IsMatch(pattern, relative) && !(includesFolder && PathGlob.IsMatch(pattern, PathSandbox.Relative(workspace.Root, file))))
             {
+                if (recursive && matches.Count == 0 && nested.Count <= MaxResults
+                    && relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && Path.GetFileName(relative).Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    nested.Add(PathSandbox.Relative(workspace.Root, file));
+                }
                 continue;
             }
             if (matches.Count >= MaxResults)
@@ -506,6 +548,11 @@ public sealed class CodeGlobTool : CodeToolBase
                 break;
             }
             matches.Add(PathSandbox.Relative(workspace.Root, file));
+        }
+        if (matches.Count == 0 && nested.Count > 0)
+        {
+            return Task.FromResult(new JObject { ["success"] = true, ["files"] = new JArray(nested.Take(MaxResults)), ["count"] = Math.Min(nested.Count, MaxResults),
+                ["truncated"] = nested.Count > MaxResults, ["recursiveFallback"] = true, ["hint"] = "No exact path matched. These are filename matches under the requested folder. Read the returned path before editing." });
         }
         return Task.FromResult(new JObject { ["success"] = true, ["files"] = new JArray(matches), ["count"] = matches.Count, ["truncated"] = truncated });
     }

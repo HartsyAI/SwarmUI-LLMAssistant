@@ -305,7 +305,20 @@ function llmaRenderThreadList(threads) {
         let newestFirst = roots.sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
         let pinned = newestFirst.filter(t => t.pinned && llmaLibrary.canPin(t));
         let rest = pinned.length ? newestFirst.filter(t => !pinned.includes(t)) : newestFirst;
-        entries = Object.entries(llmaThreadGroupMode() == 'assistant' ? llmaGroupByAssistant(rest) : llmaGroupByDate(rest));
+        if (llmaThreadGroupMode() == 'workspace') {
+            let byWorkspace = new Map();
+            for (let thread of rest) {
+                let key = thread.workspace || (thread.mode == 'code' ? 'user:default' : '');
+                if (!byWorkspace.has(key)) {
+                    byWorkspace.set(key, []);
+                }
+                byWorkspace.get(key).push(thread);
+            }
+            entries = Array.from(byWorkspace, ([id, chats]) => [id ? llmaCodeMode.workspaces.find(w => w.id == id)?.label || id : translate('Other chats'), chats]);
+        }
+        else {
+            entries = Object.entries(llmaThreadGroupMode() == 'assistant' ? llmaGroupByAssistant(rest) : llmaGroupByDate(rest));
+        }
         if (pinned.length) {
             entries.unshift(['Pinned', pinned]);
         }
@@ -407,7 +420,9 @@ function llmaBindThreadListEvents(list) {
                 }
                 return;
             }
-            llmaSwitchThread(item.dataset.id);
+            if (item.dataset.id != LLMAState.activeThreadId) {
+                llmaSwitchThread(item.dataset.id);
+            }
         });
         item.addEventListener('keydown', (e) => {
             // F2 starts rename on the focused item (matches OS file-manager convention). Enter and Space need nothing here: the title is a button.
@@ -456,10 +471,11 @@ function llmaBindThreadListEvents(list) {
     });
 }
 
-/** Current sidebar grouping: 'date' (default) or 'assistant'. Remembered per browser. */
+/** Current sidebar grouping: 'date' (default), 'assistant' or 'workspace'. Remembered per browser. */
 function llmaThreadGroupMode() {
     try {
-        return localStorage.getItem('llma_thread_group') == 'assistant' ? 'assistant' : 'date';
+        let mode = localStorage.getItem('llma_thread_group');
+        return ['workspace', 'assistant'].includes(mode) ? mode : 'date';
     }
     catch {
         return 'date';
@@ -468,7 +484,7 @@ function llmaThreadGroupMode() {
 
 /** Flip the sidebar grouping, remember it, and re-render. */
 function llmaToggleThreadGroupMode() {
-    const next = llmaThreadGroupMode() == 'assistant' ? 'date' : 'assistant';
+    let next = { date: 'assistant', assistant: 'workspace', workspace: 'date' }[llmaThreadGroupMode()];
     try {
         localStorage.setItem('llma_thread_group', next);
     }
@@ -481,7 +497,7 @@ function llmaToggleThreadGroupMode() {
 function llmaSyncGroupToggle() {
     const btn = document.getElementById('llma-thread-group-toggle');
     if (btn) {
-        btn.textContent = llmaThreadGroupMode() == 'assistant' ? translate('By assistant') : translate('By date');
+        btn.textContent = translate({ assistant: 'By assistant', date: 'By date', workspace: 'By workspace' }[llmaThreadGroupMode()]);
     }
 }
 
@@ -780,6 +796,10 @@ async function llmaSwitchThread(threadId) {
 
     try {
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
+        // A turn may have started while the chat was loading. Keep its live approval controls attached.
+        if (LLMAState.isGenerating) {
+            return;
+        }
         const thread = result?.thread
             ? (typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread)
             : null;

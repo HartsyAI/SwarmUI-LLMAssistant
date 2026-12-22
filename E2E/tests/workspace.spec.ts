@@ -1,0 +1,96 @@
+import { test, expect, send, lastAssistant, setScenarios, api, reopen } from './fixtures';
+
+test('context exposes budget and editable notes for this thread', async ({ llm }) => {
+    await setScenarios([{ match: 'workspace', rounds: [{ text: 'Project name.' }] }]);
+    await send(llm, 'workspace');
+    await expect(lastAssistant(llm)).toContainText('Project name');
+    await llm.locator('#llma-ctx-open').click();
+    await expect(llm.locator('#llma-context-body')).toContainText('Next request estimate');
+    await llm.locator('[data-ctx-tab="memory"]').click();
+    await llm.locator('[data-note="goal"]').fill('Review changes');
+    await llm.locator('.llma-mem-save').click();
+    await expect(llm.locator('.llma-mem-json')).toBeEditable();
+    await llm.keyboard.press('Escape');
+    await llm.locator('#llma-ctx-open').click();
+    await llm.locator('[data-ctx-tab="memory"]').click();
+    await expect(llm.locator('[data-note="goal"]')).toHaveValue('Review changes');
+    await llm.setViewportSize({ width: 390, height: 844 });
+    let dialog = llm.locator('.llma-context-modal');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await llm.keyboard.press('Escape');
+    await expect(llm.locator('#llma-ctx-open')).toBeFocused();
+});
+
+test('saving a profile only writes the edited override', async ({ llm }) => {
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-settings-jump').selectOption('models');
+    let modelId = 'mock-model';
+    await expect(llm.locator('#llma-profile-model')).toHaveValue(modelId);
+    let field = llm.locator('#llma-profile-keepRecentMessages');
+    await field.fill('9');
+    await llm.locator('.llma-profile-save').click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal).toEqual({ keepRecentMessages: 9 });
+    await llm.locator('[data-inherit="keepRecentMessages"]').click();
+    await llm.locator('.llma-profile-save').click();
+    await expect.poll(async () => Object.keys((await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal || {})).toEqual([]);
+});
+
+test('queue sends once after completion and restores the draft on stop', async ({ llm }) => {
+    await setScenarios([
+        { match: 'slow reply', rounds: [{ delayMs: 4500, text: 'Finished first.' }] },
+        { match: 'next question', rounds: [{ text: 'Second response.' }] }
+    ]);
+    let queue = llm.locator('#llma-followup');
+    await send(llm, 'slow reply');
+    await expect(queue).toContainText('Queue next');
+    await send(llm, 'next question');
+    await expect(queue).toContainText('Queued');
+    await expect(lastAssistant(llm)).toContainText('Second response.', { timeout: 20000 });
+    await expect(llm.locator('.llma-msg-row.user')).toHaveCount(2);
+    await send(llm, 'slow reply');
+    await expect(queue).toContainText('Queue next');
+    await send(llm, 'keep this');
+    await queue.getByText('Stop and edit').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('keep this');
+    await expect(llm.locator('.llma-msg-row.user')).toHaveCount(3);
+});
+
+test('code panel width is independent from chat and the drawer fits on mobile', async ({ llm }) => {
+    let panel = llm.locator('#llma-asst-panel');
+    let width = () => panel.evaluate(el => el.clientWidth);
+    await llm.locator('#llma-split-right-btn').click();
+    await llm.locator('#llma-split-right').press('ArrowLeft');
+    let initial = await width();
+    expect(initial).toBeGreaterThan(260);
+    await llm.locator('label[for="llma-mode-code"]').click();
+    let code = await width();
+    expect(code).toBeGreaterThan(initial);
+    await llm.locator('#llma-split-right').press('ArrowLeft');
+    expect(await width()).toBeGreaterThan(code);
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    expect(await width()).toBe(initial);
+    await llm.locator('label[for="llma-mode-code"]').click();
+    expect(await width()).toBeGreaterThan(code);
+    await llm.setViewportSize({ width: 390, height: 844 });
+    await llm.locator('#llma-asst-toggle').click();
+    await expect(panel).toHaveClass(/panel-open/);
+    await expect(panel).toBeInViewport({ ratio: 0.95 });
+    expect(await width()).toBeLessThan(390);
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test('model settings use Swarm light theme controls', async ({ llm }) => {
+    try {
+        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_light' } });
+        await reopen(llm);
+        await expect(llm.locator('link.theme_sheet_header[href*="modern_light.css"]')).toBeAttached();
+        await llm.locator('#llma-settings-btn').click();
+        await llm.locator('#llma-settings-jump').selectOption('models');
+        await expect(llm.locator('#llma-profile-keepRecentMessages')).toBeVisible();
+        await expect(llm.locator('.llma-profile-save')).toBeEnabled();
+        await expect(llm.locator('#llma-settings-overlay .llma-modal').first()).toHaveCSS('opacity', '1');
+    }
+    finally {
+        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+    }
+});

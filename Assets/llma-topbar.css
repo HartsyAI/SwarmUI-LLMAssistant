@@ -239,7 +239,7 @@
 .llma-select2-dropdown .select2-results__option--highlighted,
 .llma-select2-dropdown .select2-results__option--highlighted[aria-selected] {
     background: var(--emphasis) !important;
-    color: #fff !important;
+    color: var(--emphasis-text) !important;
 }
 .llma-select2-dropdown .select2-results__option[aria-selected="true"],
 .llma-select2-dropdown .select2-results__option--selected {
@@ -372,13 +372,16 @@
 }
 /* The bar opens the context inspector (context-ui.js). */
 .llma-ctx-open {
+    background: transparent;
+    color: inherit;
+    border: 0;
     cursor: pointer;
     border-radius: 6px;
     padding: 2px 6px;
     margin: -2px -6px;
 }
 .llma-ctx-open:hover {
-    background: var(--hover-background, rgba(127, 127, 127, 0.08));
+    background: var(--background-soft);
 }
 
 /* ── Context inspector (context-ui.js) ─────────────────────────── */
@@ -390,10 +393,6 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-}
-.llma-context-body .llma-modal-tabs {
-    padding: 0 12px;
-    border-bottom: 1px solid var(--light-border);
 }
 .llma-ctx-stacked {
     display: flex;
@@ -426,7 +425,7 @@
     overflow-y: auto;
 }
 .llma-mem-json {
-    font-family: monospace;
+    font-family: var(--font-monospace);
     font-size: 12px;
 }
 

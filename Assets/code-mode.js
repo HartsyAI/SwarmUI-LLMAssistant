@@ -18,6 +18,10 @@ class LLMACodeMode {
         this.workspaces = [];
         /** The workspace id saved on the chat showing, or '' for the user's default. */
         this.workspaceId = '';
+        this.scopeVersion = 0;
+        this.readVersion = 0;
+        this.changeVersion = 0;
+        this.treeVersion = 0;
         /** The workspace to give the next chat, picked before it existed. */
         this.pendingWorkspace = '';
         /** The chat's task list: [{content, status}]. */
@@ -49,6 +53,22 @@ class LLMACodeMode {
 
     /** Wires the controls and finds out what the user may do. Called once when the tab is set up. */
     async setup() {
+        // Core's empty status counts image backends only. Leave every other warning visible.
+        let bar = document.getElementById('top_status_bar');
+        let tab = document.getElementById('maintab_llmassistant');
+        let model = document.getElementById('llma-model-select');
+        if (bar && tab && model) {
+            let refresh = () => {
+                let empty = translate('No backends present. You must configure backends in the Backends section of the Server tab before you can continue.');
+                bar.classList.toggle('llma-image-only-warning', tab.classList.contains('active') && !!model.value && bar.textContent.trim() == empty);
+            };
+            let observer = new MutationObserver(refresh);
+            observer.observe(bar, { childList: true, characterData: true, subtree: true });
+            observer.observe(tab, { attributes: true, attributeFilter: ['class'] });
+            observer.observe(model, { childList: true, subtree: true });
+            model.addEventListener('change', refresh);
+            refresh();
+        }
         for (let radio of document.querySelectorAll('input[name="llma-mode"]')) {
             radio.addEventListener('change', () => {
                 if (radio.checked) {
@@ -78,6 +98,7 @@ class LLMACodeMode {
             reply = null;
         }
         this.canUse = !!reply?.canUseCode;
+        this.canManageRoots = !!reply?.canManageRoots;
         this.workspaces = reply?.workspaces || [];
     }
 
@@ -107,8 +128,9 @@ class LLMACodeMode {
             this.refreshChanges();
         }
         if (persist && LLMAState.activeThreadId) {
+            let threadId = LLMAState.activeThreadId;
             let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadMode', { threadId: LLMAState.activeThreadId, mode: mode }), translate('Could not change the mode of this chat'));
-            let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
+            let meta = LLMAState.threads.find(t => t.id == threadId);
             if (reply && meta) {
                 meta.mode = mode;
                 llmaRenderThreadList(LLMAState.threads);
@@ -124,7 +146,7 @@ class LLMACodeMode {
         }
         container.classList.remove('panel-collapsed');
         try {
-            localStorage.setItem('llma_panel_collapsed', 'false');
+            localStorage.setItem('llma_code_collapsed', 'false');
         }
         catch (ex) {
             // Storage can be blocked; the panel is open for this visit regardless.
@@ -137,6 +159,7 @@ class LLMACodeMode {
 
     /** Called when a chat is loaded or created: its mode, workspace and task list become what shows. */
     onThreadLoaded(thread) {
+        this.invalidateWorkspace();
         this.savedMode = thread?.mode == 'code' ? 'code' : 'chat';
         this.mode = this.savedMode == 'code' && this.canUse ? 'code' : 'chat';
         this.workspaceId = thread?.workspace || '';
@@ -189,7 +212,14 @@ class LLMACodeMode {
         if (chatRadio) {
             chatRadio.checked = !code;
         }
-        document.getElementById('llma-container')?.classList.toggle('llma-code-mode', code);
+        let container = document.getElementById('llma-container');
+        if (container && container.classList.contains('llma-code-mode') != code) {
+            container.classList.toggle('llma-code-mode', code);
+            let saved = localStorage.getItem(code ? 'llma_code_collapsed' : 'llma_panel_collapsed');
+            let collapsed = saved == null ? !code : saved == 'true';
+            container.classList.toggle('panel-collapsed', collapsed);
+            document.getElementById('llma-split-right-btn').innerHTML = collapsed ? '&#x21DA;' : '&#x21DB;';
+        }
         let picker = document.getElementById('llma-workspace-select');
         if (picker) {
             picker.style.display = code ? '' : 'none';
@@ -218,13 +248,107 @@ class LLMACodeMode {
         let current = this.workspaceId || this.pendingWorkspace || 'user:default';
         let options = this.workspaces.map(w => `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`)}</option>`);
         options.push(`<option value="__new__">${translate('New workspace…')}</option>`);
+        if (this.canManageRoots) {
+            options.push(`<option value="__open__">${translate('Open existing folder…')}</option>`);
+        }
         picker.innerHTML = options.join('');
         picker.value = this.workspaces.some(w => w.id == current) ? current : (this.workspaces[0]?.id || '');
-        picker.title = translate('The folder this chat reads, searches, changes and runs commands in');
+        picker.title = picker.selectedOptions[0]?.textContent || translate('Workspace');
+    }
+
+    /** Register a server folder with explicit consent to share it with Code users. */
+    openExistingFolder() {
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog';
+        dialog.setAttribute('aria-labelledby', 'llma-open-title');
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3">
+            <h5 id="llma-open-title">${translate('Open existing folder')}</h5>
+            <label>${translate('Full folder path on the SwarmUI server')}
+                <input class="form-control" name="path" required autocomplete="off" autofocus></label>
+            <label>${translate('Workspace name')}
+                <input class="form-control" name="label" required maxlength="80"></label>
+            <label class="d-flex gap-2 align-items-start"><input type="checkbox" required>
+                ${translate('Share this folder with all Code mode users. They may read and edit files and run permitted commands here.')}</label>
+            <div role="alert" class="text-danger"></div>
+            <div class="d-flex justify-content-end gap-2">
+                <button class="basic-button" type="button">${translate('Cancel')}</button>
+                <button class="basic-button btn-primary" type="submit">${translate('Share and open')}</button>
+            </div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let submit = form.querySelector('[type=submit]');
+        let path = form.elements.namedItem('path');
+        let label = form.elements.namedItem('label');
+        let error = form.querySelector('[role=alert]');
+        let thread = LLMAState.activeThreadId;
+        let cancel = form.querySelector('[type=button]');
+        cancel.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        dialog.oncancel = event => {
+            if (submit.disabled) {
+                event.preventDefault();
+            }
+        };
+        let suggested = '';
+        path.oninput = () => {
+            if (!label.value.trim() || label.value == suggested) {
+                suggested = (path.value.trim().split(/[\\/]/).filter(Boolean).pop() || '').slice(0, 80);
+                label.value = suggested;
+            }
+        };
+        form.onsubmit = async event => {
+            event.preventDefault();
+            let name = label.value.trim();
+            if (submit.disabled || !name || !path.value.trim()) {
+                error.textContent = translate('Enter a path and a name.');
+                return;
+            }
+            submit.disabled = cancel.disabled = true;
+            try {
+                let roots = await llmaRequest('LLMAssistantGetWorkspaceRoots', {});
+                if (!roots?.success) {
+                    throw new Error(roots?.error || translate('Cannot list folders.'));
+                }
+                let saved = roots.roots.find(root => root.path.replaceAll('\\', '/') == path.value.trim().replaceAll('\\', '/'));
+                if (!saved) {
+                    if (roots.roots.some(root => root.label.toLowerCase() == name.toLowerCase())) {
+                        throw new Error(translate('Choose a different workspace name.'));
+                    }
+                    let id = 'project-' + llmaGenerateId().replace(/[^a-z0-9]/gi, '').slice(0, 22).toLowerCase();
+                    saved = await llmaRequest('LLMAssistantSaveWorkspaceRoot', { id, path: path.value.trim(), label: name });
+                    if (!saved?.success) {
+                        throw new Error(saved?.error || translate('Could not register folder.'));
+                    }
+                }
+                await this.loadWorkspaces();
+                let workspace = 'root:' + saved.id;
+                if (!this.workspaces.some(item => item.id == workspace)) {
+                    throw new Error(translate('Folder unavailable. Check the server path.'));
+                }
+                dialog.close();
+                if (thread == LLMAState.activeThreadId) {
+                    await this.setWorkspace(workspace);
+                }
+            }
+            catch (ex) {
+                error.textContent = ex.message;
+            }
+            finally {
+                submit.disabled = cancel.disabled = false;
+            }
+        };
+        dialog.showModal();
     }
 
     /** The dropdown changed: switch workspace, or make a new one. */
     async onPickWorkspace(value) {
+        if (value == '__open__') {
+            this.fillPicker();
+            if (this.canManageRoots) {
+                this.openExistingFolder();
+            }
+            return;
+        }
         if (value == '__new__') {
             let name = (prompt(translate('Name the new workspace (lowercase letters, digits, - and _)'), '') || '').trim();
             if (name == '') {
@@ -247,6 +371,20 @@ class LLMACodeMode {
         await this.setWorkspace(value);
     }
 
+    /** Discard pending reads and UI state belonging to a different workspace. */
+    invalidateWorkspace() {
+        this.scopeVersion++;
+        this.readVersion++;
+        this.changeVersion++;
+        this.treeVersion++;
+        this.fileFilter = '';
+        this.searchResults = null;
+        this.terminalScroll = null;
+        this.reverted = false;
+        this.live.clear();
+        this.dirty = false;
+    }
+
     /** Points the chat at a workspace (or remembers it for the chat that is about to be made). */
     async setWorkspace(id) {
         if (!LLMAState.activeThreadId) {
@@ -254,9 +392,19 @@ class LLMACodeMode {
             this.fillPicker();
             return;
         }
+        let version = this.scopeVersion;
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadWorkspace', { threadId: LLMAState.activeThreadId, workspaceId: id }), translate('Could not change the workspace'));
+        if (version != this.scopeVersion) {
+            return;
+        }
         if (reply) {
+            this.invalidateWorkspace();
             this.workspaceId = id;
+            let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
+            if (meta) {
+                meta.workspace = id;
+                llmaRenderThreadList(LLMAState.threads);
+            }
             this.listings.clear();
             this.openFolders.clear();
             this.viewing = null;
@@ -279,18 +427,24 @@ class LLMACodeMode {
         if (!inner || !this.isCode) {
             return;
         }
+        let oldTerminal = inner.querySelector('.llma-terminal');
+        if (oldTerminal) {
+            this.saveTerminalPosition(oldTerminal);
+        }
         let open = n => (this.tab == n ? ' active' : '');
         let badge = n => (n > 0 ? ` <span class="badge text-bg-secondary">${n}</span>` : '');
         // The panel is redrawn whole (also when a refresh lands later): a tab button that had focus keeps it.
         let focused = inner.contains(document.activeElement) ? document.activeElement.dataset.codeTab : null;
         // A list of buttons rather than a tab list: the reload button sits in the same row, which a tab list may not hold.
+        let refresh = translate({ files: 'Reload the file list', changes: 'Refresh changes', tasks: 'Refresh tasks and agents', terminal: 'Refresh terminal' }[this.tab]);
         let current = n => (this.tab == n ? ' aria-current="true"' : '');
         inner.innerHTML = `<ul class="nav nav-tabs llma-code-tabs">`
             + `<li class="nav-item"><button type="button" class="nav-link${open('files')}" data-code-tab="files"${current('files')}>${translate('Files')}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('changes')}" data-code-tab="changes"${current('changes')}>${translate('Changes')}${badge(this.changes.length)}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('terminal')}" data-code-tab="terminal"${current('terminal')}>${translate('Terminal')}${badge(this.bashCalls().length)}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('tasks')}" data-code-tab="tasks"${current('tasks')}>${translate('Tasks')}${badge(this.todos.length)}</button></li>`
-            + `<li class="nav-item ms-auto"><button type="button" class="btn btn-sm llma-code-refresh" title="${translate('Reload the file list')}" aria-label="${translate('Reload the file list')}">&#x21BB;</button></li>`
+            + `<li class="nav-item ms-auto"><button type="button" class="basic-button llma-wide-toggle" aria-label="${translate('Expand workspace')}" aria-pressed="${document.getElementById('llma-container').classList.contains('llma-wide')}">&#x2194;</button></li>`
+            + `<li class="nav-item"><button type="button" class="btn btn-sm llma-code-refresh" title="${refresh}" aria-label="${refresh}">&#x21BB;</button></li>`
             + '</ul><div class="llma-code-body" id="llma-code-body"></div>';
         for (let button of inner.querySelectorAll('[data-code-tab]')) {
             button.addEventListener('click', () => {
@@ -302,12 +456,18 @@ class LLMACodeMode {
                 }
             });
         }
+        inner.querySelector('.llma-wide-toggle').onclick = event => {
+            event.currentTarget.setAttribute('aria-pressed', document.getElementById('llma-container').classList.toggle('llma-wide'));
+        };
         inner.querySelector('.llma-code-refresh').addEventListener('click', () => this.reload());
         if (focused) {
             inner.querySelector(`[data-code-tab="${focused}"]`)?.focus();
         }
         if (this.tab == 'tasks') {
             this.renderTasks();
+            let body = document.getElementById('llma-code-body');
+            this.renderVerification(body);
+            this.renderAgents(body);
         }
         else if (this.tab == 'changes') {
             this.renderChanges();
@@ -322,12 +482,25 @@ class LLMACodeMode {
 
     /** Drops what was loaded and shows the tab again (the tree, or the list of changes). */
     async reload() {
+        this.searchResults = null;
         this.listings.clear();
         if (this.tab == 'changes') {
             await this.refreshChanges();
             return;
         }
+        if (this.tab == 'terminal') {
+            this.renderTerminal();
+        }
+        if (this.tab == 'tasks') {
+            await llmaLoadThreads();
+            if (this.tab == 'tasks' && this.isCode) {
+                this.renderPanel();
+            }
+        }
         if (this.tab == 'files') {
+            if (this.viewing) {
+                await this.openFile(this.viewing.path, this.viewing.startLine);
+            }
             await this.renderFiles();
         }
     }
@@ -336,6 +509,7 @@ class LLMACodeMode {
 
     /** Asks the server which files the assistant's file tools changed, and redraws the tab (and its badge). */
     async refreshChanges(threadId) {
+        let version = ++this.changeVersion;
         threadId = threadId || LLMAState.activeThreadId;
         if (!threadId || !this.canUse) {
             this.changes = [];
@@ -348,14 +522,25 @@ class LLMACodeMode {
         catch (ex) {
             reply = null;
         }
-        if (threadId != LLMAState.activeThreadId) {
+        if (version != this.changeVersion || threadId != LLMAState.activeThreadId) {
             return;
         }
         this.changes = reply?.success ? reply.changes : [];
         this.changesError = reply?.success ? null : (reply?.error || translate('Could not list the changes.'));
         this.diffs.clear();
+        if (this.isCode && this.tab == 'changes') {
+            this.renderChanges();
+        }
         if (this.isCode) {
-            this.renderPanel();
+            let button = document.querySelector('[data-code-tab="changes"]');
+            if (button) {
+                button.textContent = translate('Changes');
+                if (this.changes.length) {
+                    let badge = createDiv('', 'badge text-bg-secondary');
+                    badge.textContent = this.changes.length;
+                    button.append(' ', badge);
+                }
+            }
         }
     }
 
@@ -367,8 +552,8 @@ class LLMACodeMode {
         }
         let head = this.changeSource == 'head';
         let toggle = `<div class="btn-group btn-group-sm llma-change-source" role="group" aria-label="${translate('What counts as a change')}">`
-            + `<button type="button" class="btn btn-outline-secondary${head ? '' : ' active'}" data-change-source="session">${translate('This chat')}</button>`
-            + `<button type="button" class="btn btn-outline-secondary${head ? ' active' : ''}" data-change-source="head" title="${translate('Everything that differs from the repository\'s HEAD')}">${translate('vs HEAD')}</button>`
+            + `<button type="button" class="basic-button${head ? '' : ' btn-primary active'}" aria-pressed="${!head}" data-change-source="session">${translate('This chat')}</button>`
+            + `<button type="button" class="basic-button${head ? ' btn-primary active' : ''}" aria-pressed="${head}" data-change-source="head" title="${translate('Everything that differs from the repository\'s HEAD')}">${translate('vs HEAD')}</button>`
             + `</div>`;
         if (this.changes.length == 0) {
             let empty = this.changesError ? llmaEscapeHtml(this.changesError) : head
@@ -425,6 +610,9 @@ class LLMACodeMode {
             return;
         }
         this.changeSource = source == 'head' ? 'head' : 'session';
+        this.changes = [];
+        this.changesError = translate('Loading.');
+        this.renderChanges();
         this.openDiffs.clear();
         this.diffs.clear();
         await this.refreshChanges();
@@ -443,9 +631,13 @@ class LLMACodeMode {
 
     /** Fills a change row with its diff, loading it the first time. */
     async drawDiff(row, path) {
+        let version = this.changeVersion;
         let holder = row.querySelector('.llma-change-diff');
         if (!this.diffs.has(path)) {
             let reply = await llmaUserAction(() => llmaRequest('LLMAssistantGetWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, source: this.changeSource }), translate('Could not load the change'));
+            if (version != this.changeVersion || !holder?.isConnected) {
+                return;
+            }
             if (!reply) {
                 this.openDiffs.delete(path);
                 return;
@@ -457,7 +649,25 @@ class LLMACodeMode {
             return;
         }
         if (change.diff) {
-            holder.appendChild(llmaRenderDiff(change.diff));
+            let bar = createDiv('', 'd-flex flex-wrap gap-1');
+            holder.appendChild(bar);
+            this.action(bar, 'Copy diff', () => this.copy(change.diff));
+            this.action(bar, 'Reference', () => this.reference(path));
+            let diff = llmaRenderDiff(change.diff);
+            let hunks = diff.querySelectorAll('.llma-diff-hunk');
+            if (hunks.length > 1) {
+                let current = -1;
+                this.action(bar, 'Next hunk', () => {
+                    current = (current + 1) % hunks.length;
+                    hunks[current].scrollIntoView({ block: 'nearest' });
+                });
+            }
+            let split = this.action(bar, 'Side by side', () => {
+                let active = diff.classList.toggle('llma-split-diff');
+                split.setAttribute('aria-pressed', active);
+            });
+            split.setAttribute('aria-pressed', false);
+            holder.appendChild(diff);
             if (change.diffTruncated) {
                 let note = document.createElement('div');
                 note.className = 'small text-muted px-2';
@@ -472,12 +682,16 @@ class LLMACodeMode {
 
     /** Puts one file (or, with an empty path, every changed file) back as it was. A file changed since the assistant wrote it asks before it is overwritten. */
     async revert(path) {
+        let version = this.scopeVersion;
         let what = path == '' ? translate('Put every changed file back as it was before the assistant changed it?') : translate('Put {0} back as it was before the assistant changed it?').replace('{0}', path);
         if (!confirm(what)) {
             return;
         }
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path }), translate('Could not revert'));
-        if (reply && reply.failed?.length > 0) {
+        if (!reply || version != this.scopeVersion) {
+            return;
+        }
+        if (reply.failed?.length > 0) {
             // Some files were put back and some could not be: say which.
             llmaShowToast(`${translate('Could not put back')} ${reply.failed.map(f => f.path).join(', ')}: ${reply.failed[0].error}`, 'error');
         }
@@ -487,6 +701,11 @@ class LLMACodeMode {
                 await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, force: true }), translate('Could not revert'));
             }
         }
+        if (version != this.scopeVersion) {
+            return;
+        }
+        this.reverted = true;
+        this.readVersion++;
         this.listings.clear();
         this.viewing = null;
         await this.refreshChanges();
@@ -499,7 +718,7 @@ class LLMACodeMode {
         let calls = [];
         for (let message of LLMAState.messages || []) {
             for (let call of message.toolCalls || []) {
-                if (call.name != 'code_bash') {
+                if (!['code_bash', 'code_check'].includes(call.name)) {
                     continue;
                 }
                 let args = call.arguments;
@@ -511,17 +730,28 @@ class LLMACodeMode {
                         args = {};
                     }
                 }
-                calls.push({ id: call.id, command: args?.command || '', result: call.result || null });
+                calls.push({ id: call.id, command: call.name == 'code_check' ? 'code_check ' + (args?.name || '') : args?.command || '', result: call.result || null });
             }
         }
         return calls;
     }
 
-    /** The Terminal tab: each command the assistant ran, with what it printed (live while it runs) and how it ended. */
+    /** Retain scrollback only for the same workspace and thread. */
+    saveTerminalPosition(screen) {
+        if (screen.dataset.thread == LLMAState.activeThreadId && screen.dataset.workspace == this.workspaceId) {
+            this.terminalScroll = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40 ? null : screen.scrollTop;
+        }
+    }
+
+    /** Render the current command history without interrupting scrollback. */
     renderTerminal() {
         let body = document.getElementById('llma-code-body');
         if (!body) {
             return;
+        }
+        let old = body.querySelector('.llma-terminal');
+        if (old) {
+            this.saveTerminalPosition(old);
         }
         let calls = this.bashCalls();
         if (calls.length == 0) {
@@ -530,10 +760,18 @@ class LLMACodeMode {
         }
         body.innerHTML = `<div class="llma-terminal" tabindex="0" role="log" aria-label="${translate('Terminal')}"></div>`;
         let screen = body.querySelector('.llma-terminal');
+        screen.dataset.thread = LLMAState.activeThreadId;
+        screen.dataset.workspace = this.workspaceId;
         for (let call of calls) {
             screen.appendChild(this.terminalEntry(call));
         }
-        screen.scrollTop = screen.scrollHeight;
+        let controls = createDiv('', 'd-flex flex-wrap gap-1');
+        body.prepend(controls);
+        this.action(controls, 'Copy output', () => this.copy(screen.innerText));
+        this.action(controls, 'Latest', () => {
+            screen.scrollTop = screen.scrollHeight;
+        });
+        screen.scrollTop = this.terminalScroll ?? screen.scrollHeight;
     }
 
     /** One command as terminal rows: the prompt line, its output, and its status. */
@@ -561,6 +799,9 @@ class LLMACodeMode {
         status.className = 'llma-terminal-status';
         if (!result) {
             status.textContent = translate('running…');
+        }
+        else if (Array.isArray(result.checks)) {
+            this.renderChecks(status, result);
         }
         else if (result.timedOut) {
             status.textContent = translate('stopped: it took too long');
@@ -593,7 +834,7 @@ class LLMACodeMode {
 
     /** A tool call began: a command gets its row in the Terminal tab at once. */
     onToolCall(call) {
-        if (call?.name == 'code_bash' && this.isCode) {
+        if (['code_bash', 'code_check'].includes(call?.name) && this.isCode) {
             if (this.tab == 'terminal') {
                 this.renderTerminal();
             }
@@ -643,6 +884,124 @@ class LLMACodeMode {
         }
     }
 
+    /** Open a diagnostic using the same workspace file reader as the tree. */
+    async reveal(path, line = 1) {
+        if (!this.isCode || !this.canUse) {
+            return;
+        }
+        this.tab = 'files';
+        this.openPanel();
+        if (window.innerWidth <= 1050) {
+            document.getElementById('llma-asst-panel').classList.add('panel-open');
+        }
+        this.renderPanel();
+        await this.openFile(path, Math.max(1, Number(line) || 1));
+    }
+
+    /** A successful tool request can still contain failed checks. */
+    checksPassed(result) {
+        return !result.error && result.success != false && result.checks?.length > 0
+            && result.checks.every(check => check.success && check.exitCode == 0 && !check.timedOut && !check.error)
+            && !result.summary?.errors;
+    }
+
+    /** One renderer for the transcript, Tasks and Terminal. Use text nodes for project output. */
+    renderChecks(parent, result) {
+        for (let check of result.checks || []) {
+            let summary = createDiv('', 'fw-bold text-break');
+            summary.textContent = [check.name, check.command, check.error || (translate('exit') + ' ' + (check.exitCode ?? '?'))].filter(Boolean).join(' / ');
+            parent.appendChild(summary);
+            for (let diagnostic of check.diagnostics || []) {
+                let row = createDiv('', 'text-break');
+                let location = [diagnostic.file, diagnostic.line, diagnostic.column].filter(Boolean).join(':');
+                if (this.isCode && diagnostic.file) {
+                    this.action(row, location, () => this.reveal(diagnostic.file, diagnostic.line));
+                }
+                else {
+                    row.textContent = location;
+                }
+                row.append(' ' + diagnostic.severity + ' ' + diagnostic.message);
+                parent.appendChild(row);
+            }
+            if (check.diagnosticsTruncated) {
+                parent.append(translate('Only the first diagnostics are shown.'));
+            }
+            if (check.output) {
+                let raw = document.createElement('pre');
+                raw.textContent = check.output;
+                parent.appendChild(raw);
+            }
+        }
+    }
+
+    /** Keep nested runs attached to their parent, including pending approvals. */
+    renderAgents(body) {
+        let { kids } = llmaSessions.split(LLMAState.threads);
+        let sessions = llmaSessions.descendants({ id: LLMAState.activeThreadId }, kids);
+        if (!sessions.length) {
+            return;
+        }
+        let group = createDiv('', 'p-2 border-bottom llma-agent-list');
+        let heading = document.createElement('strong');
+        heading.textContent = translate('Agents') + ' (' + sessions.length + ')';
+        group.appendChild(heading);
+        for (let session of sessions) {
+            let row = createDiv('', 'd-flex flex-wrap gap-1 align-items-center py-1');
+            let title = createDiv('', 'flex-grow-1 text-break');
+            title.textContent = (session.title || session.id) + ' - ' + llmaSessions.label(session.sessionStatus);
+            row.appendChild(title);
+            this.action(row, session.sessionStatus == 'awaiting_approval' ? 'Review' : 'Open', () => llmaSwitchThread(session.id));
+            if (llmaSessions.isActive(session.sessionStatus)) {
+                this.action(row, 'Stop', () => llmaSessions.stop(session.id));
+            }
+            group.appendChild(row);
+        }
+        body.prepend(group);
+    }
+
+    /** Reading Git status or log after a check does not invalidate it. */
+    mayChangeFiles(call) {
+        if (call.name != 'code_git') {
+            return ['code_write', 'code_edit', 'code_bash'].includes(call.name);
+        }
+        let args = call.arguments;
+        if (typeof args == 'string') {
+            try {
+                args = JSON.parse(args);
+            }
+            catch {
+                return true;
+            }
+        }
+        return !['status', 'diff', 'log', 'show'].includes(args?.action) && (args?.action != 'branch' || !!args.name || args.delete);
+    }
+
+    /** Show what was actually checked and flag later edits in this conversation. */
+    renderVerification(body) {
+        let stale = !!this.reverted;
+        for (let i = LLMAState.messages.length - 1; i >= 0; i--) {
+            let calls = LLMAState.messages[i].toolCalls || [];
+            for (let j = calls.length - 1; j >= 0; j--) {
+                let call = calls[j];
+                if (call.name == 'code_check' && call.result) {
+                    let block = createDiv('', 'p-2 border-bottom llma-verification');
+                    let title = document.createElement('strong');
+                    title.textContent = translate(stale ? 'Earlier checks - run again after changes' : this.checksPassed(call.result) ? 'Last checks passed' : 'Last checks failed or incomplete');
+                    block.appendChild(title);
+                    if (call.result.error) {
+                        block.append(' ' + call.result.error);
+                    }
+                    this.renderChecks(block, call.result);
+                    body.prepend(block);
+                    return;
+                }
+                if (this.mayChangeFiles(call) && !call.result?.denied) {
+                    stale = true;
+                }
+            }
+        }
+    }
+
     /** The Tasks tab: the chat's task list, with a badge for each status. */
     renderTasks() {
         let body = document.getElementById('llma-code-body');
@@ -672,8 +1031,36 @@ class LLMACodeMode {
             body.innerHTML = `<div class="text-muted p-2">${translate('Send a message to start the session. Its files show here.')}</div>`;
             return;
         }
-        body.innerHTML = '<div class="llma-code-instructions"></div><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
+        body.innerHTML = '<div class="llma-code-instructions"></div><input type="search" class="form-control form-control-sm llma-filter" /><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
+        let filter = body.querySelector('.llma-filter');
+        filter.placeholder = translate('Filter files or press Enter to search this workspace');
+        filter.setAttribute('aria-label', filter.placeholder);
+        filter.value = this.fileFilter || '';
+        filter.oninput = () => {
+            this.fileFilter = filter.value;
+            if (this.searchResults) {
+                this.searchResults = null;
+                this.drawTree();
+            }
+            this.filterTree();
+        };
+        filter.onkeydown = async event => {
+            if (event.key != 'Enter' || !filter.value.trim() || event.isComposing) {
+                return;
+            }
+            event.preventDefault();
+            let search = filter.value.trim();
+            let version = ++this.treeVersion;
+            let result = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, search }), translate('Could not search the workspace'));
+            if (result && version == this.treeVersion && filter.isConnected && filter.value.trim() == search) {
+                this.searchResults = result;
+                this.drawTree();
+            }
+        };
         await this.drawTree();
+        if (!filter.isConnected) {
+            return;
+        }
         this.drawInstructionsButton();
         this.drawViewer();
     }
@@ -714,12 +1101,21 @@ class LLMACodeMode {
         if (this.listings.has(path)) {
             return this.listings.get(path);
         }
+        let version = this.scopeVersion;
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, path: path }), translate('Could not list the folder'));
-        if (!reply) {
+        if (!reply || version != this.scopeVersion) {
             return null;
         }
         this.listings.set(path, reply);
         return reply;
+    }
+
+    /** Limit the visible list without recursively scanning the workspace. */
+    filterTree() {
+        let query = this.fileFilter?.trim().toLowerCase() || '';
+        for (let row of document.querySelectorAll('#llma-code-body .llma-code-entry')) {
+            row.classList.toggle('d-none', !row.dataset.path.toLowerCase().includes(query));
+        }
     }
 
     /** Draws the tree from the top, opening the folders that are open. */
@@ -728,12 +1124,20 @@ class LLMACodeMode {
         if (!tree) {
             return;
         }
+        let version = ++this.treeVersion;
         let html = await this.treeHtml('', 0);
-        if (!document.body.contains(tree)) {
+        if (version != this.treeVersion || !tree.isConnected) {
             return;
         }
         let focused = tree.contains(document.activeElement) ? document.activeElement.dataset.path : null;
         tree.innerHTML = html == '' ? `<div class="text-muted p-2">${translate('The workspace is empty. Ask the assistant to create something.')}</div>` : `<ul class="list-group list-group-flush" role="group" aria-label="${translate('Files')}">${html}</ul>`;
+        if (this.searchResults && !html) {
+            tree.textContent = translate('No matching files.');
+        }
+        if (this.searchResults?.truncated) {
+            tree.append(translate('Search limit reached. Results may be incomplete.'));
+        }
+        this.filterTree();
         for (let row of tree.querySelectorAll('.llma-code-entry')) {
             // Opening a folder or a file redraws the tree: the keyboard stays on the row it was on.
             if (focused && row.dataset.path == focused) {
@@ -751,7 +1155,7 @@ class LLMACodeMode {
 
     /** The rows of one folder (and of its open subfolders), as HTML. */
     async treeHtml(path, depth) {
-        let listing = await this.listing(path);
+        let listing = this.searchResults || await this.listing(path);
         if (!listing) {
             return '';
         }
@@ -790,14 +1194,53 @@ class LLMACodeMode {
 
     /** Reads a range of a file into the viewer. */
     async openFile(path, offset) {
+        let version = ++this.readVersion;
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: path, offset: offset, limit: 2000 }), translate('Could not read the file'));
-        if (!reply) {
+        if (!reply || version != this.readVersion) {
             return;
         }
         this.viewing = reply;
         this.previewing = false;
         this.drawViewer();
         await this.drawTree();
+    }
+
+    /** Use Swarm buttons for small panel actions. */
+    action(parent, label, handler) {
+        let button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'basic-button';
+        button.textContent = translate(label);
+        button.onclick = handler;
+        parent.appendChild(button);
+        return button;
+    }
+
+    /** Keep the same wrap preference while paging. */
+    applyWrap(pre, button) {
+        pre.style.whiteSpace = this.wrap ? 'pre-wrap' : 'pre';
+        button.setAttribute('aria-pressed', !!this.wrap);
+    }
+
+    /** Report browser clipboard failures. */
+    async copy(text) {
+        if (!await llmaWriteClipboard(text)) {
+            llmaShowToast(translate('Could not copy to clipboard.'), 'error');
+        }
+        else {
+            llmaShowToast(translate('Copied.'), 'success');
+        }
+    }
+
+    /** Insert an explicit path at the caret. This sends nothing until the user submits. */
+    reference(path) {
+        let input = document.getElementById('llma-input');
+        input.setRangeText('@' + JSON.stringify(path) + ' ', input.selectionStart, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (window.innerWidth <= 1050) {
+            document.getElementById('llma-asst-panel').classList.remove('panel-open');
+        }
+        input.focus();
     }
 
     /** Draws the file viewer under the tree: its name, a close button, and numbered lines. */
@@ -822,9 +1265,32 @@ class LLMACodeMode {
         viewer.innerHTML = `<div class="d-flex align-items-center gap-2 border-top border-bottom py-1 px-2"><b class="flex-grow-1 text-truncate llma-code-viewer-name">${llmaEscapeHtml(file.path)}</b>`
             + `<span class="text-muted small">${file.startLine}-${file.endLine} / ${file.totalLines}</span>${preview}`
             + `<button type="button" class="btn-close llma-code-close" aria-label="${translate('Close')}"></button></div>`
-            + `<pre class="llma-code-file"></pre>${more}`;
+            + `<div class="d-flex gap-1 p-1 flex-wrap"><input type="number" class="form-control form-control-sm w-25" aria-label="${translate('Line')}" min="1" max="${file.totalLines}" value="${file.startLine}"></div>`
+            + `<pre class="llma-code-file" tabindex="0"></pre>${more}`;
+        let line = viewer.querySelector('input');
+        let jump = () => {
+            line.required = true;
+            if (line.reportValidity()) {
+                this.openFile(file.path, line.valueAsNumber);
+            }
+        };
+        line.onkeydown = event => {
+            if (event.key == 'Enter') {
+                jump();
+            }
+        };
+        this.action(line.parentElement, 'Go', jump);
+        let pre = viewer.querySelector('pre');
+        let wrap = this.action(line.parentElement, 'Wrap', () => {
+            this.wrap = !this.wrap;
+            this.applyWrap(pre, wrap);
+        });
+        this.applyWrap(pre, wrap);
+        this.action(line.parentElement, 'Copy path', () => this.copy(file.path));
+        this.action(line.parentElement, 'Reference', () => this.reference(file.path + ':' + file.startLine));
         viewer.querySelector('.llma-code-file').textContent = numbered;
         viewer.querySelector('.llma-code-close').addEventListener('click', () => {
+            this.readVersion++;
             this.viewing = null;
             this.previewing = false;
             this.renderFiles();
@@ -869,16 +1335,19 @@ class LLMACodeMode {
     onToolResult(toolResult) {
         let name = toolResult?.name || '';
         let result = toolResult?.result || {};
+        if (name == 'code_check') {
+            this.reverted = false;
+        }
         if (name == 'code_todo' && result.success && Array.isArray(result.todos)) {
             this.todos = result.todos;
             if (this.isCode) {
                 this.renderPanel();
             }
         }
-        if (['code_write', 'code_edit', 'code_bash'].includes(name)) {
+        if (['code_write', 'code_edit', 'code_bash', 'code_check', 'code_git'].includes(name)) {
             this.dirty = true;
         }
-        if (name == 'code_bash' && this.isCode && this.tab == 'terminal') {
+        if (['code_bash', 'code_check'].includes(name) && this.isCode && this.tab == 'terminal') {
             // The command ended: its row gets its status.
             this.renderTerminal();
         }
@@ -889,7 +1358,11 @@ class LLMACodeMode {
         if (!this.isCode) {
             return;
         }
+        if (this.tab == 'tasks') {
+            this.renderPanel();
+        }
         if (this.dirty) {
+            this.searchResults = null;
             this.dirty = false;
             this.listings.clear();
             if (this.tab == 'files') {

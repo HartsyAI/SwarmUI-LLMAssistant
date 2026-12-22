@@ -431,6 +431,12 @@ Not covered yet: a server's resources, prompts and requests for the client's hel
 
 ### Code tools and workspaces <a id="code-tools"></a>
 
+To connect a checkout, switch to **Code** and choose **Open existing folder…** in the workspace picker. Enter the full path on the SwarmUI server, review the workspace name and confirm **Share and open**. This requires `llm_workspace_roots` and grants access to all Code mode users. For a private scratch folder choose **New workspace** instead. **Ask** lets you review each proposed edit and command before it runs.
+
+Use a filename alone to search recursively. If a literal path misses, `code_glob` also checks nested folders under that directory and marks any fallback results. For a small edit, give `code_edit` a short exact substring and optionally a one-based `line`. The substring must be unique on that line. A scoped edit cannot use `replaceAll`. An identical failed match in the same turn is declined before approval until a successful write or command can have changed the file.
+
+The **Changes** panel can revert edits made with the file tools. Use **vs HEAD** to check for other changes, including files modified by commands. Review command arguments carefully because they run as the server user.
+
 The **code tools** let the assistant work on files the way a coding assistant does, inside a **workspace**: a folder that belongs to a chat. They are off by default.
 
 **Code mode** is the Chat / Code switch at the top left of the chat. It is on for a user who holds `llm_code_mode`. Switching a chat to Code:

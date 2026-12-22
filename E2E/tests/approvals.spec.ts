@@ -188,3 +188,35 @@ test('a tool the user runs themselves is never gated, and a bogus answer is refu
     let badDecision = await api(llm, 'LLMAssistantResolveToolApproval', { approvalId: 'x', decision: 'maybe' });
     expect(badDecision.success).toBe(false);
 });
+
+test('clicking the current chat keeps a live approval and response intact', async ({ llm }) => {
+    await setScenarios([
+        {match:'start race',rounds:[{text:'Ready for edit.'}]},
+        writeScenario('approve next', 'Saved after approval.', uniqueFile())
+    ]);
+    await send(llm, 'start race');
+    await expect(lastAssistant(llm)).toContainText('Ready for edit.');
+    await setMode(llm, 'ask');
+    // Hold a history response until the new approval is visible. Background features
+    // also load history, so verify the actual controls instead of counting requests.
+    let release: () => void;
+    let pending = new Promise<void>(resolve => { release = resolve; });
+    await llm.route('**/API/LLMAssistantGetThread', async route => {
+        let response = await route.fetch();
+        await pending;
+        await route.fulfill({response});
+    });
+    await llm.locator('.llma-thread-item').first().click();
+    await send(llm, 'approve next');
+    try {
+        await expect(approvalRow(llm)).toBeVisible();
+    }
+    finally {
+        release!();
+        await llm.unrouteAll({behavior:'wait'});
+    }
+    await llm.locator('.llma-tool-approval button[data-decision="allow"]').click();
+    await expect(lastAssistant(llm)).toContainText('Saved after approval.');
+    await expect(llm.locator('.llma-msg-row.assistant')).toHaveCount(2);
+    await expect(llm.locator('.llma-load-status')).toHaveCount(0);
+});

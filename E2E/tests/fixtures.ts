@@ -135,7 +135,8 @@ export function clearWorkspaces() {
     if (!fs.existsSync(output)) {
         return;
     }
-    for (let user of fs.readdirSync(output)) {
+    // Swarm's single-user output can omit the user subfolder.
+    for (let user of ['', ...fs.readdirSync(output)]) {
         fs.rmSync(path.join(output, user, 'llm_assistant', 'workspaces'), { recursive: true, force: true });
     }
 }

@@ -127,6 +127,11 @@ class LLMASessions {
             this.lastStatus.set(thread.id, thread.sessionStatus);
         }
         this.refreshCards();
+        let body = document.getElementById('llma-code-body');
+        if (body && llmaCodeMode.isCode && llmaCodeMode.tab == 'tasks') {
+            body.querySelector('.llma-agent-list')?.remove();
+            llmaCodeMode.renderAgents(body);
+        }
         if (changed && !LLMAState.isGenerating) {
             // The open session's turn started, ended or reached a call that needs the user: show the chat as it is now.
             llmaReloadActiveThread();

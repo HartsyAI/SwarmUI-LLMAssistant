@@ -70,7 +70,42 @@ public sealed class CodeToolsTests : IDisposable
         return result.Value<string>("error")!;
     }
 
-    // ---- read ----
+    // ---- focused edits and discovery ----
+
+    [Fact]
+    public async Task ScopedEditPreservesOtherMatchesAndRequiresExactText()
+    {
+        Put("x.cs", "one\r\none\r\n", new UTF8Encoding(true));
+        Ok(await Edit(("path", "x.cs"), ("line", 2), ("oldText", "one"), ("newText", "two")));
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(Path_("x.cs")));
+        byte[] expected = File.ReadAllBytes(Path_("x.cs"));
+        Assert.True(expected.AsSpan().StartsWith(Encoding.UTF8.Preamble));
+        foreach (int line in new[] { -1, 0, 2, 20 })
+        {
+            Failed(await Edit(("path", "x.cs"), ("line", line), ("oldText", "one"), ("newText", "other")));
+        }
+        Failed(await Edit(("path", "x.cs"), ("line", 1), ("oldText", "one"), ("newText", "other"), ("replaceAll", true)));
+        Assert.Equal(expected, File.ReadAllBytes(Path_("x.cs")));
+    }
+
+    [Fact]
+    public async Task MissingLiteralPathFindsNestedFileOnlyWithinItsDirectory()
+    {
+        Put("src/deep/a.cs", "one");
+        Put("other/a.cs", "two");
+        JObject fallback = await Glob(("pattern", "src/a.cs"));
+        Assert.True(fallback.Value<bool>("recursiveFallback"));
+        Assert.Equal("src/deep/a.cs", Assert.Single((JArray)fallback["files"]!).ToString());
+        foreach (string pattern in new[] { "src/a.cs", "src/**/a.cs" })
+        {
+            JObject scoped = await Glob(("path", "src"), ("pattern", pattern));
+            Assert.Equal("src/deep/a.cs", Assert.Single((JArray)scoped["files"]!).ToString());
+        }
+        Assert.Empty((JArray)(await Glob(("pattern", "src/*.cs")))["files"]!);
+        Put("src/a.cs", "three");
+        JObject exact = await Glob(("pattern", "src/a.cs"));
+        Assert.Equal("src/a.cs", Assert.Single((JArray)exact["files"]!).ToString());
+    }
 
     [Fact]
     public async Task ReadReturnsTheTextAndItsLineRange()

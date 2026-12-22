@@ -46,7 +46,7 @@ class LLMAAccessibility {
         this.setupMessages();
         this.setupPopovers();
         this.setupDialogs();
-        for (let list of document.querySelectorAll('#llma-container .llma-modal-tabs')) {
+        for (let list of document.querySelectorAll('#llma-settings-overlay .llma-modal-tabs')) {
             this.setupTabList(list, '.llma-modal-tab', tab => `llma-settings-${tab.dataset.tab}`);
         }
         this.setupTabList(document.getElementById('llma-instr-tabs'), '.llma-instr-tab', null);
@@ -392,6 +392,11 @@ class LLMAAccessibility {
             e.stopPropagation();
             trigger?.focus();
         };
+        if (this.openDialog()?.classList.contains('llma-context-overlay')) {
+            llmaContextUI.close();
+            done(this.openDialog()?.classList.contains('llma-context-overlay') ? document.activeElement : document.getElementById('llma-ctx-open'));
+            return;
+        }
         if (this.closeFloating()) {
             e.preventDefault();
             e.stopPropagation();

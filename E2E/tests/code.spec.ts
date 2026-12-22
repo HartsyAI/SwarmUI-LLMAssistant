@@ -303,7 +303,8 @@ test('a reset of the shared settings keeps the folders an admin allowed', async 
 test('shell_exec still works, now through the shared process runner', async ({ llm }) => {
     await enableCodeTools(llm, ['shell_exec']);
     await reopen(llm);
-    let sleeper = process.platform === 'win32' ? 'ping -n 30 127.0.0.1' : 'sleep 30';
+    // ICMP can fail immediately in an isolated Windows session. Sleep without network access.
+    let sleeper = process.platform === 'win32' ? 'node -e "setTimeout(() => {}, 30000)"' : 'sleep 30';
     await setScenarios([turn('shell', [
         { name: 'shell_exec', arguments: { command: 'echo shell-works' } },
         { name: 'shell_exec', arguments: { command: sleeper, timeoutSeconds: 1 } },

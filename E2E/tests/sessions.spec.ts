@@ -192,7 +192,11 @@ test('a session that needs approval waits for the user, shows it, and carries on
     // The chat list shows it, and opening the session shows the call with the three answers.
     await reopen(llm);
     await expect(llm.locator('.llma-thread-child .llma-session-dot[data-status="awaiting_approval"]')).toHaveCount(1);
-    await llm.locator('.llma-thread-child').click();
+    await llm.locator(`.llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await llm.locator('[data-code-tab="tasks"]').click();
+    await expect(llm.locator('.llma-agent-list')).toContainText('Writer');
+    await llm.locator('.llma-agent-list').getByRole('button', { name: 'Review' }).click();
     await expect(llm.locator('#llma-session-banner')).toContainText('Needs approval');
     await expect(llm.locator('#llma-session-banner .llma-session-approval')).toContainText('Allow file write?');
     await llm.locator('#llma-session-banner button[data-decision="allow"]').click();
