@@ -3,6 +3,7 @@ using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 
@@ -64,7 +65,7 @@ public static class ScheduleEndpoints
             ["success"] = true, ["schedules"] = schedules, ["max"] = ScheduleLimits.MaxPerUser,
             ["toolChoices"] = byAssistant[active] ?? new JArray(), ["toolsByAssistant"] = byAssistant, ["assistants"] = assistants,
             ["threads"] = threads, ["workspaces"] = workspaces, ["codeTools"] = codeTools,
-            ["paused"] = options.Value<bool>("paused"), ["autoActivate"] = options.Value<bool>("autoActivate"),
+            ["paused"] = Program.NoPersist || options.Value<bool>("paused"), ["autoActivate"] = !Program.NoPersist && options.Value<bool>("autoActivate"),
         });
     }
 
@@ -109,7 +110,8 @@ public static class ScheduleEndpoints
 
     /// <summary>Save a schedule or a task definition, update a personal switch, answer an approval or set a variable.</summary>
     public static Task<JObject> LLMAssistantSaveSchedule(Session session, JObject rawInput)
-        => Task.FromResult(rawInput["schedule"] is null ? Control(session.User, rawInput) : Save(session.User, JsonInput.ReadObject(rawInput["schedule"])));
+        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+            : rawInput["schedule"] is null ? Control(session.User, rawInput) : Save(session.User, JsonInput.ReadObject(rawInput["schedule"])));
 
     private static JObject Control(User user, JObject request)
     {
@@ -266,12 +268,17 @@ public static class ScheduleEndpoints
 
     /// <summary>Deletes a schedule. The chat that listed its runs, and the runs, stay.</summary>
     public static Task<JObject> LLMAssistantDeleteSchedule(Session session, string scheduleId)
-        => Task.FromResult(ScheduleStore.Delete(session.User, scheduleId) ? new JObject { ["success"] = true } : Fail("There is no such schedule."));
+        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+            : ScheduleStore.Delete(session.User, scheduleId) ? new JObject { ["success"] = true } : Fail("There is no such schedule."));
 
     /// <summary>Run now leaves the next time untouched. An optional event is an authenticated external trigger,
     /// accepted only by an enabled task subscribed to that source. The caller cannot supply internal event fields.</summary>
     public static async Task<JObject> LLMAssistantRunSchedule(Session session, JObject rawInput)
     {
+        if (Program.NoPersist)
+        {
+            return Fail(ScheduleStore.NoPersistError);
+        }
         string scheduleId = rawInput["scheduleId"]?.ToString();
         if (ScheduleStore.Get(session.User, scheduleId) is null)
         {

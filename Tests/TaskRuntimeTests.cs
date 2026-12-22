@@ -7,6 +7,16 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 public class TaskRuntimeTests
 {
+    [Theory]
+    [InlineData("chat")]
+    [InlineData("assistant")]
+    public void Shared_state_keys_preserve_case_even_when_the_store_lowercases_them(string scope)
+    {
+        string key = ScheduleStore.StateKey(scope, "Alice").ToLowerInvariant();
+        Assert.NotEqual(key, ScheduleStore.StateKey(scope, "alice").ToLowerInvariant());
+        Assert.NotEqual(ScheduleStore.StateKey("assistant", "Alice").ToLowerInvariant(), ScheduleStore.StateKey("chat", "Alice").ToLowerInvariant());
+    }
+
     [Fact]
     public void Only_explicitly_referenced_shared_fields_are_exposed()
     {

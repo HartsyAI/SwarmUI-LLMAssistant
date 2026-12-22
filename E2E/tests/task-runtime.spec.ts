@@ -185,6 +185,39 @@ test('concurrent starts claim only one turn and Stop cancels it', async ({ llm }
     expect(JSON.stringify((await thread(llm, threadId)).messages)).not.toContain('Should never arrive');
 });
 
+test('pausing or deleting a queued task frees its persistent chat before any slot opens', async ({ llm }) => {
+    await setScenarios([{ match: 'occupy-slot', rounds: [{ delayMs: 30_000, text: 'Busy' }] }]);
+    let blockers: string[] = [];
+    try {
+        // Hold the three default background slots until the queued task has been removed twice.
+        for (let i = 0; i < 3; i++) {
+            let id = await save(llm, { mode: 'independent' }, { prompt: 'occupy-slot ' + i });
+            let active = await api(llm, 'LLMAssistantRunSchedule', { scheduleId: id });
+            expect(active.status).toBe('running');
+            blockers.push(active.threadId);
+        }
+        let scheduleId = await save(llm, { mode: 'persistent' });
+        let first = await api(llm, 'LLMAssistantRunSchedule', { scheduleId });
+        expect(first.status).toBe('queued');
+        expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId, enabled: false })).success).toBe(true);
+        await expect.poll(async () => (await get(llm, scheduleId)).history?.[0]?.status).toBe('cancelled');
+        expect((await thread(llm, first.threadId)).sessionStatus).toBe('idle');
+
+        expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId, enabled: true })).success).toBe(true);
+        let second = await api(llm, 'LLMAssistantRunSchedule', { scheduleId });
+        expect(second).toMatchObject({ status: 'queued', threadId: first.threadId });
+        expect((await api(llm, 'LLMAssistantDeleteSchedule', { scheduleId })).success).toBe(true);
+        await expect.poll(async () => (await thread(llm, first.threadId)).sessionStatus).toBe('idle');
+        expect((await thread(llm, first.threadId)).messages).toHaveLength(0);
+        for (let threadId of blockers) {
+            expect((await thread(llm, threadId)).sessionStatus).toBe('running');
+        }
+    }
+    finally {
+        await Promise.all(blockers.map(threadId => api(llm, 'LLMAssistantStopGeneration', { threadId })));
+    }
+});
+
 test('manual deferral cannot rearm a disabled timer and a paused approval cannot resume it', async ({ llm }) => {
     let timer = { kind: 'every', everyMinutes: 30 };
     let off = await save(llm, {

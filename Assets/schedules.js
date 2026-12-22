@@ -42,7 +42,10 @@ class LLMASchedulesSettings {
         }
         this.pendingId = this.editorOpen ? null : id;
         llmaOpenSettings();
-        document.querySelector('.llma-modal-tab[data-tab="schedules"]').click();
+        let tab = document.querySelector('.llma-modal-tab[data-tab="schedules"]');
+        if (!tab.classList.contains('active')) {
+            tab.click();
+        }
     }
 
     /** Occupancy signal, never the text being typed. */
@@ -133,11 +136,15 @@ class LLMASchedulesSettings {
         let revision = ++this.revision;
         let list = document.getElementById('llma-schedules-list');
         let reply = null;
-        try {
-            reply = await llmaRequest('LLMAssistantGetSchedules', {});
-        }
-        catch {
-            reply = null;
+        let error = translate('You do not have permission to use schedules.');
+        if (permissions.hasPermission('llm_schedules')) {
+            try {
+                reply = await llmaRequest('LLMAssistantGetSchedules', {});
+                error = reply?.error || translate('Could not load tasks.');
+            }
+            catch (err) {
+                error = llmaShortError(err) || translate('Could not load tasks.');
+            }
         }
         if (revision != this.revision) {
             return;
@@ -146,8 +153,9 @@ class LLMASchedulesSettings {
         document.getElementById('llma-task-controls').hidden = !allowed;
         document.getElementById('llma-task-auto-label').hidden = !allowed || !permissions.hasPermission('llm_tool_schedules');
         if (!allowed) {
+            document.getElementById('llma-task-paused').hidden = true;
             if (list) {
-                list.innerHTML = `<div class="text-muted py-2">${translate('You do not have permission to use schedules.')}</div>`;
+                list.textContent = error;
             }
             this.pendingId = null;
             return;

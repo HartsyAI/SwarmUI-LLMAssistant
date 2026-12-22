@@ -2,6 +2,8 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
+using SwarmUI.Utils;
+using System.Text;
 
 namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 
@@ -12,6 +14,12 @@ public static class ScheduleStore
 {
     /// <summary>The generic data name both lists are kept under.</summary>
     public const string DataName = "llmassistant_schedules";
+
+    /// <summary>SwarmUI silently discards writes with --no_persist, including run cursors and limits.</summary>
+    internal const string NoPersistError = "Tasks and schedules are disabled while SwarmUI is running with --no_persist.";
+
+    /// <summary>SwarmUI lowercases generic data keys. Preserve case-sensitive chat and assistant identities.</summary>
+    internal static string StateKey(string scope, string id) => scope + "_" + Utilities.HashSHA256(Encoding.UTF8.GetBytes(id));
 
     /// <summary>The key of a user's list of schedules.</summary>
     private const string ListKey = "list";
@@ -35,6 +43,10 @@ public static class ScheduleStore
     /// <summary>Serializes read-modify-write of shared variables and user switches.</summary>
     internal static void UpdateObject(User user, string key, Action<JObject> change)
     {
+        if (Program.NoPersist)
+        {
+            throw new InvalidOperationException(NoPersistError);
+        }
         lock (WriteLock)
         {
             JObject value = ReadObject(user, key);
@@ -154,6 +166,10 @@ public static class ScheduleStore
     /// <summary>Saves a user's list and keeps the list of users in step with it.</summary>
     private static void Write(User user, JArray list)
     {
+        if (Program.NoPersist)
+        {
+            throw new InvalidOperationException(NoPersistError);
+        }
         user.SaveGenericData(DataName, ListKey, list.ToString(Formatting.None));
         TaskEvents.Subscribe(user, list);
         SetHasSchedules(user.UserID, list.Count > 0);

@@ -48,6 +48,9 @@ public sealed partial class TaskRuntime
 
     internal static bool IsLive(User user, string id) => Live.ContainsKey((user.UserID, id));
 
+    /// <summary>Also observed by the background queue before the turn has a generation token.</summary>
+    internal CancellationToken StopToken => _stop.Token;
+
     internal static void Cancel(User user, string id)
     {
         if (Live.TryGetValue((user.UserID, id), out TaskRuntime run))
@@ -129,8 +132,8 @@ public sealed partial class TaskRuntime
         {
             ["event"] = signal,
             ["state"] = schedule["state"] ?? new JObject(),
-            ["chat"] = string.IsNullOrEmpty(chatId) ? new JObject() : Referenced((JObject)schedule["task"], "chat", () => ScheduleStore.ReadObject(user, "chat_" + chatId)),
-            ["assistant"] = string.IsNullOrEmpty(assistant) ? new JObject() : Referenced((JObject)schedule["task"], "assistant", () => ScheduleStore.ReadObject(user, "assistant_" + assistant)),
+            ["chat"] = string.IsNullOrEmpty(chatId) ? new JObject() : Referenced((JObject)schedule["task"], "chat", () => ScheduleStore.ReadObject(user, ScheduleStore.StateKey("chat", chatId))),
+            ["assistant"] = string.IsNullOrEmpty(assistant) ? new JObject() : Referenced((JObject)schedule["task"], "assistant", () => ScheduleStore.ReadObject(user, ScheduleStore.StateKey("assistant", assistant))),
             ["time"] = new JObject { ["hour"] = NodaTime.SystemClock.Instance.GetCurrentInstant().InZone(zone ?? NodaTime.DateTimeZone.Utc).Hour },
             ["run"] = new JObject { ["count"] = schedule.Value<int>("runCount"), ["failures"] = schedule.Value<int>("failures"), ["status"] = schedule["lastResult"] },
             ["ai"] = new JObject(),

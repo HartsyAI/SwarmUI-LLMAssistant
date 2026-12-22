@@ -4,6 +4,7 @@ using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 
@@ -13,6 +14,10 @@ public abstract class ScheduleToolBase : ToolHandler
     /// <summary>The calling user and chat, or a failed result when the call is not from a saved chat.</summary>
     protected static (User User, JObject Chat, JObject Fail) Caller(ToolExecutionContext ctx)
     {
+        if (Program.NoPersist)
+        {
+            return (null, null, Failed(ScheduleStore.NoPersistError));
+        }
         User user = ctx.Session?.User;
         if (user is null || string.IsNullOrEmpty(ctx.ThreadId))
         {

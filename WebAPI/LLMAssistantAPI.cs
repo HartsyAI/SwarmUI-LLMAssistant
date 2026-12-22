@@ -90,17 +90,16 @@ public static class LLMAssistantAPI
         "Allows the LLM to start sessions (chats of their own that run in the background), send them messages, read their reports, and stop or archive them, by calling the session tools. A session can use only the tools, and be no less careful about approvals, than the chat that started it.",
         PermissionDefault.POWERUSERS, LLMAssistantPermGroup));
 
-    /// <summary>Permission to have schedules: prompts that run on a timetable as sessions, with no one watching. It is for the Schedules tab and its routes; the assistant's own
-    /// <c>schedule_*</c> tools take <see cref="PermToolSchedules"/> as well.</summary>
+    /// <summary>Permission to use the Tasks tab and its routes. The assistant's tools also require <see cref="PermToolSchedules"/>.</summary>
     public static readonly PermInfo PermSchedules = Permissions.Register(new(
         "llm_schedules", "[LLM] Schedules",
-        "Allows the user to make schedules: prompts that run later, on a timetable, in the background as sessions, with the user's tools and no one watching. Each run uses the tools saved on the schedule and its approval mode.",
+        "Allows the user to create and manage tasks that run in the background on a schedule or in response to events. Each task uses its saved tools and approval mode.",
         PermissionDefault.POWERUSERS, LLMAssistantPermGroup));
 
-    /// <summary>Permission to let the LLM make schedules (the <c>schedule_*</c> tools). What it makes is saved switched off, and the user turns it on.</summary>
+    /// <summary>Permission to use the assistant's <c>task_*</c> and legacy <c>schedule_*</c> tools.</summary>
     public static readonly PermInfo PermToolSchedules = Permissions.Register(new(
         "llm_tool_schedules", "[LLM Tool] Schedules",
-        "Allows the LLM to make schedules (prompts that run later in the background), list and cancel the ones it made, by calling the schedule tools. What it makes starts switched off, until the user turns it on in Settings.",
+        "Allows the LLM to create and manage its own tasks. The user can approve activation in chat or allow immediate activation in Auto mode. Legacy schedules created by the LLM always start switched off.",
         PermissionDefault.POWERUSERS, LLMAssistantPermGroup));
 
     /// <summary>Permission to have a knowledge library: documents the user adds (kept on the server, under the user's own folder) that are searched by keywords, and by meaning when an embedding

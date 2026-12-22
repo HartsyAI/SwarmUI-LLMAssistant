@@ -79,7 +79,7 @@ public sealed partial class TaskRuntime
         }
         else
         {
-            string storage = scope == "chat" ? "chat_" + _chatId : "assistant_" + _assistant;
+            string storage = ScheduleStore.StateKey(scope, scope == "chat" ? _chatId : _assistant);
             ScheduleStore.UpdateObject(_user, storage, state =>
             {
                 Assign(state, key, value, increment);
@@ -172,12 +172,7 @@ public sealed partial class TaskRuntime
             ?? throw new InvalidOperationException("The task's chat is gone.");
         if (_mode == "linked")
         {
-            JObject copy = LinkedChat();
-            JObject incoming = BackgroundTurnService.InboxMessage(message);
-            incoming["parentId"] = copy["activeLeafId"];
-            incoming["id"] = Guid.NewGuid().ToString("N");
-            ((JArray)copy["messages"]).Add(incoming);
-            copy["activeLeafId"] = incoming["id"];
+            JObject copy = HeadlessTurnService.WithPendingMessage(LinkedChat(), message, kind: "session_message");
             copy["assistantId"] = _assistant;
             copy["taskInCharacter"] = _task.Value<bool>("inCharacter");
             copy[SessionFields.ToolIds] = thread[SessionFields.ToolIds];
@@ -254,7 +249,7 @@ public sealed partial class TaskRuntime
     private async Task ExecuteActions(Session session, SessionLimits limits, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!_user.HasPermission(LLMAssistantAPI.PermSchedules) || !_user.HasPermission(LLMAssistantAPI.PermChat) || ScheduleStore.Options(_user).Value<bool>("paused")
+        if (!_user.MayCreateSessions || !_user.HasPermission(LLMAssistantAPI.PermSchedules) || !_user.HasPermission(LLMAssistantAPI.PermChat) || ScheduleStore.Options(_user).Value<bool>("paused")
             || !string.IsNullOrEmpty(_chatId) && !_user.HasPermission(LLMAssistantAPI.PermThreads)
             || ScheduleTrigger.ReadDate(_policy["expiresAt"]) <= DateTime.UtcNow)
         {
@@ -295,6 +290,10 @@ public sealed partial class TaskRuntime
         foreach (JObject action in actions.OfType<JObject>())
         {
             ct.ThrowIfCancellationRequested();
+            if (!_user.MayCreateSessions)
+            {
+                throw new OperationCanceledException("The task owner is no longer available.");
+            }
             if (_mode == "linked")
             {
                 LinkedChat();

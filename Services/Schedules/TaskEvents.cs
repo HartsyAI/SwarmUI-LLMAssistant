@@ -41,7 +41,8 @@ internal static class TaskEvents
 
     public static void AfterBatch(T2IEngine.PostBatchEventParams batch)
     {
-        if (batch.UserInput?.SourceSession?.User is User user && !ScheduleService.IsRunSession(batch.UserInput.SourceSession))
+        // Only user-facing batches should trigger tasks. Internal generations could trigger themselves.
+        if (batch.UserInput?.SourceSession is Session session && session.User is User user && session != user.GenericSession)
         {
             Publish(user, "batch", count: batch.Images?.Length ?? 0);
         }
@@ -197,7 +198,7 @@ internal static class TaskEvents
                 stamp.Append(File.GetLastWriteTimeUtc(full).Ticks);
             }
         }
-        return (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stamp.ToString()))), entries.Count);
+        return (Utilities.HashSHA256(System.Text.Encoding.UTF8.GetBytes(stamp.ToString())), entries.Count);
     }
 
     private static async Task WatchAsync(User user, IGrouping<string, JObject> group)

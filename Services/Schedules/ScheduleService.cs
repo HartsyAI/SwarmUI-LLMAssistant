@@ -31,13 +31,8 @@ public static class ScheduleService
     /// <summary>Set while a pass is running, so a slow one is not overlapped by the next.</summary>
     private static int _ticking;
 
-    /// <summary>The session each user's runs are made under, kept so every run does not open (and leak) another.</summary>
-    private static readonly ConcurrentDictionary<string, Session> RunSessions = new();
-
     /// <summary>One start per user and schedule, including simultaneous manual, timer and event requests.</summary>
     private static readonly ConcurrentDictionary<(string, string), byte> Starting = new();
-
-    internal static bool IsRunSession(Session session) => RunSessions.TryGetValue(session.User.UserID, out Session current) && current.ID == session.ID;
 
     /// <summary>Whether the loop has been started.</summary>
     public static bool IsRunning => Volatile.Read(ref _started) != 0;
@@ -45,7 +40,7 @@ public static class ScheduleService
     /// <summary>Starts the loop once. Safe to call from the extension's <c>OnInit</c>.</summary>
     public static void Start()
     {
-        if (Interlocked.Exchange(ref _started, 1) != 0)
+        if (Program.NoPersist || Interlocked.Exchange(ref _started, 1) != 0)
         {
             return;
         }
@@ -138,6 +133,14 @@ public static class ScheduleService
 
     internal static async Task<ScheduleRunResult> StartOccurrence(User user, string scheduleId, DateTime nowUtc, JObject signal, JObject expected = null)
     {
+        if (Program.NoPersist)
+        {
+            return new(false, null, null, ScheduleStore.NoPersistError);
+        }
+        if (!user.MayCreateSessions || Program.Sessions.GetUser(user.UserID, makeNew: false) != user)
+        {
+            return new(false, null, null, "The task owner is no longer available.");
+        }
         if (!Starting.TryAdd((user.UserID, scheduleId), 0))
         {
             return new(false, null, null, "The previous run is still working.");
@@ -259,11 +262,7 @@ public static class ScheduleService
         {
             model = settings["preferredModel"]?.ToString();
         }
-        Session session = SessionFor(user);
-        if (session is null)
-        {
-            return Skipped(user, scheduleId, "Could not open a session to run in.", nowUtc);
-        }
+        Session session = user.GetGenericSession();
         model = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
         if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null))
         {
@@ -397,26 +396,6 @@ public static class ScheduleService
             ThreadStorageService.DeleteThread(user, id);
         }
         return true;
-    }
-
-    /// <summary>The session a user's scheduled runs are made under: kept, and replaced only when it has gone. Null when one cannot be opened.</summary>
-    private static Session SessionFor(User user)
-    {
-        if (RunSessions.TryGetValue(user.UserID, out Session existing) && Program.Sessions.Sessions.ContainsKey(existing.ID))
-        {
-            return existing;
-        }
-        try
-        {
-            Session session = Program.Sessions.CreateSession("llmassistant-schedule", user.UserID, persist: false);
-            RunSessions[user.UserID] = session;
-            return session;
-        }
-        catch (Exception ex)
-        {
-            Logs.Warning($"[LLMAssistant] Could not open a session for {user.UserID}'s scheduled runs: {ex.Message}");
-            return null;
-        }
     }
 
     /// <summary>Records that a due time did not start a run, and why.</summary>

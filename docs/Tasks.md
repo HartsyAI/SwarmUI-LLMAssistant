@@ -2,6 +2,10 @@
 
 Tasks run on the SwarmUI server, even with the browser closed. Keep SwarmUI running and the chosen model or service available. Existing schedules appear in **Tasks** with their IDs, times and run chats intact. No migration is required.
 
+Background work uses SwarmUI’s internal session for the task owner. Image batch triggers ignore generations from internal sessions to prevent recursive runs.
+
+Starting SwarmUI with `--no_persist` disables task and schedule changes and runs. You can still view saved schedules and preview rules. Restart without this flag to resume scheduling.
+
 ## Start with a task
 
 Open **Tasks** in the LLM Assistant sidebar or **Settings → Tasks**.
