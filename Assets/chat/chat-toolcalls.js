@@ -722,7 +722,9 @@
             let summary = result.map || (Array.isArray(result.files)
                 ? [result.branch || translate('Detached HEAD'), ...result.files.map(file => file.status + ' ' + file.path)].join('\n')
                 : result.stdout || JSON.stringify(result, null, 2));
-            pre.textContent = [summary, result.stderr, result.note, result.truncated ? translate('Output truncated') : ''].filter(Boolean).join('\n');
+            pre.textContent = [summary, result.repositoryRoot ? translate('Repository root') + ': ' + result.repositoryRoot : '',
+                result.workspacePrefix ? translate('Workspace prefix') + ': ' + result.workspacePrefix : '', result.warning,
+                result.stderr, result.note, result.truncated ? translate('Output truncated') : ''].filter(Boolean).join('\n');
             resultWrap.appendChild(pre);
         }
         else if (success && name == 'code_edit') {
