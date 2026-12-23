@@ -246,12 +246,12 @@ test('reselecting a branch ignores the first selection’s late error', async ({
     try {
         await fork();
         await expect.poll(() => held).toBe(true);
-        await Promise.all([llm.waitForResponse(path), llm.locator('.llma-msg-later').click()]);
-        await Promise.all([llm.waitForResponse(path), fork()]);
-        await expect(llm.locator('.llma-toast')).toContainText('Your next message starts a new branch');
+        await llm.locator('.llma-msg-later').click();
+        await fork();
         const first = llm.waitForResponse(path);
         release();
         await (await first).finished();
+        await expect(llm.locator('.llma-toast')).toContainText('Your next message starts a new branch');
         await llm.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
         expect(await llm.locator('.llma-toast.error').count()).toBe(0);
         await expect(llm.locator('.llma-msg-later')).toBeVisible();

@@ -143,12 +143,15 @@
     async function llmaDeleteMessage(msgId) {
         if (!LLMAState.activeThreadId || !msgId || llmaActions.deleting) return;
         if (llmaActions.refuseIfBusy('Stop generation before deleting messages')) return;
+        const release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+        if (!release) return;
         llmaActions.deleting = true;
         try {
             await llmaDeleteFromServer(msgId);
         }
         finally {
             llmaActions.deleting = false;
+            release();
         }
     }
 
@@ -207,6 +210,7 @@
         llmaUpdateContextBar();
         try {
             const res = await llmaRequest('LLMAssistantDeleteMessage', { threadId: threadId, messageId: msgId });
+            if (LLMAState.activeThreadId !== threadId) return;
             if (!res?.success) {
                 llmaShowToast(res?.error || 'Failed to delete message', 'error');
                 await llmaReloadActiveThread();
@@ -218,6 +222,7 @@
                 llmaShowStoredThread(typeof res.thread === 'string' ? JSON.parse(res.thread) : res.thread, focusAt);
             }
         } catch {
+            if (LLMAState.activeThreadId !== threadId) return;
             llmaShowToast('Failed to delete message', 'error');
             await llmaReloadActiveThread();
             return;
@@ -340,6 +345,7 @@
             const newContent = textarea.value.trim();
             if (!newContent || !LLMAState.activeThreadId) return;
             if (llmaActions.refuseIfBusy('Stop generation before editing messages')) return;
+            if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
             // Edit = fork a NEW branch from this message and re-send. The original message and the replies
             // beneath it are preserved as a sibling branch, switchable via the ‹ k/n › pager. The server
             // creates the authoritative branch (LLMAssistantEditMessageWS); we mirror it locally first so
@@ -429,6 +435,7 @@
      *  ‹ k/n › pager). The server moves the branch point to the preceding turn and streams a fresh reply. */
     function llmaRegenerateMessage(msgId) {
         if (llmaActions.refuseIfBusy('Stop generation before regenerating')) return;
+        if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
         const clicked = llmaActions.node(msgId);
         if (!clicked || !LLMAState.activeThreadId) return;
         // A reply the server never saved (the request failed or was stopped before any text) is asked for again from the message before it.

@@ -95,6 +95,20 @@
 
     /** Send the current composer contents or queue a follow-up during a reply. */
     async function llmaSendMessage() {
+        const originId = LLMAState.activeThreadId;
+        const originVersion = llmaThreadNavigationVersion;
+        let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+        if (!release) return;
+        const acquireCreated = id => {
+            release();
+            release = llmaLeafCoordinator.acquire(id);
+            return !!release;
+        };
+        try { await llmaSendMessageInner(acquireCreated, () => LLMAState.activeThreadId === originId && llmaThreadNavigationVersion == originVersion); }
+        finally { release?.(); }
+    }
+
+    async function llmaSendMessageInner(acquireCreated, stillInOrigin) {
         const input = document.getElementById('llma-input');
         if (!input) return;
         const typed = input.value;
@@ -154,6 +168,11 @@
         }
         const payloadMessage = forced ? forced.message : message;
         if (typeof llmaPickerClose === 'function') llmaPickerClose();
+        if (!stillInOrigin()) {
+            if (input.value !== typed) rememberInterruptedDraft(typed);
+            else llmaShowToast(translate('The chat changed. Your message was not sent.'), 'info');
+            return;
+        }
 
         input.value = '';
         input.style.height = 'auto';
@@ -168,6 +187,7 @@
                 else llmaPutBackText(typed);
                 return;
             }
+            if (!acquireCreated(LLMAState.activeThreadId)) { llmaPutBackText(typed); return; }
         }
         let threadId = LLMAState.activeThreadId;
         if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) {
@@ -188,7 +208,8 @@
         const attachment = LLMAState.attachedImage;
         if (attachment) {
             const upload = await llmaUploadAttachedImage(userMsgId);
-            if (!upload) return; // toast already shown
+            if (!upload) { if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed); return; }
+            if (threadId != LLMAState.activeThreadId) { rememberInterruptedDraft(typed); return; }
             mediaPayload = [upload];
             mediaForRender = mediaPayload;
             llmaClearAttachment();

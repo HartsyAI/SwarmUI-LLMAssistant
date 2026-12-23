@@ -339,6 +339,7 @@
     async function llmaUploadAttachedImage(messageId) {
         if (!LLMAState.attachedImage) return null;
         if (LLMAState.attachedImage.kind === 'video') return llmaUploadAttachedVideo(messageId);
+        const attachment = LLMAState.attachedImage;
         if (!LLMAState.activeThreadId) {
             llmaShowToast('Cannot upload image without an active chat', 'error');
             return null;
@@ -347,10 +348,10 @@
             const result = await llmaRequest('LLMAssistantUploadChatImage', {
                 threadId: LLMAState.activeThreadId,
                 messageId,
-                imageData: LLMAState.attachedImage.dataUrl,
+                imageData: attachment.dataUrl,
             });
             if (result?.success && result.url) {
-                return { url: result.url, mediaType: result.mediaType || LLMAState.attachedImage.mediaType };
+                return { url: result.url, mediaType: result.mediaType || attachment.mediaType };
             }
             llmaShowToast(result?.error || 'Image upload failed', 'error');
         } catch {
@@ -362,7 +363,8 @@
     /** Upload the attached video through LLMAssistantUploadChatVideo (the clip is read into a data URI here, not at attach time). File-private. */
     async function llmaUploadAttachedVideo(messageId) {
         const att = LLMAState.attachedImage;
-        if (!LLMAState.activeThreadId) {
+        const threadId = LLMAState.activeThreadId;
+        if (!threadId) {
             llmaShowToast('Cannot upload video without an active chat', 'error');
             return null;
         }
@@ -373,8 +375,9 @@
         try {
             // slice() restamps the type so the data URI always carries the MIME the server's allowlist expects.
             const dataUrl = await llmaFileToBase64(att.file.slice(0, att.file.size, att.mediaType));
+            if (LLMAState.activeThreadId !== threadId) return null;
             const result = await llmaRequest('LLMAssistantUploadChatVideo', {
-                threadId: LLMAState.activeThreadId,
+                threadId,
                 messageId,
                 videoData: dataUrl,
             });
@@ -391,6 +394,7 @@
     /** Caption the attached image into the prompt box (creates a thread if needed). File-private. */
     function llmaCaptionAndSendToPrompt() {
         if (!LLMAState.attachedImage || LLMAState.attachedImage.kind === 'video') return;
+        if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
         llmaShowChatPanel();
         if (!LLMAState.activeThreadId) {
             llmaCreateThread(LLMAState.activeAssistantId).then(created => { if (created && !created.navigated) llmaDoCaptionPrompt(); });
@@ -402,11 +406,16 @@
 
     /** Run the caption-for-prompt flow: upload, post a user message, stream, pipe result to prompt box. */
     async function llmaDoCaptionPrompt() {
+        const threadId = LLMAState.activeThreadId;
+        const release = llmaLeafCoordinator.acquire(threadId);
+        if (!release) return;
+        try {
         const captionMsg = 'Describe this image for use as an image generation prompt.';
         const userMsgId = llmaGenerateId();
         let attachment = LLMAState.attachedImage;
         const upload = await llmaUploadAttachedImage(userMsgId);
         if (!upload) return;
+        if (LLMAState.activeThreadId !== threadId) return;
         // It hangs off the active leaf and becomes the new one, as a sent message does.
         let userMsg = { id: userMsgId, role: 'user', content: captionMsg, timestamp: new Date().toISOString(), media: [upload], parentId: LLMAState.activeLeafId ?? null };
         LLMAState.messages.push(userMsg);
@@ -421,6 +430,7 @@
         // A refused message leaves the chat and the image goes back to the composer; nothing was typed for it.
         let refused = error => llmaTakeBack({ threadId: payload.threadId, messageId: userMsgId, parentId: userMsg.parentId, typed: '', documents: null, attachment: attachment }, error);
         llmaStreamResponse(payload, text => llmaSendToPromptBox(text), { refused });
+        } finally { release(); }
     }
 
     /** Push text into the main SwarmUI prompt box. */
