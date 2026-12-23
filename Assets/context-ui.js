@@ -377,6 +377,7 @@ class LLMAContextUI {
         }
         let memory = data.workingMemory || {};
         let section = data.memorySection || '';
+        let previousSearch = body.querySelector('.llma-generated-search')?.value || '';
         let pinned = memory.pinned || [];
         let fields = [['goal', 'Goal'], ['constraints', 'Constraints'], ['decisions', 'Decisions'], ['preferences', 'Preferences'], ['errors', 'Known errors']];
         let notes = fields.map(([key, label]) => {
@@ -392,7 +393,7 @@ class LLMAContextUI {
                 return `<label class="d-block my-2">${translate(label)}<textarea class="form-control form-control-sm" data-generated-note="${key}" rows="2">${llmaEscapeHtml(value)}</textarea></label>`;
             }).join('');
             let when = record.createdAt ? new Date(record.createdAt).toLocaleString() : '';
-            return `<details class="llma-generated-memory mt-2" data-compaction="${llmaEscapeHtml(record.id)}"><summary>${translate('Generated notes from summary')} · ${llmaEscapeHtml(when)} · ${llmaEscapeHtml(record.model || '')}</summary>${rows}`
+            return `<details class="llma-generated-memory mt-2" data-compaction="${llmaEscapeHtml(record.id)}"><summary>${translate('Generated notes from summary')} · ${llmaEscapeHtml(when)} · ${llmaEscapeHtml(record.model || '')}<strong class="llma-generated-matches"></strong></summary>${rows}`
                 + `<button type="button" class="basic-button btn-sm llma-generated-save">${translate('Save generated notes')}</button></details>`;
         }).join('');
         let pinnedHtml = pinned.length == 0
@@ -404,7 +405,10 @@ class LLMAContextUI {
             + `<div class="small fw-bold mb-1">${translate('What the model sees')}</div>`
             + (section ? `<pre class="llma-mem-section small">${llmaEscapeHtml(section)}</pre>` : `<div class="small text-muted">${translate('Nothing yet: the memory fills as the chat works and as summaries are written.')}</div>`)
             + `<div class="small fw-bold mt-2 mb-1">${translate('Pinned messages')}</div>${pinnedHtml}`
-            + (generatedHtml ? `<div class="small fw-bold mt-2">${translate('Generated notes')}</div><div class="small text-muted">${translate('Edit notes from each summary below. The summary and earlier messages can also contain outdated details.')}</div>${generatedHtml}` : '')
+            + (generatedHtml ? `<div class="small fw-bold mt-2">${translate('Generated notes')}</div>`
+                + `<div class="small">${translate('Saving edits changes these notes on every branch that uses the same summary. The summary text and earlier messages stay unchanged.')}</div>`
+                + `<label class="d-block small mt-2">${translate('Find generated notes')}<input class="form-control form-control-sm llma-generated-search" type="search"></label>`
+                + `<div class="small text-muted llma-generated-count" role="status"></div>${generatedHtml}` : '')
             + `<div class="small text-muted mt-2">${translate('Stored for this chat. Enter one item per line in lists. A stored goal overrides generated goals; leave it blank to use the latest generated goal. Generated notes stay separate.')}</div>${notes}`
             + `<details><summary>${translate('Advanced · Stored notes (JSON)')}</summary><textarea class="form-control llma-mem-json" rows="10" spellcheck="false">${llmaEscapeHtml(JSON.stringify(memory, null, 2))}</textarea></details>`
             + `<div class="d-flex gap-2 pt-1"><button type="button" class="basic-button btn-sm llma-mem-save">${translate('Save memory')}</button>`
@@ -416,6 +420,31 @@ class LLMAContextUI {
         let raw = body.querySelector('.llma-mem-json');
         let inputs = body.querySelectorAll('[data-note]');
         let generatedEditors = body.querySelectorAll('.llma-generated-memory');
+        let search = body.querySelector('.llma-generated-search');
+        if (search) {
+            // Filter source editors only. A fact may appear in several summaries, even after a later correction.
+            search.value = previousSearch;
+            search.oninput = () => {
+                let query = search.value.trim().toLowerCase();
+                let count = 0;
+                for (let editor of generatedEditors) {
+                    let matches = [];
+                    for (let [key, label] of fields) {
+                        let input = editor.querySelector(`[data-generated-note="${key}"]`);
+                        if (query && input.value.toLowerCase().includes(query)) {
+                            matches.push(translate(label));
+                        }
+                    }
+                    editor.hidden = !!query && !matches.length;
+                    editor.querySelector('.llma-generated-matches').textContent = matches.length ? ' · ' + matches.join(', ') : '';
+                    if (!editor.hidden) {
+                        count++;
+                    }
+                }
+                body.querySelector('.llma-generated-count').textContent = query ? `${translate('Matching summaries')}: ${count} / ${generatedEditors.length}` : '';
+            };
+            search.oninput();
+        }
         let disableGenerated = () => {
             for (let editor of generatedEditors) {
                 for (let control of editor.querySelectorAll('textarea, button')) control.disabled = true;
@@ -444,6 +473,7 @@ class LLMAContextUI {
             for (let input of editor.querySelectorAll('textarea')) {
                 input.addEventListener('input', () => {
                     this.memoryDirty = true;
+                    search.disabled = true;
                     raw.disabled = true;
                     for (let stored of inputs) stored.disabled = true;
                     body.querySelector('.llma-mem-save').disabled = true;
