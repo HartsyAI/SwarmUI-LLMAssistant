@@ -105,6 +105,20 @@ public sealed class CodeToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task MultilineEditsMustNotSpecifyALine()
+    {
+        Put("lines.txt", "first\r\nsecond\r\n", new UTF8Encoding(false));
+        JObject invalid = await Edit(("path", "lines.txt"), ("line", 1), ("oldText", "first\nsecond"), ("newText", "changed"));
+        Assert.Contains("Omit line for multiline oldText", Failed(invalid));
+        Assert.Equal("first\r\nsecond\r\n", File.ReadAllText(Path_("lines.txt")));
+        JObject badType = Args(("path", "lines.txt"), ("oldText", "first"), ("newText", "changed"), ("replaceAll", "not-a-boolean"));
+        Assert.Contains("replaceAll must be a boolean", new CodeEditTool().ValidateCall(new JObject { ["id"] = "alias" }, badType));
+        Assert.Contains("replaceAll must be a boolean", Failed(await CodeEditTool.Run(_workspace, badType, CancellationToken.None)));
+        Ok(await Edit(("path", "lines.txt"), ("oldText", "first\nsecond"), ("newText", "changed")));
+        Assert.Equal("changed\r\n", File.ReadAllText(Path_("lines.txt")));
+    }
+
+    [Fact]
     public async Task MissingLiteralPathFindsNestedFileOnlyWithinItsDirectory()
     {
         Put("src/deep/a.cs", "one");

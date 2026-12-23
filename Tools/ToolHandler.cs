@@ -78,6 +78,9 @@ public abstract class ToolHandler
     /// files) overrides it, so only the riskier form is asked about.</summary>
     public virtual ToolRisk RiskForCall(JObject toolDef, JObject args) => RiskFor(toolDef);
 
+    /// <summary>Checks arguments without side effects after pre-hooks and before approval; null means this handler has no objection.</summary>
+    public virtual string ValidateCall(JObject toolDef, JObject args) => null;
+
     /// <summary>How long a call to the tool described by <paramref name="toolDef"/> may run before it is cancelled.</summary>
     public virtual TimeSpan TimeoutFor(JObject toolDef) => TimeSpan.FromSeconds(60);
 

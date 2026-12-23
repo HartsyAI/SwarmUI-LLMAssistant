@@ -297,11 +297,32 @@ public sealed class CodeWriteTool : CodeToolBase
 /// <summary>code_edit: replace exact text in a file in the chat's workspace.</summary>
 public sealed class CodeEditTool : CodeToolBase
 {
+    /// <summary>Checks edit options without reading a file, so invalid edits can be rejected before approval.</summary>
+    internal static string ArgumentError(JObject args)
+    {
+        JToken replace = args?["replaceAll"];
+        if (replace is not null && replace.Type is not (JTokenType.Boolean or JTokenType.Null))
+        {
+            return "replaceAll must be a boolean.";
+        }
+        if (args?["line"] is not JToken lineToken || string.IsNullOrEmpty(args["oldText"]?.ToString()))
+        {
+            return null;
+        }
+        bool replaceAll = replace?.Type == JTokenType.Boolean && replace.Value<bool>();
+        return lineToken.Type != JTokenType.Integer || !int.TryParse(lineToken.ToString(), out int line) || line < 1 || replaceAll || args["oldText"].ToString().Contains('\n')
+            ? "Use a positive 1-based line with a single-line oldText and replaceAll=false. Omit line for multiline oldText."
+            : null;
+    }
+
     /// <inheritdoc/>
     public override string HandlerId => ToolConstants.CodeEdit;
 
     /// <inheritdoc/>
     public override ToolRisk Risk => ToolRisk.Write;
+
+    /// <inheritdoc/>
+    public override string ValidateCall(JObject toolDef, JObject args) => ArgumentError(args);
 
     /// <inheritdoc/>
     public override Task<JObject> Execute(ToolExecutionContext ctx)
@@ -320,7 +341,6 @@ public sealed class CodeEditTool : CodeToolBase
         JObject failure;
         string oldText = args["oldText"]?.ToString();
         string newText = args["newText"]?.ToString();
-        bool replaceAll = args["replaceAll"]?.Value<bool>() ?? false;
         if (string.IsNullOrEmpty(oldText))
         {
             return Task.FromResult(Fail("oldText is required: the exact text to replace. To create a file use code_write."));
@@ -329,6 +349,11 @@ public sealed class CodeEditTool : CodeToolBase
         {
             return Task.FromResult(Fail("newText is required (it can be empty to delete the text)."));
         }
+        if (ArgumentError(args) is string lineError)
+        {
+            return Task.FromResult(Fail(lineError));
+        }
+        bool replaceAll = args["replaceAll"] is JToken { Type: not JTokenType.Null } replace ? replace.Value<bool>() : false;
         string full = ResolvePath(workspace, args["path"]?.ToString(), out failure);
         if (full is null)
         {
@@ -366,10 +391,7 @@ public sealed class CodeEditTool : CodeToolBase
         string scope = content;
         if (args["line"] is JToken lineToken)
         {
-            if (lineToken.Type != JTokenType.Integer || !int.TryParse(lineToken.ToString(), out int line) || line < 1 || replaceAll || oldText.Contains('\n'))
-            {
-                return Task.FromResult(Fail("Use a positive 1-based line with a single-line oldText and replaceAll=false."));
-            }
+            int line = lineToken.Value<int>();
             for (int current = 1; current < line; current++)
             {
                 start = content.IndexOf('\n', start) + 1;
