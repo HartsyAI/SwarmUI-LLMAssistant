@@ -106,13 +106,13 @@ It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# 
 
 ## Adding an LLM backend
 
-Go to `Server > Backends`. The two LLM backend types appear directly in the "Add new backend" row.
+Go to `Server > Backends` and leave **Show Advanced** off. Choose one of these two LLM Assistant buttons in the "Add new backend" row.
 
 ![LLM backend types](Assets/screenshots/backend-types.png)
 
 | Backend type | What it is |
 |---|---|
-| **LLM: Local (HartsyInference GGUF)** | Runs GGUF models on this machine with the built-in pure-C# engine. No llama.cpp, no Python, no external process. Reads from `Models/llm/`. |
+| **LLM: Local (HartsyInference GGUF)** | Runs `.gguf` files from `Models/llm/` in SwarmUI using the built-in C# engine. |
 | **LLM: Remote (OpenAI-Compatible)** | Any OpenAI-compatible server, such as OpenAI, Anthropic Claude, Ollama, LM Studio, vLLM or OpenRouter. Each user's own key overrides the configured `Authorization` header: `anthropic_api` for Anthropic's API (see [Claude](#anthropic-settings)), `openai_api` otherwise. |
 
 Each card groups its settings into sections. **Basics** starts open; **Memory** and **Advanced** open by themselves when a setting in them is changed from its default. Each section header has a **Guide** link, and each `?` tooltip ends with a link to the part of this README that explains the setting. The tables below name each setting by its label on the card, with the name it is saved under (and shown in the logs) in brackets.
@@ -1357,6 +1357,9 @@ Build the engine first (`HartsyInference.{LLM,Cpu,Cuda,Vulkan}` at `net8.0`), an
 ---
 
 ## Troubleshooting
+
+**A local backend stays at "Will now load..." after I add it or restart SwarmUI.**
+Match the backend number in the log to its card under `Server > Backends`. If you added an experimental backend by mistake, switch it off and restart SwarmUI to clear the pending load. Leave **Show Advanced** off and use **LLM: Local (HartsyInference GGUF)**. It should show **running** before you send a message. The model loads on the first request.
 
 **"No LLM backend is running."**
 Add one under `Server > Backends`. The quickest path is *LLM: Remote (OpenAI-Compatible)* pointed at a local Ollama (`http://localhost:11434`).

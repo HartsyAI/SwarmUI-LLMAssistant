@@ -1034,9 +1034,7 @@ video.llma-msg-image {
     .llma-input-area { padding: 8px 10px 14px; }
     .llma-input-footer { padding-top: 2px; }
 }
-/* Load-status banner inside an assistant bubble — used while LlamaSharp (or any backend that
-   emits a "status" event) is doing slow work like loading a multi-GB GGUF before the first
-   token streams. Replaced inline by the first real chunk. */
+/* Show backend status inside the assistant bubble until the first chunk arrives. */
 .llma-msg-bubble .llma-load-status {
     display: inline-flex;
     align-items: center;

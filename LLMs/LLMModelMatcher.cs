@@ -14,7 +14,7 @@ public enum ModelMatchKind
     /// <summary>Tag-based — matches if the model declares the given tag in its metadata
     /// (eg <c>vision</c>, <c>tool-use</c>, <c>local</c>). Provider-specific.</summary>
     Tag,
-    /// <summary>Provider/backend-type match (eg <c>anthropic</c>, <c>llamasharp</c>, <c>ollama</c>).</summary>
+    /// <summary>Provider/backend-type match (eg <c>anthropic</c>, <c>hartsy-local</c>, <c>ollama</c>).</summary>
     Provider,
     /// <summary>Family/architecture match (eg <c>llama</c>, <c>claude</c>, <c>qwen</c>).</summary>
     Family,

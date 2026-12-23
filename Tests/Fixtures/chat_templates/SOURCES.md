@@ -36,7 +36,7 @@ template text only (a few KB), not the multi-GB checkpoint.
 
 | Fixture | Source |
 |---|---|
-| `muse-spark-open.jinja` | `tests/HartsyInference.LLM.Tests/Fixtures/templates/muse-spark-open.jinja` in HartsyAI/HartsyInference at `36400d86` (the template llama.cpp's converter writes into the released Muse Spark GGUFs; the engine renders it byte-identical to transformers). Used by `ReasoningHistoryTests`. |
+| `muse-spark-open.jinja` | `tests/HartsyInference.LLM.Tests/Fixtures/templates/muse-spark-open.jinja` in HartsyAI/HartsyInference at `36400d86` (the template in the released Muse Spark GGUFs, which the engine renders byte-identically to transformers). Used by `ReasoningHistoryTests`. |
 
 ## Read from the GGUF's header over a ranged download, 2026-12-10:
 

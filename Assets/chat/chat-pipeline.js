@@ -388,9 +388,7 @@
                 if (llmaContext.onFrame(data)) {
                     return;
                 }
-                // Backend status events, eg LlamaSharp's "loading_model" before the disk read kicks
-                // off. The typing-indicator dots already exist in the bubble; we swap them for a labeled
-                // spinner so the user knows something is happening during a multi-second model load.
+                // Replace the typing dots with a labeled spinner while the backend loads a model.
                 if (data.status) {
                     if (data.status === 'loading_model') {
                         llmaShowLoadStatusInBubble(bubble, `${translate('Loading model')} ${data.model || ''}…`);
