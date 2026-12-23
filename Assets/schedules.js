@@ -263,9 +263,15 @@ class LLMASchedulesSettings {
         if (details.childElementCount > 1) {
             return;
         }
+        if (s.history?.length) {
+            let note = createDiv(null, 'small text-muted mt-2');
+            note.textContent = translate('A run can have several history entries.');
+            details.appendChild(note);
+        }
         for (let entry of s.history || []) {
             let item = createDiv(null, 'llma-task-row my-2');
-            item.textContent = [this.when(entry.at), entry.status, entry.branch >= 0 && entry.branch != null ? translate('Branch') + ' ' + (entry.branch + 1) : '', entry.reason].filter(Boolean).join(' · ');
+            let status = entry.status == 'running' ? translate('Started') : entry.status;
+            item.textContent = [this.when(entry.at), status, entry.branch >= 0 && entry.branch != null ? translate('Branch') + ' ' + (entry.branch + 1) : '', entry.reason].filter(Boolean).join(' · ');
             if (entry.threadId) {
                 let button = document.createElement('button');
                 button.className = 'basic-button';
