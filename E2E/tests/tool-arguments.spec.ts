@@ -11,6 +11,8 @@ test('manual tool execution rejects invalid arguments instead of running with em
         expect(result).toMatchObject({ success: false, error: 'Tool arguments must be one valid JSON object.' });
     }
     expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', args: {} })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', args: null })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map' })).success).toBe(true);
 });
 
 test('malformed tool arguments fail before approval and a valid write still asks', async ({ llm }, testInfo) => {

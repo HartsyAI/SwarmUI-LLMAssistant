@@ -149,7 +149,7 @@ public static class ToolEndpoints
         string threadId = rawInput["threadId"]?.ToString();
         JToken argToken = rawInput["arguments"] ?? rawInput["args"];
         JObject args;
-        if (argToken is null)
+        if (argToken is null or { Type: JTokenType.Null })
         {
             args = new JObject();
         }
