@@ -64,11 +64,47 @@ public class WorkingMemoryDerivedTests
     }
 
     [Fact]
+    public void AllShortDecisionsOnTheActiveBranchFitWithoutStoredNotesOrPins()
+    {
+        JObject thread = Thread(12);
+        thread[WorkingMemory.Key] = WorkingMemory.WithPin(new JObject { ["decisions"] = new JArray("Owner note") }, "m1", "user", "Pinned fact", true);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        string[] notes = [.. Enumerable.Range(1, WorkingMemory.MaxItems).Select(i => $"Fact {i}")];
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 3, new JObject { ["decisions"] = new JArray(notes) }).ToJson(),
+            (RecordWithUpdate(path, 7, new JObject { ["decisions"] = new JArray("Other branch") }) with { Id = "c2" }).ToJson());
+        thread["activeLeafId"] = "m5";
+        ExtendedLLMInput input = ExtendedLLMInput.Create("Original transcript", CompactionPlanner.SummaryPrompt(true));
+        (ExtendedLLMInput request, string[] offered) = CompactionService.WithEarlierDecisions(input, WorkingMemoryService.Generated(thread), ModelContextProfile.Defaults, 0.25);
+        Assert.Equal(notes, offered);
+        Assert.EndsWith(input.UserMessage, request.UserMessage);
+        Assert.DoesNotContain("Owner note", request.UserMessage);
+        Assert.DoesNotContain("Pinned fact", request.UserMessage);
+        Assert.DoesNotContain("Other branch", request.UserMessage);
+    }
+
+    [Fact]
+    public void SerializedDecisionBudgetCountsEscapesAndSkipsWholeNotesNewestFirst()
+    {
+        string[] notes = [.. Enumerable.Range(1, 4).Select(i => i + new string('"', WorkingMemory.MaxItemChars - 1))];
+        JObject generated = new() { ["decisions"] = new JArray("Old", notes[0], notes[1], notes[2], notes[3]) };
+        ExtendedLLMInput input = ExtendedLLMInput.Create("Transcript", "Summary prompt");
+        (ExtendedLLMInput request, string[] offered) = CompactionService.WithEarlierDecisions(input, generated, ModelContextProfile.Defaults, 0.25);
+        Assert.Equal(new[] { "Old", notes[2], notes[3] }, offered);
+        Assert.True(new JArray(offered).ToString(Newtonsoft.Json.Formatting.None).Length <= CompactionService.DecisionJsonChars);
+        Assert.Contains(new JArray(offered).ToString(Newtonsoft.Json.Formatting.None), request.UserMessage);
+    }
+
+    [Fact]
     public void OnlyExactShownDecisionsCanBeRetiredAcrossSummaryChunks()
     {
-        JObject initial = new() { ["decisions"] = new JArray("Unshown", "A", "B", "C", "Ana holds the key") };
+        JObject initial = new() { ["decisions"] = new JArray("A", "B", "Unshown", "C", "Ana holds the key") };
         ExtendedLLMInput input = ExtendedLLMInput.Create("Ana gives the key to Bo.", CompactionPlanner.SummaryPrompt(true));
-        (ExtendedLLMInput augmented, string[] offered) = CompactionService.WithEarlierDecisions(input, initial, ModelContextProfile.Defaults, 0.25);
+        // Leave room for the four other decisions and the full reply, but no room for "Unshown".
+        JObject shorter = new() { ["decisions"] = new JArray("A", "B", "C", "Ana holds the key") };
+        ExtendedLLMInput fits = CompactionService.WithEarlierDecisions(input, shorter, ModelContextProfile.Defaults, 1).Input;
+        ModelContextProfile profile = ModelContextProfile.Defaults with { ContextWindow = (int)fits.SentChars() + ModelContextProfile.Defaults.SummaryMaxTokens + 1 };
+        (ExtendedLLMInput augmented, string[] offered) = CompactionService.WithEarlierDecisions(input, initial, profile, 1);
+        Assert.True(CompactionService.SummaryFitsWindow(profile.ContextWindow, augmented.SentChars(), 1, profile.SummaryMaxTokens));
         Assert.Contains("supersededDecisions", augmented.SystemPrompt);
         Assert.EndsWith(input.UserMessage, augmented.UserMessage);
         Assert.DoesNotContain("Unshown", augmented.UserMessage);
@@ -78,7 +114,7 @@ public class WorkingMemoryDerivedTests
         JObject combined = WorkingMemory.MergeGenerated(null, first, offered);
         combined = WorkingMemory.MergeGenerated(combined, second, ["Bo holds the key"]);
         JObject replay = WorkingMemory.MergeGenerated(initial, combined, initial["decisions"]!.Values<string>().ToArray());
-        Assert.Equal(new[] { "Unshown", "A", "B", "C", "Key lost" }, replay["decisions"]!.Values<string>());
+        Assert.Equal(new[] { "A", "B", "Unshown", "C", "Key lost" }, replay["decisions"]!.Values<string>());
     }
 
     [Fact]

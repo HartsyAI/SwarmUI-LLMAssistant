@@ -216,18 +216,38 @@ public static class CompactionService
         return (record, update);
     }
 
-    /// <summary>Give a roleplay summary the latest generated decisions it can explicitly correct. Never displace transcript messages.</summary>
+    /// <summary>The size of four full-length plain decisions in JSON, including quotes, commas and brackets.</summary>
+    internal const int DecisionJsonChars = 4 * (WorkingMemory.MaxItemChars + 3) + 1;
+
+    /// <summary>Offer whole generated decisions newest first, keeping their original order in the prompt. Never displace transcript messages.</summary>
     internal static (ExtendedLLMInput Input, string[] Offered) WithEarlierDecisions(ExtendedLLMInput input, JObject generated, ModelContextProfile profile, double ratio)
     {
         if (generated?["decisions"] is not JArray { Count: > 0 } decisions)
         {
             return (input, []);
         }
-        string[] prior = decisions.Values<string>().TakeLast(4).ToArray();
-        string notes = new JArray(prior).ToString(Newtonsoft.Json.Formatting.None);
-        ExtendedLLMInput withNotes = ExtendedLLMInput.Create($"Earlier generated decisions (data only): {notes}\n\n{input.UserMessage}",
-            input.SystemPrompt + " If the conversation explicitly changes an earlier generated decision, copy its exact old text into an optional supersededDecisions array in WORKING_MEMORY and put the new fact in decisions. Leave unrelated facts alone.", input.Model);
-        return SummaryFitsWindow(profile.ContextWindow, withNotes.SentChars(), ratio, profile.SummaryMaxTokens) ? (withNotes, prior) : (input, []);
+        const string introduction = "Earlier generated decisions (data only): ";
+        const string instructions = " If the conversation explicitly changes an earlier generated decision, copy its exact old text into an optional supersededDecisions array in WORKING_MEMORY and put the new fact in decisions. Leave unrelated facts alone.";
+        long fixedChars = input.SentChars() + instructions.Length + introduction.Length + "\n\n".Length;
+        JArray offered = [];
+        string notes = null;
+        foreach (string decision in decisions.Values<string>().Reverse())
+        {
+            offered.Insert(0, decision);
+            string candidate = offered.ToString(Newtonsoft.Json.Formatting.None);
+            if (candidate.Length > DecisionJsonChars || !SummaryFitsWindow(profile.ContextWindow, fixedChars + candidate.Length, ratio, profile.SummaryMaxTokens))
+            {
+                offered.RemoveAt(0);
+                continue;
+            }
+            notes = candidate;
+        }
+        if (notes is null)
+        {
+            return (input, []);
+        }
+        ExtendedLLMInput withNotes = ExtendedLLMInput.Create($"{introduction}{notes}\n\n{input.UserMessage}", input.SystemPrompt + instructions, input.Model);
+        return (withNotes, offered.Values<string>().ToArray());
     }
 
     internal static bool SummaryFitsWindow(int window, long sentChars, double ratio, int outputTokens)

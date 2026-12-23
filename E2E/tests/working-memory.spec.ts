@@ -142,6 +142,8 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
     const owner = 'The inn is on the north bank.';
     const first = 'Ana holds the key.';
     const current = 'Bo holds the key.';
+    // Put the handoff outside the last four facts, but well inside the correction budget.
+    const facts = [first, 'There are two doors.', 'The attic is locked.', 'The sign is blue.', 'Bo owns a horse.', 'Ana paid for supper.'];
     const saveRoleplay = async (roleplay: boolean) => {
         const saved = await api(llm, 'LLMAssistantSaveAssistant', { assistant: { ...assistant, roleplay }, scope: 'personal' });
         expect(saved.success, JSON.stringify(saved)).toBe(true);
@@ -151,11 +153,11 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
         await setWindow(llm, 16000);
         // The scripted second summary attempts to retire a stored decision as well as the generated one.
         await setScenarios([
-            { match: 'Conversation to summarize:', rounds: [{ text: first + '\nWORKING_MEMORY: ' + JSON.stringify({ decisions: [first] }) }] },
+            { match: 'Conversation to summarize:', rounds: [{ text: first + '\nWORKING_MEMORY: ' + JSON.stringify({ decisions: facts }) }] },
             { match: 'Summary so far:', rounds: [{ text: current + '\nWORKING_MEMORY: ' + JSON.stringify({ decisions: [current], supersededDecisions: [first, owner] }) }] },
             { match: 'Inn scene', rounds: [{ text: 'The fire crackles.' }] },
         ]);
-        await exchangeWith(llm, 'Inn scene. ' + first, 'The fire crackles.');
+        await exchangeWith(llm, 'Inn scene. ' + facts.join(' '), 'The fire crackles.');
         const threadId = await chatId(llm);
         await llm.locator('#llma-ctx-open').click();
         await llm.locator('[data-ctx-tab="memory"]').click();
@@ -169,8 +171,10 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
         expect(await lastSystemPrompt()).toContain(first);
         for (let i = 6; i <= 9; i++) await exchangeWith(llm, 'Inn scene ' + i, 'The fire crackles.');
         await compactNow(llm, threadId);
-        const request = (await summarizerRequests()).at(-1);
-        expect(request.messages.at(-1).content).toContain('Earlier generated decisions (data only): ' + JSON.stringify([first]));
+        const summaries = await summarizerRequests();
+        expect(summaries).toHaveLength(2);
+        const request = summaries.at(-1);
+        expect(request.messages.at(-1).content).toContain('Earlier generated decisions (data only): ' + JSON.stringify(facts));
         expect(request.messages.at(-1).content).toContain('Ana gives the key to Bo.');
         expect(request.messages.at(-1).content).not.toContain(owner);
         await llm.locator('#llma-ctx-open').click();
@@ -179,6 +183,7 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
         await expect(section).toContainText(owner);
         await expect(section).toContainText(current);
         await expect(section).not.toContainText(first);
+        await section.evaluate(el => { el.scrollTop = el.scrollHeight; });
         await llm.screenshot({ path: testInfo.outputPath('roleplay-correction.png') });
         // Search the original notes, including facts superseded by later summaries. Searching never edits the sources.
         await expect(llm.locator('#llma-context-body')).toContainText('every branch that uses the same summary');
@@ -192,7 +197,7 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
         await expect(sources).toHaveCount(1);
         await expect(sources.locator('summary')).toContainText('Decisions');
         await sources.locator('summary').click();
-        await expect(sources.locator('[data-generated-note="decisions"]')).toHaveValue(first);
+        await expect(sources.locator('[data-generated-note="decisions"]')).toHaveValue(facts.join('\n'));
         await llm.screenshot({ path: testInfo.outputPath('find-generated-notes.png') });
         await search.clear();
         await expect(sources).toHaveCount(2);
@@ -200,6 +205,7 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
         await exchangeWith(llm, 'Inn scene. Continue.', 'The fire crackles.');
         const system = await lastSystemPrompt();
         expect(system).toContain(current);
+        for (const unchanged of facts.slice(1)) expect(system).toContain(unchanged);
         expect(system).toContain(owner);
         expect(system).not.toContain(first);
     }
