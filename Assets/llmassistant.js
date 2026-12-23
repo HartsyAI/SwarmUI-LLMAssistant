@@ -127,6 +127,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
     if (!assistant) return;
 
+    llmaInvalidateThreadNavigation();
     LLMAState.activeAssistantId = assistantId;
     LLMAState.activeThreadId    = null;
     llmaSessions.onThreadLoaded(null);
