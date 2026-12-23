@@ -2,6 +2,7 @@ using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
 using HartsyInference.Engine.Requests;
+using Newtonsoft.Json.Linq;
 using Xunit;
 using LocalSettings = Hartsy.Extensions.LLMAssistant.Backends.HartsyLocalLLMProvider.HartsyLocalLLMProviderSettings;
 
@@ -53,5 +54,27 @@ public class SamplingDefaultsTests
         TextRequest request = HartsyLocalLLMProvider.BuildRequestCore(input, [], null, "cpu", new LocalSettings());
 
         Assert.Equal(0.5, request.TopP);
+    }
+
+    [Fact]
+    public void RequestTopPIsValidatedAndOverridesTheConfiguredValue()
+    {
+        JObject settings = new() { ["topP"] = 0.9 };
+        foreach (JToken invalid in new JToken[] { new JValue(-0.1), new JValue(0.0), new JValue(1.1), new JValue("0.5"), JValue.CreateNull() })
+        {
+            double? topP = ChatEndpoints.ReadTopP(new JObject { ["topP"] = invalid });
+            Assert.Null(topP);
+            ExtendedLLMInput fallback = new();
+            ChatEndpoints.ApplyParameters(fallback, settings, -1, -1, topP: topP);
+            Assert.Equal(0.9, fallback.TopP);
+        }
+        foreach (double value in new[] { 0.05, 0.4, 1.0 })
+        {
+            double? topP = ChatEndpoints.ReadTopP(new JObject { ["topP"] = value });
+            ExtendedLLMInput input = new();
+            ChatEndpoints.ApplyParameters(input, settings, -1, -1, topP: topP);
+            Assert.Equal(value, input.TopP);
+        }
+        Assert.Null(ChatEndpoints.ReadTopP(new JObject()));
     }
 }

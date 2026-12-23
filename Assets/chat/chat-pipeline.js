@@ -314,6 +314,7 @@
 
         if (get('temperature') !== undefined) payload.temperature = get('temperature');
         if (get('maxTokens'))   payload.maxTokens = get('maxTokens');
+        if (typeof tp.topP === 'number' && Number.isFinite(tp.topP) && tp.topP > 0 && tp.topP <= 1) payload.topP = tp.topP;
         // Recurrent-block passes for a looped model (Dory): only this chat's own override is sent; the saved value is resolved
         // server-side (assistant parameters over the user's), then the backend default, so neither is shadowed from here.
         if (tp.loops > 0)       payload.loops = tp.loops;

@@ -32,7 +32,7 @@ public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledT
 public static class TurnSetupService
 {
     /// <summary>Builds the request for the next reply in <paramref name="thread"/>. <paramref name="rawInput"/> carries the caller's choices
-    /// (<c>model</c>, <c>instructionId</c>, <c>forceToolId</c>, <c>temperature</c>, <c>maxTokens</c>, <c>seed</c>, <c>loops</c>, <c>enableThinking</c>,
+    /// (<c>model</c>, <c>instructionId</c>, <c>forceToolId</c>, <c>temperature</c>, <c>topP</c>, <c>maxTokens</c>, <c>seed</c>, <c>loops</c>, <c>enableThinking</c>,
     /// <c>maxContextMessages</c>), all optional. <paramref name="notify"/> receives the progress frames of a summary made first (null: none are sent).
     /// Returns null when <paramref name="ct"/> was cancelled during setup. With <paramref name="dryRun"/> nothing is changed and no model is called: a conversation that is due to be
     /// summarized is not (the result says it would be), so the request is built exactly as it would be, from the chat as it is.
@@ -174,7 +174,7 @@ public static class TurnSetupService
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
-        ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops);
+        ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);
     }
