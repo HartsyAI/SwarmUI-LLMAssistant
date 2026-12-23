@@ -61,6 +61,30 @@ test('task state controls drive ordered silent actions and the daily limit also 
     expect(await mockRequests()).toHaveLength(0);
 });
 
+test('history explains start and finish events for one run', async ({ llm }, testInfo) => {
+    await setScenarios([{ match: 'runtime-test', rounds: [{ delayMs: 10000, text: 'Finished once.' }] }]);
+    let id = await save(llm, { mode: 'persistent', policy: { maxRuns: 1 } });
+    await run(llm, id);
+    await llm.locator('#llma-tasks-btn').click();
+    let row = llm.locator('[data-schedule-id="' + id + '"]');
+    await expect(row.locator('summary')).toContainText('running');
+    await row.locator('summary').click();
+    await expect(row.locator('.llma-task-history')).toContainText('A run can have several history entries.');
+    await expect(row.locator('.llma-task-history')).toContainText('Started');
+    await llm.screenshot({ path: testInfo.outputPath('history-started.png') });
+    let finished = await done(llm, id);
+    expect(finished.enabled).toBe(false);
+    expect(finished.history.map((entry: any) => entry.status)).toEqual(['done', 'running']);
+    await llm.locator('#llma-task-refresh').click();
+    row = llm.locator('[data-schedule-id="' + id + '"]');
+    await expect(row.locator('summary')).toContainText('Run limit reached');
+    await row.locator('summary').click();
+    await expect(row.locator('.llma-task-history')).toContainText('Started');
+    await expect(row.locator('.llma-task-history')).toContainText('done');
+    await expect(row.locator('.llma-task-history')).toContainText('Run limit reached');
+    await llm.screenshot({ path: testInfo.outputPath('history-finished.png') });
+});
+
 test('a task completion event reaches only the task subscribed to that source', async ({ llm }) => {
     let parent = await save(llm, { branches: [{ actions: [{ kind: 'set', key: 'finished', value: true }] }] });
     let child = await save(llm, {
