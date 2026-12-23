@@ -263,10 +263,11 @@ export async function startStack({ isolated = false } = {}) {
         return child;
     };
     swarm = launchSwarm();
-    let restart = async () => {
+    let restart = async (whileStopped = null) => {
         let exited = swarm.exitCode !== null || swarm.signalCode !== null ? Promise.resolve() : new Promise(resolve => swarm.once('exit', resolve));
         killTree(swarm);
         await exited;
+        if (whileStopped) await whileStopped();
         let offset = fs.statSync(swarmLogPath).size;
         swarm = launchSwarm();
         if (isolated) await waitForLog(swarmLogPath, 'is now running.', offset, 'SwarmUI restart', swarm);
