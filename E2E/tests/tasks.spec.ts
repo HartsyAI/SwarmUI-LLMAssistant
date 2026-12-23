@@ -1,5 +1,28 @@
 import { test, expect, api, mockRequests } from './fixtures';
 
+test('task setup explains both opt-ins and leaves activation under user control', async ({ llm }, testInfo) => {
+    await llm.locator('#llma-tasks-btn').click();
+    const hint = llm.locator('#llma-task-chat-settings p');
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText('model that supports tools');
+    await expect(hint).toContainText('Create a task (task_create) in Settings → Tools');
+    await expect(hint).toContainText('Settings → Assistants');
+    await expect(hint).toContainText('Enabled Tools and save your assistant');
+    await expect(hint).toContainText('wrench in chat is crossed out, click it to enable tool calling');
+    await hint.click();
+    await expect(llm.locator('#llma-task-auto')).not.toBeChecked();
+    expect((await api(llm, 'LLMAssistantGetTools')).tools.find((t: any) => t.id === 'task_create').enabled).toBe(false);
+    expect((await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant.enabledToolIds).not.toContain('task_create');
+    await llm.locator('#llma-task-browser').screenshot({ path: testInfo.outputPath('task-chat-setup.png') });
+
+    // Simulate the client permission view of a user who can schedule manually but cannot use chat tools.
+    await llm.evaluate(() => (window as any).permissions.updateFrom(['llm_schedules']));
+    await llm.locator('#llma-task-refresh').click();
+    await expect(hint).toBeHidden();
+    await expect(llm.locator('#llma-task-auto')).toBeHidden();
+    await expect(llm.locator('#llma-schedules-add')).toBeVisible();
+});
+
 test('a task store error is shown and disables task changes', async ({ llm }) => {
     await llm.route('**/API/LLMAssistantGetSchedules', async route => {
         let body = route.request().postDataJSON();
@@ -14,6 +37,7 @@ test('a task store error is shown and disables task changes', async ({ llm }) =>
     await expect(llm.locator('#llma-schedules-list')).toContainText('Your saved task list is invalid');
     await expect(llm.locator('#llma-schedules-list')).toContainText('restore the task data from a backup');
     await expect(llm.locator('#llma-task-controls')).toBeHidden();
+    await expect(llm.locator('#llma-task-chat-settings')).toBeHidden();
     await llm.unroute('**/API/LLMAssistantGetSchedules');
 });
 

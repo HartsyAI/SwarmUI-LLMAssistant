@@ -151,7 +151,7 @@ class LLMASchedulesSettings {
         }
         let allowed = !!reply?.success;
         document.getElementById('llma-task-controls').hidden = !allowed;
-        document.getElementById('llma-task-auto-label').hidden = !allowed || !permissions.hasPermission('llm_tool_schedules');
+        document.getElementById('llma-task-chat-settings').hidden = !allowed || !permissions.hasPermission('llm_tool_schedules');
         if (!allowed) {
             document.getElementById('llma-task-paused').hidden = true;
             if (list) {
