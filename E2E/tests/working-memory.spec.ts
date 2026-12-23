@@ -216,8 +216,10 @@ test('roleplay corrections retire only shown generated decisions and keep the ow
 
 test('an owner goal takes precedence over an active generated goal and clearing it restores the generated goal', async ({ llm }, testInfo) => {
     await setWindow(llm, 16000);
+    const decisions = ['Oldest detail', ...Array.from({ length: 18 }, (_, i) => `Detail ${i + 1}`), 'Keep the hatch closed'];
+    const summary = 'The scene continues.\n\nWORKING_MEMORY: ' + JSON.stringify({ goal: 'Generated goal A', decisions });
     await setScenarios([
-        { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'The scene continues.\n\nWORKING_MEMORY: {"goal":"Generated goal A","decisions":["Keep the hatch closed"]}' }] },
+        { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: summary }] },
         { match: 'goal test step', rounds: [{ text: 'The scene goes on.' }] },
         { match: 'check the owner goal', rounds: [{ text: 'Continued.' }] },
     ]);
@@ -227,11 +229,16 @@ test('an owner goal takes precedence over an active generated goal and clearing 
     await llm.locator('#llma-ctx-open').click();
     await llm.locator('[data-ctx-tab="memory"]').click();
     await expect(llm.locator('.llma-mem-section')).toContainText('Goal: Generated goal A');
+    await expect(llm.locator('.llma-mem-section')).toContainText('Oldest detail');
     await llm.locator('[data-note="goal"]').fill('Owner goal B');
+    await llm.locator('[data-note="decisions"]').fill('Owner chose Beta');
     await llm.getByRole('button', { name: 'Save memory', exact: true }).click();
     await expect(llm.locator('.llma-mem-section')).toContainText('Goal: Owner goal B');
     await expect(llm.locator('.llma-mem-section')).not.toContainText('Goal: Generated goal A');
+    await expect(llm.locator('.llma-mem-section')).toContainText('Owner chose Beta');
+    await expect(llm.locator('.llma-mem-section')).not.toContainText('Oldest detail');
     await expect(llm.locator('.llma-mem-section')).toContainText('Keep the hatch closed');
+    await llm.locator('.llma-mem-section').scrollIntoViewIfNeeded();
     await llm.screenshot({ path: testInfo.outputPath('owner-goal-preview.png') });
     await llm.locator('.llma-context-overlay .llma-modal-close').click();
     await exchangeWith(llm, 'check the owner goal', 'Continued.');
@@ -240,11 +247,16 @@ test('an owner goal takes precedence over an active generated goal and clearing 
     let system = String(request.messages.find((m: any) => m.role === 'system').content);
     expect(system).toContain('Goal: Owner goal B');
     expect(system).not.toContain('Goal: Generated goal A');
+    expect(system).toContain('Owner chose Beta');
+    expect(system).not.toContain('Oldest detail');
+    for (const detail of decisions.slice(1)) expect(system).toContain(detail);
     await llm.locator('#llma-ctx-open').click();
     await llm.locator('[data-ctx-tab="memory"]').click();
     await llm.locator('[data-note="goal"]').fill('');
+    await llm.locator('[data-note="decisions"]').fill('');
     await llm.getByRole('button', { name: 'Save memory', exact: true }).click();
     await expect(llm.locator('.llma-mem-section')).toContainText('Goal: Generated goal A');
+    await expect(llm.locator('.llma-mem-section')).toContainText('Oldest detail');
 });
 
 test('working memory is sent with every reply and survives two compactions, with the checker asking for the open task once', async ({ llm }) => {

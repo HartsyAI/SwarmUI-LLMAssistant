@@ -18,16 +18,22 @@ public static class WorkingMemoryService
 
     /// <summary>The memory the model is given: the stored notes, then the summarizer's updates that still apply to the chat's active path, oldest first.
     /// An update applies while the messages its summary covers are still the start of the active path (the check <see cref="CompactionPlanner.FindActive"/>
-    /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too. A nonempty stored goal is the owner's and takes priority;
-    /// without one, the newest applicable generated goal remains in effect.</summary>
+    /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too. Stored entries take priority.
+    /// The latest generated goal fills a blank goal, and the newest distinct generated items fill the remaining list slots.</summary>
     public static JObject Get(JObject thread)
     {
-        JObject stored = Stored(thread);
-        string ownerGoal = stored.Value<string>("goal") ?? "";
-        JObject memory = WorkingMemory.Merge(stored, Generated(thread));
-        if (!string.IsNullOrEmpty(ownerGoal))
+        JObject memory = Stored(thread);
+        JObject generated = Generated(thread);
+        if (string.IsNullOrEmpty(memory.Value<string>("goal")))
         {
-            memory["goal"] = ownerGoal;
+            memory["goal"] = generated["goal"];
+        }
+        foreach (string key in WorkingMemory.ListKeys)
+        {
+            string[] stored = memory[key].Values<string>().ToArray();
+            IEnumerable<string> additions = generated[key].Values<string>().Except(stored, StringComparer.OrdinalIgnoreCase)
+                .TakeLast(WorkingMemory.MaxItems - stored.Length);
+            memory[key] = new JArray(stored.Concat(additions));
         }
         return memory;
     }
