@@ -219,6 +219,8 @@ public static class ContextEndpoints
             {
                 JObject copy = (JObject)record.DeepClone();
                 copy["active"] = active is not null && copy["id"]?.ToString() == active.Id;
+                int memoryIndex = CompactionPlanner.IndexOf(path, copy.Value<string>("upToMessageId"));
+                copy["memoryActive"] = memoryIndex >= 0 && CompactionPlanner.Fingerprint(path.Take(memoryIndex + 1)) == copy.Value<string>("coverHash");
                 records.Add(copy);
             }
         }
@@ -253,6 +255,21 @@ public static class ContextEndpoints
         if (string.IsNullOrEmpty(threadId) || string.IsNullOrEmpty(compactionId))
         {
             return Fail("threadId and compactionId are required.");
+        }
+        if (rawInput["workingMemoryUpdate"] is JToken)
+        {
+            if (rawInput["workingMemoryUpdate"] is not JObject update || rawInput["expectedWorkingMemoryUpdate"] is not JObject expected || rawInput["summary"] is not null)
+            {
+                return Fail("Supply the generated notes and the version you opened, without a summary edit.");
+            }
+            string problem = null;
+            JObject updated = ThreadStorageService.Mutate(session.User, threadId, t =>
+            {
+                problem = WorkingMemoryService.SetGeneratedUpdate(t, compactionId, expected, update);
+                return problem is null;
+            });
+            return updated is null ? Fail($"Chat '{threadId}' not found.") : problem is not null ? Fail(problem)
+                : new JObject { ["success"] = true, ["compactionId"] = compactionId };
         }
         if (string.IsNullOrWhiteSpace(summary))
         {

@@ -72,4 +72,24 @@ public class WorkingMemoryDerivedTests
         thread["activeLeafId"] = "m4";
         Assert.Equal("", WorkingMemoryService.Get(thread)["goal"]?.ToString());
     }
+
+    [Fact]
+    public void GeneratedCorrectionsRejectStaleEditsAndStayScopedToTheirBranch()
+    {
+        JObject thread = Thread(12);
+        thread[WorkingMemory.Key] = WorkingMemory.Normalize(new JObject { ["preferences"] = new JArray("owner note") });
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        JObject old = new() { ["decisions"] = new JArray("lantern is red", "lantern is blue") };
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 7, old).ToJson());
+        JObject corrected = new() { ["decisions"] = new JArray("lantern is blue") };
+        Assert.Null(WorkingMemoryService.SetGeneratedUpdate(thread, "c1", old, corrected));
+        Assert.Equal(new[] { "lantern is blue" }, WorkingMemoryService.Get(thread)["decisions"]!.Values<string>());
+        Assert.Equal("owner note", WorkingMemoryService.Stored(thread)["preferences"]![0]!.ToString());
+        Assert.Contains("changed", WorkingMemoryService.SetGeneratedUpdate(thread, "c1", old, corrected));
+        JObject saved = (JObject)thread["compactions"]![0]!["workingMemoryUpdate"]!.DeepClone();
+        thread["activeLeafId"] = "m4";
+        Assert.Contains("no longer apply", WorkingMemoryService.SetGeneratedUpdate(thread, "c1", saved, corrected));
+        Assert.Empty(WorkingMemoryService.Get(thread)["decisions"]!);
+        Assert.True(JToken.DeepEquals(saved, thread["compactions"]![0]!["workingMemoryUpdate"]));
+    }
 }

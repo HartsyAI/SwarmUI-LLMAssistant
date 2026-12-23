@@ -97,6 +97,40 @@ function scripted(extra: any[] = []) {
     ];
 }
 
+test('generated roleplay notes can be corrected at their source and reach the next prompt', async ({ llm }, testInfo) => {
+    await setWindow(llm, 16000);
+    await setScenarios([
+        { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'The scene continues.\n\nWORKING_MEMORY: {"decisions":["The lantern is red.","The lantern is blue."]}' }] },
+        { regex: 'scene step', rounds: [{ text: 'The scene goes on.' }] },
+        { match: 'continue the scene', rounds: [{ text: 'The lantern shines.' }] },
+    ]);
+    for (let i = 0; i < 6; i++) await exchangeWith(llm, `scene step ${i}`, 'The scene goes on.');
+    let threadId = await chatId(llm);
+    await compactNow(llm, threadId);
+    let before = await api(llm, 'LLMAssistantGetCompactions', { threadId });
+    let record = before.compactions.find((c: any) => c.memoryActive && c.workingMemoryUpdate?.decisions?.includes('The lantern is red.'));
+    expect(record).toBeTruthy();
+    await llm.locator('#llma-ctx-open').click();
+    await llm.locator('[data-ctx-tab="memory"]').click();
+    let editor = llm.locator('.llma-generated-memory').filter({ hasText: 'Generated notes from summary' }).first();
+    await editor.locator('summary').click();
+    await expect(editor.locator('[data-generated-note="decisions"]')).toHaveValue('The lantern is red.\nThe lantern is blue.');
+    await editor.locator('[data-generated-note="decisions"]').fill('The lantern is blue.');
+    await llm.screenshot({ path: testInfo.outputPath('generated-memory-correction.png') });
+    await editor.getByRole('button', { name: 'Save generated notes' }).click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetCompactions', { threadId })).compactions.find((c: any) => c.id === record.id).workingMemoryUpdate.decisions).toEqual(['The lantern is blue.']);
+    let stale = await api(llm, 'LLMAssistantUpdateCompaction', { threadId, compactionId: record.id, workingMemoryUpdate: { decisions: ['stale'] }, expectedWorkingMemoryUpdate: record.workingMemoryUpdate });
+    expect(stale.success).toBe(false);
+    expect(stale.error).toContain('changed');
+    await llm.locator('.llma-context-overlay .llma-modal-close').click();
+    await exchangeWith(llm, 'continue the scene', 'The lantern shines.');
+    let requests = await mockRequests();
+    let turn = requests.findLast((r: any) => r.messages?.some((m: any) => m.role === 'user' && m.content === 'continue the scene'));
+    let system = String(turn.messages.find((m: any) => m.role === 'system').content);
+    expect(system).toContain('The lantern is blue.');
+    expect(system).not.toContain('The lantern is red.');
+});
+
 test('working memory is sent with every reply and survives two compactions, with the checker asking for the open task once', async ({ llm }) => {
     await setWindow(llm, 16000);
     await enableCodeTools(llm);
