@@ -157,4 +157,21 @@ public class WorkingMemoryDerivedTests
         Assert.Empty(WorkingMemoryService.Get(thread)["decisions"]!);
         Assert.True(JToken.DeepEquals(saved, thread["compactions"]![0]!["workingMemoryUpdate"]));
     }
+
+    [Fact]
+    public void OwnersGoalOverridesActiveGeneratedGoal_AndBlankFallsBack()
+    {
+        JObject thread = Thread(12);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 7,
+            new JObject { ["goal"] = "generated goal", ["decisions"] = new JArray("generated decision") }).ToJson());
+        thread[WorkingMemory.Key] = WorkingMemory.Normalize(new JObject { ["goal"] = "owner goal", ["decisions"] = new JArray("owner decision") });
+        JObject effective = WorkingMemoryService.Get(thread);
+        Assert.Equal("owner goal", effective["goal"]!.ToString());
+        Assert.Equal(new[] { "owner decision", "generated decision" }, effective["decisions"]!.Values<string>());
+        thread[WorkingMemory.Key]!["goal"] = "";
+        Assert.Equal("generated goal", WorkingMemoryService.Get(thread)["goal"]!.ToString());
+        thread["activeLeafId"] = "m4";
+        Assert.Equal("", WorkingMemoryService.Get(thread)["goal"]!.ToString());
+    }
 }
