@@ -1082,6 +1082,7 @@ function llmaShowWelcome() {
     if (chat)    chat.style.display    = 'none';
     llmaPlaceModelPicker();
     LLMAState.activeThreadId = null;
+    llmaSessions.onThreadLoaded(null);
     LLMAState.activeThreadAssistantId = null;
     LLMAState.messages = [];
     llmaChatDocuments.renderPending();

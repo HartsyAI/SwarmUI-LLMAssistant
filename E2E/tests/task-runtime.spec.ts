@@ -1,4 +1,4 @@
-import { test, expect, api, lastAssistant, mockRequests, send, setScenarios } from './fixtures';
+import { test, expect, api, lastAssistant, mockRequests, reopen, send, setScenarios } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Exercise the authenticated browser session against a real scheduler and the scripted model.
@@ -264,4 +264,52 @@ test('message events dispatch a rule without sending paused messages to the task
     await send(llm, 'ping while active');
     await expect(lastAssistant(llm)).toContainText('ping while active');
     expect((await done(llm, id)).state).toEqual({ seen: 1 });
+});
+
+test('switching assistants and New Chat both leave a completed run and its controls behind', async ({ llm }, testInfo) => {
+    let assistant = { id: 'e2e-session-switch', name: 'Nell', enabledToolIds: [] };
+    expect((await api(llm, 'LLMAssistantSaveAssistant', { assistant, scope: 'personal' })).success).toBe(true);
+    try {
+        await reopen(llm);
+        await setScenarios([
+            { match: 'runtime-test', rounds: [{ text: 'Finished the check.' }] },
+            { match: 'new conversation', rounds: [{ text: 'Fresh start.' }] }
+        ]);
+        let id = await save(llm, { mode: 'independent' });
+        await run(llm, id);
+        let finished = await done(llm, id);
+        let banner = llm.locator('#llma-session-banner');
+        let openRun = async () => {
+            await llm.locator('#llma-tasks-btn').click();
+            let history = llm.locator('[data-schedule-id="' + id + '"] .llma-task-history');
+            await history.locator('summary').click();
+            await history.getByRole('button', { name: 'Open' }).first().click();
+            await expect(banner).toContainText('Done');
+            await expect(banner.getByRole('button', { name: 'Archive' })).toBeVisible();
+            await expect(lastAssistant(llm)).toContainText('Finished the check.');
+        };
+        await openRun();
+        let switchAssistant = llm.locator('#llma-panel-inner [data-action="switch"]');
+        if (!await switchAssistant.isVisible()) {
+            await llm.locator('#llma-asst-toggle').click();
+        }
+        await switchAssistant.click();
+        await expect(banner).toHaveCount(0);
+        await llm.locator('.llma-asst-card[data-assistant-id="e2e-session-switch"]').click();
+        await expect(llm.locator('#llma-thread-title')).toContainText('Nell');
+        await expect(banner).toHaveCount(0);
+        await llm.screenshot({ path: testInfo.outputPath('fresh-assistant.png') });
+        await send(llm, 'new conversation');
+        await expect(lastAssistant(llm)).toContainText('Fresh start.');
+        await expect(banner).toHaveCount(0);
+        await openRun();
+        await llm.locator('#llma-new-thread-btn').click();
+        await expect(banner).toHaveCount(0);
+        await openRun();
+        expect((await thread(llm, finished.lastThreadId)).sessionStatus).toBe('done');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSetActiveAssistant', { assistantId: 'default' });
+        await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: assistant.id, scope: 'personal' });
+    }
 });
