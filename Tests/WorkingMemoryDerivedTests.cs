@@ -1,3 +1,4 @@
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Compaction;
 using Hartsy.Extensions.LLMAssistant.Services.Context;
@@ -29,6 +30,70 @@ public class WorkingMemoryDerivedTests
     private static CompactionRecord RecordWithUpdate(List<JObject> path, int anchorIndex, JObject update)
         => new("c1", path[anchorIndex]["id"]!.ToString(), CompactionPlanner.Fingerprint(path.Take(anchorIndex + 1)), "summary", anchorIndex + 1, 0, "m", "",
             WorkingMemoryUpdate: update);
+
+    [Fact]
+    public void CorrectedSceneDoesNotRepeatSupersededGeneratedDecisionsOnThisBranch()
+    {
+        JObject thread = Thread(12);
+        JObject owner = WorkingMemory.WithPin(new JObject { ["decisions"] = new JArray("Owner canon") }, "m1", "user", "Pinned fact", true);
+        thread[WorkingMemory.Key] = owner.DeepClone();
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        JObject first = new() { ["decisions"] = new JArray("Ana holds the key", "The door is locked") };
+        JObject correction = new()
+        {
+            ["decisions"] = new JArray("Bo holds the key"),
+            ["supersededDecisions"] = new JArray("Ana holds the key", "Owner canon", "Pinned fact"),
+        };
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 3, first).ToJson(),
+            (RecordWithUpdate(path, 7, correction) with { Id = "c2", Summary = "Ana handed the key to Bo." }).ToJson());
+
+        string section = WorkingMemory.Render(WorkingMemoryService.Get(thread), [], []);
+        Assert.DoesNotContain("Ana holds the key", section);
+        Assert.Contains("Bo holds the key", section);
+        Assert.Contains("The door is locked", section);
+        Assert.Contains("Owner canon", section);
+        Assert.Contains("Pinned fact", section);
+        Assert.True(JToken.DeepEquals(owner, WorkingMemoryService.Stored(thread)));
+        JObject edited = new() { ["decisions"] = new JArray("Bo has the key") };
+        Assert.Null(WorkingMemoryService.SetGeneratedUpdate(thread, "c2", correction, edited));
+        Assert.DoesNotContain("Ana holds the key", WorkingMemoryService.Get(thread)["decisions"]!.Values<string>());
+        thread["activeLeafId"] = "m5";
+        string before = WorkingMemory.Render(WorkingMemoryService.Get(thread), [], []);
+        Assert.Contains("Ana holds the key", before);
+        Assert.DoesNotContain("Bo holds the key", before);
+    }
+
+    [Fact]
+    public void OnlyExactShownDecisionsCanBeRetiredAcrossSummaryChunks()
+    {
+        JObject initial = new() { ["decisions"] = new JArray("Unshown", "A", "B", "C", "Ana holds the key") };
+        ExtendedLLMInput input = ExtendedLLMInput.Create("Ana gives the key to Bo.", CompactionPlanner.SummaryPrompt(true));
+        (ExtendedLLMInput augmented, string[] offered) = CompactionService.WithEarlierDecisions(input, initial, ModelContextProfile.Defaults, 0.25);
+        Assert.Contains("supersededDecisions", augmented.SystemPrompt);
+        Assert.EndsWith(input.UserMessage, augmented.UserMessage);
+        Assert.DoesNotContain("Unshown", augmented.UserMessage);
+        Assert.Equal(new[] { "A", "B", "C", "Ana holds the key" }, offered);
+        JObject first = JObject.Parse("{decisions:['Bo holds the key'],supersededDecisions:['Ana holds the key','Unshown','a',42]}");
+        JObject second = JObject.Parse("{decisions:['Key lost'],supersededDecisions:['Bo holds the key']}");
+        JObject combined = WorkingMemory.MergeGenerated(null, first, offered);
+        combined = WorkingMemory.MergeGenerated(combined, second, ["Bo holds the key"]);
+        JObject replay = WorkingMemory.MergeGenerated(initial, combined, initial["decisions"]!.Values<string>().ToArray());
+        Assert.Equal(new[] { "Unshown", "A", "B", "C", "Key lost" }, replay["decisions"]!.Values<string>());
+    }
+
+    [Fact]
+    public void OptionalCorrectionsNeverCrowdOutTheTranscriptOrApplyWhenNoNotesWereShown()
+    {
+        JObject generated = new() { ["decisions"] = new JArray("Keep this") };
+        ExtendedLLMInput input = ExtendedLLMInput.Create("Transcript", "Summary prompt");
+        ModelContextProfile tiny = ModelContextProfile.Defaults with { ContextWindow = 1550 };
+        (ExtendedLLMInput original, string[] shown) = CompactionService.WithEarlierDecisions(input, generated, tiny, 1);
+        Assert.Same(input, original);
+        Assert.Empty(shown);
+        Assert.Same(input, CompactionService.WithEarlierDecisions(input, null, ModelContextProfile.Defaults, 1).Input);
+        JObject update = new() { ["supersededDecisions"] = new JArray("Keep this") };
+        Assert.True(JToken.DeepEquals(WorkingMemory.Normalize(generated), WorkingMemory.MergeGenerated(generated, update, shown)));
+    }
 
     [Fact]
     public void AnUpdateAppliesWhileItsSummaryStillApplies()
