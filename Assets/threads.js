@@ -115,27 +115,43 @@ async function llmaSetActiveLeaf(leafId, opts = {}) {
     if (!LLMAState.activeThreadId || !leafId) return;
     // Every way of changing the branch comes through here (pager, sidebar, search result, Show later messages, Keep this one).
     if (llmaActions.refuseIfBusy('Stop generation before switching branches')) return;
+    const threadId = LLMAState.activeThreadId;
+    // The same leaf can be selected again before the first request finishes.
+    const navigationVersion = ++llmaThreadNavigationVersion;
+    const stillSelected = () => navigationVersion == llmaThreadNavigationVersion
+        && LLMAState.activeThreadId === threadId && LLMAState.activeLeafId === leafId;
     LLMAState.activeLeafId = leafId;
     LLMAState.messages = llmaComputeActivePath(LLMAState.allNodes, leafId);
     llmaRenderMessageHistory(LLMAState.messages);
     llmaUpdateContextBar();
     try {
-        const res = await llmaRequest('LLMAssistantSetActiveLeaf', { threadId: LLMAState.activeThreadId, messageId: leafId });
+        const res = await llmaRequest('LLMAssistantSetActiveLeaf', { threadId, messageId: leafId });
+        if (!stillSelected()) {
+            return;
+        }
         if (res?.success && res.thread) {
             const t = typeof res.thread === 'string' ? JSON.parse(res.thread) : res.thread;
             llmaIngestThread(t);
         } else if (res && res.success === false) {
             llmaShowToast(res.error || 'Failed to switch branch', 'error');
-            await llmaReloadActiveThread();
+            await llmaReloadActiveThread(stillSelected);
+            return;
         }
     } catch {
-        llmaShowToast('Failed to switch branch', 'error');
-        await llmaReloadActiveThread();
+        if (stillSelected()) {
+            llmaShowToast('Failed to switch branch', 'error');
+            await llmaReloadActiveThread(stillSelected);
+        }
         return;
     }
     if (opts.focusInput) {
-        setTimeout(() => document.getElementById('llma-input')?.focus(), 50);
+        setTimeout(() => {
+            if (stillSelected()) {
+                document.getElementById('llma-input')?.focus();
+            }
+        }, 50);
     }
+    return true;
 }
 
 // Switch the active branch at a divergence point: pick the prev/next sibling of `node`, descend to its
@@ -165,8 +181,9 @@ async function llmaForkFromMessage(msgId) {
     const node = llmaActions.node(msgId);
     if (!node) return;
     // A reply that was never saved is not a place to branch from: the message before it is.
-    await llmaSetActiveLeaf(node.unsaved ? node.parentId : msgId, { focusInput: true });
-    llmaShowToast('Your next message starts a new branch from here', 'info');
+    if (await llmaSetActiveLeaf(node.unsaved ? node.parentId : msgId, { focusInput: true })) {
+        llmaShowToast('Your next message starts a new branch from here', 'info');
+    }
 }
 
 // -- Load / Fetch --
@@ -1023,6 +1040,8 @@ async function llmaSaveActiveThread() {
     if (!LLMAState.activeThreadId) return;
     const meta = LLMAState.threads.find(t => t.id === LLMAState.activeThreadId);
     if (!meta) return;
+    const navigationVersion = llmaThreadNavigationVersion;
+    const previousTitle = meta.title;
     let saved = null;
     try {
         const result = await llmaRequest('LLMAssistantGetThread', { threadId: LLMAState.activeThreadId });
@@ -1033,21 +1052,30 @@ async function llmaSaveActiveThread() {
         return;
     }
     if (!saved) return;
+    const stillActive = saved.id === LLMAState.activeThreadId;
+    // A reopened chat or different branch can already have a newer copy.
+    if (stillActive && navigationVersion != llmaThreadNavigationVersion) {
+        return;
+    }
     // A report from a session that finished was put in this chat just before the message that was sent: show it (and the branch it sits on).
-    if (Array.isArray(saved.messages) && saved.messages.some(m => m.kind == 'session_report' && !(LLMAState.allNodes || []).some(n => n.id == m.id))) {
+    if (stillActive && Array.isArray(saved.messages) && saved.messages.some(m => m.kind == 'session_report' && !(LLMAState.allNodes || []).some(n => n.id == m.id))) {
         llmaReloadActiveThread();
     }
     // Trust the server's view of the thread.
-    if (!LLMAState.isGenerating && saved.id == LLMAState.activeThreadId) {
+    if (stillActive && !LLMAState.isGenerating) {
         llmaSessions.adoptStatus(saved);
         llmaAdoptServerTree(saved);
     }
-    meta.title        = saved.title || meta.title;
+    if (meta.title === previousTitle) {
+        meta.title = saved.title || meta.title;
+    }
     meta.updatedAt    = saved.updatedAt || meta.updatedAt;
     meta.messageCount = Array.isArray(saved.messages) ? saved.messages.length : meta.messageCount;
 
     const titleEl = document.getElementById('llma-thread-title');
-    if (titleEl) titleEl.textContent = meta.title;
+    if (stillActive && titleEl) {
+        titleEl.textContent = meta.title;
+    }
     llmaRenderThreadList(LLMAState.threads);
     // What was just said may now be found by the search that is on.
     llmaLibrary.refresh();
