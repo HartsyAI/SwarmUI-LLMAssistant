@@ -238,7 +238,7 @@ public static class ToolTurnRunner
                     case TextChunkKind.NativeToolCall when chunk.ToolCall is { } call:
                         roundCallIds.Add(call.Id);
                         toolEvents.Add(new JObject { ["id"] = call.Id, ["name"] = call.Name, ["arguments"] = LLMMessageMapping.ArgumentsOrRaw(new JValue(call.Arguments)), ["result"] = null });
-                        await sink.ToolCall(new JObject { ["id"] = call.Id, ["name"] = call.Name, ["arguments"] = LLMMessageMapping.ArgumentsObject(new JValue(call.Arguments)) });
+                        await sink.ToolCall(new JObject { ["id"] = call.Id, ["name"] = call.Name, ["arguments"] = LLMMessageMapping.ArgumentsOrRaw(new JValue(call.Arguments)) });
                         break;
                     case TextChunkKind.ToolResult when chunk.ToolCall is { } done:
                         JObject result = ParseObject(chunk.Text);
@@ -492,8 +492,63 @@ public static class ToolTurnRunner
             sending(input.SentChars(appended));
             ExtendedLLMInput next = input.CloneForRound(appended, request.ForceToolId);
             budget?.Reserve(next);
-            return provider.StreamAsync(next, token);
+            return SuppressLengthStoppedCalls(provider.StreamAsync(next, token), token);
         };
+    }
+
+    /// <summary>Do not dispatch a call from a round the provider reports as cut short. The engine dispatches completed calls after
+    /// the stream ends, so hold unresolved calls until the round's stop is known. Relayed tool results belong to calls a provider
+    /// already ran: flush their calls before forwarding those results rather than pretending they did not run.</summary>
+    internal static async IAsyncEnumerable<TextChunk> SuppressLengthStoppedCalls(IAsyncEnumerable<TextChunk> chunks,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancel = default)
+    {
+        List<TextChunk> pending = [];
+        bool stopped = false;
+        await foreach (TextChunk chunk in chunks.WithCancellation(cancel))
+        {
+            if (chunk.Kind == TextChunkKind.NativeToolCall)
+            {
+                pending.Add(chunk);
+                continue;
+            }
+            if (chunk.Kind == TextChunkKind.ToolResult)
+            {
+                // A provider may relay one result while another call is still open. Only release the call
+                // for that result: releasing the others here could let a later Length stop dispatch them.
+                int matched = pending.FindIndex(call => chunk.ToolCallIndex is int index && call.ToolCallIndex == index);
+                if (matched < 0 && chunk.ToolCall is { } resultCall)
+                {
+                    matched = pending.FindIndex(call => (call.ToolCall?.Id ?? "") == (resultCall.Id ?? ""));
+                }
+                if (matched >= 0)
+                {
+                    TextChunk call = pending[matched];
+                    pending.RemoveAt(matched);
+                    yield return call;
+                }
+            }
+            if (chunk.Kind == TextChunkKind.StopReason)
+            {
+                stopped = true;
+                if (chunk.Stop != StopReason.Length)
+                {
+                    foreach (TextChunk call in pending)
+                    {
+                        yield return call;
+                    }
+                }
+                pending.Clear();
+            }
+            yield return chunk;
+        }
+        // Some providers signal completion by ending the stream without a stop reason.
+        if (!stopped)
+        {
+            foreach (TextChunk call in pending)
+            {
+                yield return call;
+            }
+        }
     }
 
     /// <summary>Carries each round's reasoning into the assistant turn that round made, as a think block, so the next round sees it.</summary>
