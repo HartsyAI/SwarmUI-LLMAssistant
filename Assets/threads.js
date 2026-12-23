@@ -109,6 +109,46 @@ function llmaDescendToLeaf(nodeId) {
     return cur;
 }
 
+// Keep each chat's branch writes in intent order. A dependent action leases the chat until its
+// preparation/operation has reached the server; this also keeps a later branch click from passing it.
+const llmaLeafCoordinator = {
+    writes: new Map(),
+    users: new Map(),
+    unconfirmed: new Set(),
+    blocked(id) { return !!id && (this.writes.has(id) || this.unconfirmed.has(id)); },
+    refuse(id) {
+        if (!id || (!this.blocked(id) && !this.users.has(id))) return false;
+        this.notify(id);
+        return true;
+    },
+    notify(id) {
+        llmaShowToast(this.users.has(id) ? translate('Wait for the current chat action to finish, then try again.') : this.unconfirmed.has(id) && !this.writes.has(id)
+            ? translate('Could not confirm the branch. Select a branch or reopen this chat.')
+            : translate('Wait for the branch change to finish, then try again.'), 'info');
+    },
+    acquire(id) {
+        if (!id) return () => {};
+        if (this.refuse(id)) return null;
+        let done;
+        const held = new Promise(resolve => { done = resolve; });
+        this.users.set(id, held);
+        return () => { if (this.users.get(id) == held) this.users.delete(id); done(); };
+    },
+    enqueue(id, operation) {
+        const previous = this.writes.get(id) || Promise.resolve();
+        const write = previous.catch(() => {}).then(() => operation(() => this.writes.get(id) == write));
+        this.writes.set(id, write);
+        const clear = () => { if (this.writes.get(id) == write) this.writes.delete(id); };
+        write.then(clear, clear);
+        return write;
+    },
+    async settled(id) {
+        while (this.writes.has(id) || this.users.has(id)) {
+            await (this.writes.get(id) || this.users.get(id)).catch(() => {});
+        }
+    },
+};
+
 // Move the thread's active leaf (Fork + branch switcher): optimistically re-render the new path, then
 // persist server-side and adopt the authoritative thread.
 async function llmaSetActiveLeaf(leafId, opts = {}) {
@@ -116,6 +156,7 @@ async function llmaSetActiveLeaf(leafId, opts = {}) {
     // Every way of changing the branch comes through here (pager, sidebar, search result, Show later messages, Keep this one).
     if (llmaActions.refuseIfBusy('Stop generation before switching branches')) return;
     const threadId = LLMAState.activeThreadId;
+    if (llmaLeafCoordinator.users.has(threadId)) { llmaLeafCoordinator.notify(threadId); return; }
     // The same leaf can be selected again before the first request finishes.
     const navigationVersion = ++llmaThreadNavigationVersion;
     const stillSelected = () => navigationVersion == llmaThreadNavigationVersion
@@ -124,26 +165,25 @@ async function llmaSetActiveLeaf(leafId, opts = {}) {
     LLMAState.messages = llmaComputeActivePath(LLMAState.allNodes, leafId);
     llmaRenderMessageHistory(LLMAState.messages);
     llmaUpdateContextBar();
-    try {
-        const res = await llmaRequest('LLMAssistantSetActiveLeaf', { threadId, messageId: leafId });
-        if (!stillSelected()) {
-            return;
-        }
+    const success = await llmaLeafCoordinator.enqueue(threadId, async isLatest => {
+        let res;
+        try { res = await llmaRequest('LLMAssistantSetActiveLeaf', { threadId, messageId: leafId }); } catch { /* Reconcile below. */ }
         if (res?.success && res.thread) {
-            const t = typeof res.thread === 'string' ? JSON.parse(res.thread) : res.thread;
-            llmaIngestThread(t);
-        } else if (res && res.success === false) {
-            llmaShowToast(res.error || 'Failed to switch branch', 'error');
-            await llmaReloadActiveThread(stillSelected);
-            return;
+            if (isLatest()) llmaLeafCoordinator.unconfirmed.delete(threadId);
+            if (stillSelected()) llmaIngestThread(typeof res.thread === 'string' ? JSON.parse(res.thread) : res.thread);
+            return true;
         }
-    } catch {
-        if (stillSelected()) {
-            llmaShowToast('Failed to switch branch', 'error');
-            await llmaReloadActiveThread(stillSelected);
+        if (isLatest()) {
+            llmaLeafCoordinator.unconfirmed.add(threadId);
+            if (LLMAState.activeThreadId === threadId && LLMAState.activeLeafId === leafId) {
+                llmaShowToast(res?.error || 'Failed to switch branch', 'error');
+                const recovered = await llmaReloadActiveThread(() => isLatest() && LLMAState.activeLeafId === leafId, true);
+                if (recovered && isLatest()) llmaLeafCoordinator.unconfirmed.delete(threadId);
+            }
         }
-        return;
-    }
+        return false;
+    });
+    if (!success || !stillSelected()) return;
     if (opts.focusInput) {
         setTimeout(() => {
             if (stillSelected()) {
@@ -437,7 +477,7 @@ function llmaBindThreadListEvents(list) {
                 }
                 return;
             }
-            if (item.dataset.id != LLMAState.activeThreadId) {
+            if (item.dataset.id != LLMAState.activeThreadId || (llmaLeafCoordinator.unconfirmed.has(item.dataset.id) && !llmaLeafCoordinator.writes.has(item.dataset.id))) {
                 llmaSwitchThread(item.dataset.id);
             }
             else {
@@ -841,6 +881,8 @@ async function llmaSwitchThread(threadId) {
     const navigationVersion = ++llmaThreadNavigationVersion;
 
     try {
+        await llmaLeafCoordinator.settled(threadId);
+        if (navigationVersion != llmaThreadNavigationVersion) return;
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
         // A turn may have started while the chat was loading. Keep its live approval controls attached.
         if (LLMAState.isGenerating || navigationVersion != llmaThreadNavigationVersion) {
@@ -850,6 +892,7 @@ async function llmaSwitchThread(threadId) {
             ? (typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread)
             : null;
         if (!thread) { llmaShowToast('Chat not found', 'error'); return; }
+        llmaLeafCoordinator.unconfirmed.delete(threadId);
 
         LLMAState.activeThreadId    = thread.id;
         LLMAState.activeThreadContextProfile = thread.contextProfile || null;
@@ -925,9 +968,10 @@ async function llmaSwitchThread(threadId) {
 // Re-fetches the active thread from the server and re-renders the message history.
 // Used to recover after a server-side mutation (eg edit/delete message) fails or returns
 // an authoritative thread state we should adopt.
-async function llmaReloadActiveThread(canAdopt = null) {
+async function llmaReloadActiveThread(canAdopt = null, allowPendingLeaf = false) {
     const threadId = LLMAState.activeThreadId;
-    if (!threadId) return;
+    const navigationVersion = llmaThreadNavigationVersion;
+    if (!threadId || (!allowPendingLeaf && llmaLeafCoordinator.blocked(threadId))) return false;
     let thread = null;
     let compaction = null;
     try {
@@ -938,11 +982,12 @@ async function llmaReloadActiveThread(canAdopt = null) {
         }
     } catch { /* fall through */ }
     // Another chat may have been opened while this one was read: its screen is not drawn over.
-    if (!thread || LLMAState.activeThreadId !== threadId) return;
+    if (!thread || LLMAState.activeThreadId !== threadId || navigationVersion != llmaThreadNavigationVersion
+        || (!allowPendingLeaf && llmaLeafCoordinator.blocked(threadId))) return false;
     LLMAState.activeThreadContextProfile = thread.contextProfile || null;
     // An unsolicited task reply must not interrupt an edit, a newer branch or a generation begun during the read.
     if (canAdopt && !canAdopt(thread)) {
-        return;
+        return false;
     }
     llmaIngestThread(thread); // sets allNodes / activeLeafId / messages (active path)
     llmaContext.activeCompaction = compaction;
@@ -968,6 +1013,7 @@ async function llmaReloadActiveThread(canAdopt = null) {
         if (titleEl) titleEl.textContent = meta.title;
         llmaRenderThreadList(LLMAState.threads);
     }
+    return true;
 }
 
 // -- Session state helpers --
@@ -1038,6 +1084,7 @@ async function llmaDeleteThread(threadId) {
 // Use llmaReloadActiveThread() if you also need to re-render the message history itself.
 async function llmaSaveActiveThread() {
     if (!LLMAState.activeThreadId) return;
+    if (llmaLeafCoordinator.blocked(LLMAState.activeThreadId)) return;
     const meta = LLMAState.threads.find(t => t.id === LLMAState.activeThreadId);
     if (!meta) return;
     const navigationVersion = llmaThreadNavigationVersion;
@@ -1053,6 +1100,7 @@ async function llmaSaveActiveThread() {
     }
     if (!saved) return;
     const stillActive = saved.id === LLMAState.activeThreadId;
+    if (llmaLeafCoordinator.blocked(saved.id)) return;
     // A reopened chat or different branch can already have a newer copy.
     if (stillActive && navigationVersion != llmaThreadNavigationVersion) {
         return;
@@ -1084,13 +1132,16 @@ async function llmaSaveActiveThread() {
 // -- Export Thread --
 // JSON (every branch, can be imported again) and Markdown (the conversation on screen) come from the server's export route (chat-library.js); plain text is made here, since
 // it is only for sharing with non-technical readers and has no route.
-function llmaExportThread(format) {
+async function llmaExportThread(format) {
+    const release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+    if (!release) return;
+    try {
     if (!LLMAState.messages.length) {
         llmaShowToast('No messages to export', 'info');
         return;
     }
     if (format === 'json' || format === 'md') {
-        llmaLibrary.exportActive(format === 'md' ? 'markdown' : 'json');
+        await llmaLibrary.exportActive(format === 'md' ? 'markdown' : 'json');
         return;
     }
 
@@ -1109,6 +1160,7 @@ function llmaExportThread(format) {
         llmaDownloadFile(`${safeName}_${timestamp}.txt`, lines.join('\n'), 'text/plain');
         llmaShowToast(`${translate('Exported as')} ${format.toUpperCase()}`, 'success');
     }
+    } finally { release(); }
 }
 
 // -- Search --

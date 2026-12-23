@@ -397,6 +397,7 @@ function llmaToolFormClose() {
 }
 
 async function llmaToolFormRun(tool, form) {
+    if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
     const args = {};
     let missing = null;
     const required = tool.parameters?.required || [];
@@ -419,9 +420,15 @@ async function llmaToolFormRun(tool, form) {
 // Executes the tool directly and renders it in the chat as a tool_call + tool_result pair — visually
 // identical to a model-initiated call. The backend persists it into the thread (when threadId is set).
 async function llmaRunToolDirect(tool, args) {
+    let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+    if (!release) return;
+    try {
     if (!LLMAState.activeThreadId) {
         let created = await llmaCreateThread(LLMAState.activeAssistantId);
         if (!created || created.navigated) return;
+        release();
+        release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+        if (!release) return;
     }
     const threadId = LLMAState.activeThreadId;
     // No chat could be made (it said why): the call would have nowhere to be saved.
@@ -474,4 +481,5 @@ async function llmaRunToolDirect(tool, args) {
     if (typeof llmaRebuildAssetsForThread === 'function') llmaRebuildAssetsForThread();
     // The chat as saved decides where the call hangs.
     await llmaSaveActiveThread();
+    } finally { release?.(); }
 }
