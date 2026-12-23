@@ -1,5 +1,22 @@
 import { test, expect, api, mockRequests } from './fixtures';
 
+test('a task store error is shown and disables task changes', async ({ llm }) => {
+    await llm.route('**/API/LLMAssistantGetSchedules', async route => {
+        let body = route.request().postDataJSON();
+        if (body.summaryOnly) {
+            await route.continue();
+        }
+        else {
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Your saved task list is invalid. No task changes were made; contact an administrator or restore the task data from a backup.' }) });
+        }
+    });
+    await llm.locator('#llma-tasks-btn').click();
+    await expect(llm.locator('#llma-schedules-list')).toContainText('Your saved task list is invalid');
+    await expect(llm.locator('#llma-schedules-list')).toContainText('restore the task data from a backup');
+    await expect(llm.locator('#llma-task-controls')).toBeHidden();
+    await llm.unroute('**/API/LLMAssistantGetSchedules');
+});
+
 test('task template previews both branches, saves without running, then edits and pauses', async ({ llm }) => {
     await llm.locator('#llma-tasks-btn').click();
     await llm.locator('#llma-task-template').selectOption('batch');
