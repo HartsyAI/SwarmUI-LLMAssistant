@@ -57,6 +57,26 @@ test('a delayed selection cannot leave the assistant chooser', async ({ llm }) =
     } finally { release(); await llm.unroute('**/API/LLMAssistantGetThread'); }
 });
 
+test('a delayed draft creation cannot replace the assistant chooser', async ({ llm }) => {
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    let seen = false;
+    await llm.route('**/API/LLMAssistantCreateThread', async route => { seen = true; await gate; await route.continue(); });
+    try {
+        await send(llm, 'a draft to keep');
+        await expect.poll(() => seen).toBe(true);
+        let switchAssistant = llm.locator('#llma-panel-inner [data-action="switch"]');
+        if (!await switchAssistant.isVisible()) await llm.locator('#llma-asst-toggle').click();
+        await switchAssistant.click();
+        await expect(llm.locator('#llma-welcome')).toBeVisible();
+        let response = llm.waitForResponse('**/API/LLMAssistantCreateThread');
+        release();
+        await (await response).finished();
+        await llm.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+        await expect(llm.locator('#llma-welcome')).toBeVisible();
+    } finally { release(); await llm.unroute('**/API/LLMAssistantCreateThread'); }
+});
+
 test('the latest selected chat wins when responses arrive out of order', async ({ llm }) => {
     await setScenarios([{ match: 'first question', rounds: [{ text: 'first answer' }] }, { match: 'second question', rounds: [{ text: 'second answer' }] }]);
     await send(llm, 'first question');
