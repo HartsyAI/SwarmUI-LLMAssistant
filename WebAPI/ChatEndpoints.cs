@@ -1311,6 +1311,8 @@ public static class ChatEndpoints
                 systemPrompt = (await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, L.Model, modelInfo, enabledTools.Count > 0)).Prompt;
                 // The code-mode preamble, sized to this lane's own model.
                 systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings, thread));
+                bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
+                systemPrompt += TurnSetupService.RoleplayGuidance(thread, roleplay);
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
                 systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
                 systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
@@ -1323,6 +1325,7 @@ public static class ChatEndpoints
                 double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
                 long fixedTokens = CompactionPlanner.Tokens(systemPrompt, ratio) + (long)Math.Ceiling(ContextWindowService.ToolDefinitionChars(OfferedTools(enabledTools, session, assistantId)) * ratio);
                 List<ChatMessageData> laneHistory = CodeModePromptService.WithTurnNote(baseHistory, laneNote);
+                laneHistory = CodeModePromptService.WithTurnNote(laneHistory, TurnSetupService.RoleplayTurnNote(thread, roleplay));
                 (List<ChatMessageData> fittedHistory, int omitted) = FitCompareHistory(laneHistory, TurnSetupService.LeadsWithSummary(thread), laneWindow, laneProfile, fixedTokens, ratio, ContextProfileService.HasWorkingWindow(L.Model, settings, thread));
                 laneHistory = fittedHistory;
                 if (omitted > 0)

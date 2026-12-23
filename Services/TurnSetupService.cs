@@ -81,7 +81,8 @@ public static class TurnSetupService
         (systemPrompt, LlmAddendum addendum) = await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, model, modelInfo, enabledTools.Count > 0);
         // A chat in code mode is told how to work as a coding agent. The text never changes within a chat, so it goes early, where it keeps the reused prefix long (see CodeModePromptService).
         systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings, thread));
-        systemPrompt += RoleplayGuidance(thread, AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay);
+        bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
+        systemPrompt += RoleplayGuidance(thread, roleplay);
         systemPrompt = thread.Value<bool>("taskInCharacter")
             ? systemPrompt + "\n\nStay in character. Write only your contribution to the scene. Do not speak for the user or add a work report."
             : SessionManager.AppendSessionNote(systemPrompt, thread);
@@ -127,6 +128,7 @@ public static class TurnSetupService
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, rawInput, out int messageLimitOmitted, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
+        CodeModePromptService.AddTurnNote(history, RoleplayTurnNote(thread, roleplay));
         // Each message's size before any trim, for the budget's recent/older split.
         List<long> fullSizes = history.Select(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar)).ToList();
         long fixedTokens = CompactionPlanner.Tokens(systemPrompt, tokensPerChar) + toolTokens;
@@ -254,6 +256,10 @@ public static class TurnSetupService
     /// <summary>Player-agency guidance for opted-in ordinary roleplay chats.</summary>
     internal static string RoleplayGuidance(JObject thread, bool roleplay) => roleplay && thread?["mode"]?.ToString() != "code" && thread?.Value<bool>("taskInCharacter") != true
         ? "\n\nRoleplay collaboratively. Write only your characters and the surroundings. Do not decide the user character's speech, thoughts, choices, or actions. Respect established facts and boundaries; distinguish observations from claims and speculation. Leave room for the user to act." : "";
+
+    /// <summary>Request-only continuity reminder for the same ordinary roleplay chats as the system guidance.</summary>
+    internal static string RoleplayTurnNote(JObject thread, bool roleplay) => string.IsNullOrEmpty(RoleplayGuidance(thread, roleplay)) ? null
+        : "[Roleplay reminder, not written by the user: Check established locations, possessions and recent changes. Do not invent past events or contradict established facts; reflect events that change them and create new events for your characters. Do not decide the user's character's speech, thoughts, choices or actions.]";
 
     /// <summary>The share of a window a request is planned to leave free (see <see cref="FitHistory"/>).</summary>
     internal const double FitHeadroom = 0.10;
