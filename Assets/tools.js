@@ -8,6 +8,9 @@
 // -- State --
 let llmaEditingToolId = null;
 LLMAState.tools = LLMAState.tools || [];
+// Writes to one tool must arrive in the order the switches were changed. Loads wait for all writes.
+let llmaToolToggleWrites = new Map();
+let llmaToolToggleVersion = 0;
 
 // IDs of built-in tools whose editor shows a per-user "Tool Config" block.
 // Add new IDs here when wiring config support for additional tools.
@@ -26,18 +29,48 @@ const LLMA_TOOL_DEFAULT_RATE_LIMITS = {
 
 // -- Load Tools --
 async function llmaLoadTools() {
-    try {
-        const result = await llmaRequest('LLMAssistantGetTools', {});
-        LLMAState.tools = Array.isArray(result?.tools) ? result.tools : [];
-        if (typeof result?.canWriteShared === 'boolean') {
-            LLMAState.canWriteShared = !!result.canWriteShared;
+    while (true) {
+        await Promise.allSettled([...llmaToolToggleWrites.values()]);
+        let version = llmaToolToggleVersion;
+        let result, error;
+        try {
+            result = await llmaRequest('LLMAssistantGetTools', {});
+            if (result?.success === false) throw new Error(result.error || 'Failed to load tools');
         }
-        LLMAState.loadErrors.tools = null;
-    } catch (e) {
-        LLMAState.tools = [];
-        LLMAState.loadErrors.tools = llmaShortError(e) || 'Failed to load tools';
+        catch (e) {
+            error = e;
+        }
+        // A toggle made during this read makes its response stale, even if the write has since completed.
+        if (version !== llmaToolToggleVersion || llmaToolToggleWrites.size) continue;
+        LLMAState.tools = Array.isArray(result?.tools) ? result.tools : [];
+        if (typeof result?.canWriteShared === 'boolean') LLMAState.canWriteShared = result.canWriteShared;
+        LLMAState.loadErrors.tools = error ? llmaShortError(error) || 'Failed to load tools' : null;
+        llmaRenderToolList();
+        return;
     }
-    llmaRenderToolList();
+}
+
+/** Save a snapshot after earlier changes to the same tool, then reload the authoritative list. */
+function llmaQueueToolToggle(tool) {
+    let id = tool.id;
+    let scope = tool._scope === 'shared' ? 'shared' : 'personal';
+    let payload = JSON.stringify(tool);
+    let previous = llmaToolToggleWrites.get(id) || Promise.resolve();
+    llmaToolToggleVersion++;
+    let write = previous.then(async () => {
+        try {
+            let result = await llmaRequest('LLMAssistantSaveTool', { tool: payload, scope });
+            if (!result || result.success === false) throw new Error(result?.error || 'Failed to save tool');
+        }
+        catch (error) {
+            llmaShowToast(`${translate('Could not save tool')}: ${llmaShortError(error) || translate('Unknown error')}`, 'error');
+        }
+    });
+    llmaToolToggleWrites.set(id, write);
+    write.then(() => {
+        if (llmaToolToggleWrites.get(id) === write) llmaToolToggleWrites.delete(id);
+        if (!llmaToolToggleWrites.size) llmaLoadTools();
+    });
 }
 
 // -- Render Tool List (Settings Tab) --
@@ -82,14 +115,19 @@ function llmaRenderToolList() {
     container.innerHTML = html;
 
     container.querySelectorAll('.llma-tool-enable').forEach(el => {
-        el.addEventListener('change', async () => {
+        el.addEventListener('change', () => {
             const id = el.dataset.toolId;
             const tool = LLMAState.tools.find(t => t.id === id);
             if (!tool) return;
             tool.enabled = el.checked;
-            const scope = tool._scope === 'shared' ? 'shared' : 'personal';
-            await llmaRequest('LLMAssistantSaveTool', { tool: JSON.stringify(tool), scope }).catch(() => {});
-            llmaRenderToolList();
+            let item = el.closest('.llma-tool-list-item');
+            item?.classList.toggle('disabled', !el.checked);
+            let label = el.closest('.llma-tool-toggle');
+            if (label) {
+                label.title = translate(el.checked ? 'Enabled' : 'Disabled');
+                label.querySelector('span').textContent = translate(el.checked ? 'On' : 'Off');
+            }
+            llmaQueueToolToggle(tool);
         });
     });
     container.querySelectorAll('.llma-tool-edit').forEach(btn => {
