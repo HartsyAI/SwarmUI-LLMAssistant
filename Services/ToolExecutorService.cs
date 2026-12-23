@@ -165,6 +165,10 @@ public static class ToolExecutorService
             {
                 return Error(validationError);
             }
+            if (handler.ValidateCall(tool, args) is string handlerError)
+            {
+                return Error(handlerError);
+            }
             // Approval: ask the user (or refuse, in plan mode) before anything that changes something. Placed after permissions, so a user who may
             // not run the tool is never asked, and before the rate limit, so a refused call does not use up the budget. Waiting here is not
             // part of the tool's own timeout, which starts below.

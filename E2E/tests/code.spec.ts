@@ -132,6 +132,31 @@ test('Ask mode asks before changing a file or running a command, but reads and t
     expect(ran.stdout).toContain('from-bash');
 });
 
+test('invalid multiline line edits fail before approval, while valid edits still ask', async ({ llm }, testInfo) => {
+    await enableCodeTools(llm);
+    await reopen(llm);
+    await setMode(llm, 'ask');
+    await setScenarios([turn('edit safely', [
+        { name: 'code_edit', arguments: { path: 'sample.txt', oldText: 'one', newText: 'replacement', replaceAll: 'not-a-boolean' } },
+        { name: 'code_edit', arguments: { path: 'sample.txt', line: 1, oldText: 'one\ntwo', newText: 'replacement' } },
+        { name: 'code_edit', arguments: { path: 'sample.txt', line: 1, oldText: 'one', newText: 'replacement' } },
+    ], 'Edits considered.')]);
+    await send(llm, 'edit safely');
+    let approval = llm.locator('.llma-tool-approval');
+    await expect(approval).toHaveCount(1);
+    let first = await toolResults();
+    expect(first[0].error).toContain('replaceAll must be a boolean');
+    expect(first[1].error).toContain('Omit line for multiline oldText');
+    await expect(approval).toContainText('Edit');
+    await expect(llm.locator('.llma-edit-preview')).toContainText('one');
+    await llm.screenshot({ path: testInfo.outputPath('validated-edit-approval.png') });
+    await approval.locator('button[data-decision="deny"]').click();
+    await expect(lastAssistant(llm)).toContainText('Edits considered.');
+    let results = await toolResults();
+    expect(results).toHaveLength(3);
+    expect(results[2].denied).toBe(true);
+});
+
 test('Plan mode reads and plans but changes nothing', async ({ llm }) => {
     await enableCodeTools(llm);
     await reopen(llm);
