@@ -441,7 +441,7 @@
                 const metaEl = L.col && L.col.querySelector('.llma-msg-meta');
                 if (metaEl) {
                     let devLabel = (L.device && L.device != 'cloud') ? `${llmaDeviceLabel(L.device)} · ` : '';
-                    metaEl.textContent = [`${devLabel}${elapsed}s${data.truncated ? ' · ' + translate('truncated') : ''}${data.stopReason === 'length' ? ' · ' + translate('cut off (max tokens)') : ''}`, ...llmaHistoryOmissionLabels(L.node.meta)].join(' · ');
+                    metaEl.textContent = [`${devLabel}${elapsed}s${llmaRoundLimitLabel(data) ? ' · ' + llmaRoundLimitLabel(data) : ''}${data.stopReason === 'length' ? ' · ' + translate('cut off (max tokens)') : ''}`, ...llmaHistoryOmissionLabels(L.node.meta)].filter(Boolean).join(' · ');
                     metaEl.classList.toggle('llma-msg-meta-truncated', data.stopReason === 'length');
                 }
             },
@@ -638,7 +638,7 @@
             const metaEl = col.querySelector('.llma-msg-meta');
             if (metaEl) {
                 const cutOff = node.meta && node.meta.stopReason === 'length';
-                metaEl.textContent = [`${label}${node.meta && node.meta.genTime ? ` · ${node.meta.genTime}s` : ''}${cutOff ? ' · ' + translate('cut off (max tokens)') : ''}`, ...llmaHistoryOmissionLabels(node.meta)].join(' · ');
+                metaEl.textContent = [`${label}${node.meta && node.meta.genTime ? ` · ${node.meta.genTime}s` : ''}${cutOff ? ' · ' + translate('cut off (max tokens)') : ''}`, llmaRoundLimitLabel(node.meta), ...llmaHistoryOmissionLabels(node.meta)].filter(Boolean).join(' · ');
                 metaEl.classList.toggle('llma-msg-meta-truncated', !!cutOff);
             }
             col.querySelector('.llma-msg-body').appendChild(llmaBuildCompareActions(node.id));
