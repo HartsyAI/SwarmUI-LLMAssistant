@@ -174,4 +174,28 @@ public class WorkingMemoryDerivedTests
         thread["activeLeafId"] = "m4";
         Assert.Equal("", WorkingMemoryService.Get(thread)["goal"]!.ToString());
     }
+
+    [Fact]
+    public void OwnerGoalAndGeneratedDecisionCorrectionsBothApply()
+    {
+        JObject thread = Thread(12);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        CompactionRecord first = RecordWithUpdate(path, 4,
+            new JObject { ["goal"] = "generated old goal", ["decisions"] = new JArray("Ana holds key") });
+        CompactionRecord second = RecordWithUpdate(path, 7,
+            new JObject { ["goal"] = "generated new goal", ["decisions"] = new JArray("Bo holds key"), ["supersededDecisions"] = new JArray("Ana holds key") }) with { Id = "c2" };
+        thread["compactions"] = new JArray(first.ToJson(), second.ToJson());
+        thread[WorkingMemory.Key] = WorkingMemory.Normalize(new JObject { ["goal"] = "owner goal", ["decisions"] = new JArray("owner note") });
+        JObject effective = WorkingMemoryService.Get(thread);
+        Assert.Equal("owner goal", effective["goal"]!.ToString());
+        Assert.Equal(new[] { "owner note", "Bo holds key" }, effective["decisions"]!.Values<string>());
+        thread[WorkingMemory.Key]!["goal"] = "";
+        effective = WorkingMemoryService.Get(thread);
+        Assert.Equal("generated new goal", effective["goal"]!.ToString());
+        Assert.Equal(new[] { "owner note", "Bo holds key" }, effective["decisions"]!.Values<string>());
+        thread["activeLeafId"] = "m4";
+        effective = WorkingMemoryService.Get(thread);
+        Assert.Equal("generated old goal", effective["goal"]!.ToString());
+        Assert.Equal(new[] { "owner note", "Ana holds key" }, effective["decisions"]!.Values<string>());
+    }
 }
