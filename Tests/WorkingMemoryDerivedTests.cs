@@ -194,6 +194,41 @@ public class WorkingMemoryDerivedTests
         Assert.True(JToken.DeepEquals(saved, thread["compactions"]![0]!["workingMemoryUpdate"]));
     }
 
+    [Theory]
+    [InlineData("constraints")]
+    [InlineData("decisions")]
+    [InlineData("errors")]
+    [InlineData("preferences")]
+    public void StoredNotesKeepTheirSlotsWhenGeneratedNotesFillTheList(string key)
+    {
+        JObject thread = Thread(12);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        thread[WorkingMemory.Key] = new JObject { [key] = new JArray("Owner chose Beta") };
+        string[] generated = [.. Enumerable.Range(1, WorkingMemory.MaxItems).Select(i => $"Generated {i}")];
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 7, new JObject { [key] = new JArray(generated) }).ToJson());
+        JToken before = thread.DeepClone();
+        JObject effective = WorkingMemoryService.Get(thread);
+        Assert.Equal(generated.Skip(1).Prepend("Owner chose Beta"), effective[key]!.Values<string>());
+        Assert.Contains("Owner chose Beta", WorkingMemory.Render(effective, [], []));
+        Assert.True(JToken.DeepEquals(before, thread));
+        thread["activeLeafId"] = "m4";
+        Assert.Equal(new[] { "Owner chose Beta" }, WorkingMemoryService.Get(thread)[key]!.Values<string>());
+    }
+
+    [Fact]
+    public void StoredNotesWinCaseInsensitiveDuplicatesAndCanUseEverySlot()
+    {
+        JObject thread = Thread(12);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        string[] owner = [.. Enumerable.Range(1, WorkingMemory.MaxItems).Select(i => $"Owner {i}")];
+        thread[WorkingMemory.Key] = new JObject { ["decisions"] = new JArray(owner.SkipLast(1)) };
+        thread["compactions"] = new JArray(RecordWithUpdate(path, 7,
+            new JObject { ["decisions"] = new JArray("Extra decision", "OWNER 1") }).ToJson());
+        Assert.Equal(owner.SkipLast(1).Append("Extra decision"), WorkingMemoryService.Get(thread)["decisions"]!.Values<string>());
+        thread[WorkingMemory.Key]!["decisions"] = new JArray(owner);
+        Assert.Equal(owner, WorkingMemoryService.Get(thread)["decisions"]!.Values<string>());
+    }
+
     [Fact]
     public void OwnersGoalOverridesActiveGeneratedGoal_AndBlankFallsBack()
     {
