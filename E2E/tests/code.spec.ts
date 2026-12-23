@@ -157,6 +157,34 @@ test('invalid multiline line edits fail before approval, while valid edits still
     expect(results[2].denied).toBe(true);
 });
 
+test('an alias of code_edit uses the same validation and approval', async ({ llm }) => {
+    await enableCodeTools(llm);
+    let original = ((await api(llm, 'LLMAssistantGetTools')).tools as any[]).find(t => t.id === 'code_edit');
+    let alias = { id: 'edit_guard_alias', name: 'Edit alias', description: original.description, handlerType: 'builtin', handlerId: 'code_edit', enabled: true, parameters: original.parameters };
+    try {
+        let saved = await api(llm, 'LLMAssistantSaveTool', { tool: alias, scope: 'personal' });
+        expect(saved.success, JSON.stringify(saved)).toBe(true);
+        let assistant = (await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant;
+        expect((await api(llm, 'LLMAssistantSaveAssistant', { assistant: { ...assistant, enabledToolIds: [...assistant.enabledToolIds, alias.id] }, scope: 'personal' })).success).toBe(true);
+        await reopen(llm);
+        await setMode(llm, 'ask');
+        await setScenarios([turn('alias edit', [
+            { name: alias.id, arguments: { path: 'sample.txt', line: 1, oldText: 'one\ntwo', newText: 'replacement' } },
+            { name: alias.id, arguments: { path: 'sample.txt', line: 1, oldText: 'one', newText: 'replacement' } },
+        ], 'Alias considered.')]);
+        await send(llm, 'alias edit');
+        let approval = llm.locator('.llma-tool-approval');
+        await expect(approval).toHaveCount(1);
+        expect((await toolResults())[0].error).toContain('Omit line for multiline oldText');
+        await approval.locator('button[data-decision="deny"]').click();
+        await expect(lastAssistant(llm)).toContainText('Alias considered.');
+        expect((await toolResults())[1].denied).toBe(true);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteTool', { toolId: alias.id, scope: 'personal' });
+    }
+});
+
 test('Plan mode reads and plans but changes nothing', async ({ llm }) => {
     await enableCodeTools(llm);
     await reopen(llm);
