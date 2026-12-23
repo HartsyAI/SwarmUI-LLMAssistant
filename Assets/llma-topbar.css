@@ -394,8 +394,12 @@
     min-height: 0;
     overflow-y: auto;
 }
-.llma-ctx-summary {
+.llma-compaction-marker > summary,
+.llma-ctx-summary,
+.llma-compaction-text {
     color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 .llma-ctx-stacked {
     display: flex;
