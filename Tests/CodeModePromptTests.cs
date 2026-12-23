@@ -121,6 +121,11 @@ public sealed class CodeModePromptTests : IDisposable
     public void TheTurnNoteSaysWhatTheModeAllows()
     {
         Assert.Contains("wait for the user's approval", CodeModePromptService.BuildTurnNote("ask", false));
+        Assert.Contains("call the appropriate tool; the approval interface will ask when required", CodeModePromptService.BuildTurnNote("ask", false));
+        Assert.Contains("if the request is unclear or the change could lose work", CodeModePromptService.BuildTurnNote("ask", false));
+        Assert.DoesNotContain("call the appropriate tool", CodeModePromptService.BuildTurnNote("ask", false, unattended: true));
+        Assert.DoesNotContain("call the appropriate tool", CodeModePromptService.BuildTurnNote("plan", false));
+        Assert.DoesNotContain("call the appropriate tool", CodeModePromptService.BuildTurnNote("auto", false));
         Assert.Contains("run without asking", CodeModePromptService.BuildTurnNote("auto", false));
         Assert.Contains("only reading is allowed", CodeModePromptService.BuildTurnNote("plan", false));
         // Unknown or missing is the default mode (auto).

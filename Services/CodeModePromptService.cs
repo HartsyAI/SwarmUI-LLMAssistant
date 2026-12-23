@@ -130,7 +130,7 @@ public static class CodeModePromptService
     public static string DescribeMode(string mode, bool unattended = false) => ApprovalPolicy.Normalize(mode) switch
     {
         ApprovalModes.Ask when unattended => "Ask, with nobody present to approve: reading runs freely; changing files and running commands are refused, so describe the changes instead",
-        ApprovalModes.Ask => "Ask: reading runs freely; changing files and running commands wait for the user's approval",
+        ApprovalModes.Ask => "Ask: reading runs freely; changing files and running commands wait for the user's approval. When the user already requested a clear change, call the appropriate tool; the approval interface will ask when required. Ask in chat first if the request is unclear or the change could lose work",
         ApprovalModes.Plan => "Plan: only reading is allowed; investigate, then describe the changes you would make as a plan for the user to accept, instead of making them",
         _ => "Auto: your tool calls run without asking",
     };
