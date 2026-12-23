@@ -55,6 +55,18 @@ public abstract class ScheduleToolBase : ToolHandler
             ["approvalMode"] = schedule[ScheduleFields.ApprovalMode],
             ["runs"] = schedule[ScheduleFields.RunCount],
         };
+        if (schedule[ScheduleFields.Task]?["mode"]?.ToString() is string mode)
+        {
+            info["mode"] = mode;
+            info["delivery"] = mode switch
+            {
+                "independent" => "Assistant replies go to a separate chat for each run. They are not posted to this chat. Open runs in Tasks > History and state.",
+                "persistent" => "Assistant replies go to a dedicated chat shared across runs. They are not posted to this chat. Open runs in Tasks > History and state.",
+                "linked" => "The assistant can add its final reply to this chat. Busy or changed chats can prevent delivery.",
+                "silent" => "No assistant replies. Check Tasks > History and state for outcomes.",
+                _ => "Check the task's mode in Tasks.",
+            };
+        }
         foreach (string field in new[] { ScheduleFields.NextRunAt, ScheduleFields.LastRunAt, ScheduleFields.LastSkipped })
         {
             if (schedule[field] is { Type: not JTokenType.Null } value)
