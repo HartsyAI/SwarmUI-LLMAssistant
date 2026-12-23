@@ -60,6 +60,10 @@ For roleplay, try **Continue a quiet scene**. Select the character's chat, choos
 
 Up to eight triggers can start the same task. The scheduler checks about every 10 seconds. It skips overlapping runs. After downtime it makes up at most one missed timer within six hours. Live events use a bounded queue and may be lost during downtime or overload.
 
+Live message, reply, batch, session, task and state events wait in a per-user, in-memory queue of up to 128 events. Each scheduler pass takes up to 32; new events can be dropped when the queue is full. After a restart, events can also be missed before the first scheduler pass restores subscriptions. Pausing all tasks, disabling all advanced tasks, or losing `llm_schedules` or `llm_chat` removes the queue and discards events still waiting in it. Some linked-chat events are skipped if a newer message supersedes them.
+
+Workspace triggers use a different mechanism: the scheduler polls a Git workspace and compares its saved snapshot with the current one. Changes between polls can coalesce, and the snapshot is updated before a run is attempted, so a skipped run does not retry that same change automatically. The authenticated external-event API attempts the selected task directly and reports whether it started; it does not put the request in the live-event queue.
+
 | Trigger | Details |
 |---|---|
 | Timer | `every` uses `everyMinutes` from 5 to 43,200. `at` uses a single ISO timestamp. `cron` uses five fields and an IANA timezone, e.g. `0 9 * * 1-5` in `Europe/Paris`. Clocks skipping a local time skip that occurrence. Repeated local times run once. Multiple timers within five minutes coalesce. |
