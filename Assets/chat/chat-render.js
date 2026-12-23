@@ -14,6 +14,12 @@
         return parts;
     }
 
+    /** Explain why a turn ended without running the last tool call. */
+    function llmaRoundLimitLabel(meta) {
+        return meta?.truncated && meta?.reason == 'max_iterations'
+            ? translate('Stopped at the tool round limit; the last tool call was not run') : '';
+    }
+
     /** Render a full message list into the thread container (used on thread load/switch). */
     function llmaRenderMessageHistory(messages, keepScroll = false) {
         const container = document.getElementById('llma-messages');
@@ -318,7 +324,7 @@
             if (content) {
                 bubble.innerHTML = llmaRenderAssistantContent(content, id);
                 llmaPostRenderMermaid(bubble);
-            } else if (!(meta && meta.error)) {
+            } else if (!(meta && (meta.error || meta.truncated))) {
                 bubble.innerHTML = '<div class="llma-typing"><span></span><span></span><span></span></div>';
             }
 
@@ -332,6 +338,7 @@
                     parts.push(translate('cut off (max tokens)'));
                     metaDiv.classList.add('llma-msg-meta-truncated');
                 }
+                if (llmaRoundLimitLabel(meta)) parts.push(llmaRoundLimitLabel(meta));
                 parts.push(...llmaHistoryOmissionLabels(meta));
                 metaDiv.textContent = parts.join(' · ');
             }
@@ -471,6 +478,7 @@
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaRenderMessageHistory   = llmaRenderMessageHistory;
     window.llmaHistoryOmissionLabels  = llmaHistoryOmissionLabels;
+    window.llmaRoundLimitLabel = llmaRoundLimitLabel;
     window.llmaAppendMessageToDOM     = llmaAppendMessageToDOM;
     window.llmaScrollToBottom         = llmaScrollToBottom;
     window.llmaResumeAutoFollow       = llmaResumeAutoFollow;

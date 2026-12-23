@@ -164,10 +164,10 @@ class LLMAUsage {
         }
     }
 
-    /** The one-line figure under a reply, e.g. "Reply: 1,200 tok · 0.0042 USD". */
+    /** The one-line figure under a reply, e.g. "Input + output: 1,200 tok · 0.0042 USD". */
     replyLabel(reply, currency) {
         let mark = reply.estimated ? '~' : '';
-        let parts = [`${translate('Reply')}: ${mark}${this.count(reply.promptTokens + reply.completionTokens)} ${translate('tok')}`];
+        let parts = [`${translate('Input + output')}: ${mark}${this.count(reply.promptTokens + reply.completionTokens)} ${translate('tok')}`];
         if (reply.cost !== null) {
             parts.push(`${mark}${this.money(reply.cost, currency)}`);
         }

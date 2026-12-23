@@ -537,6 +537,7 @@
                         if (modelName) parts.push(modelName);
                         parts.push(`${elapsed}s`);
                         if (data.stopReason === 'length') parts.push(translate('cut off (max tokens)'));
+                        if (llmaRoundLimitLabel(data)) parts.push(llmaRoundLimitLabel(data));
                         parts.push(...llmaHistoryOmissionLabels({ messageLimitOmitted, windowOmitted }));
                         metaDiv.textContent = parts.join(' · ');
                         metaDiv.classList.toggle('llma-msg-meta-truncated', data.stopReason === 'length');
@@ -549,7 +550,7 @@
                         llmaA11y.announceFailure(data.failure);
                     }
                     else {
-                        llmaA11y.announce(data.stopReason === 'length' ? translate('Reply cut off at the max token limit') : translate('Reply complete'));
+                        llmaA11y.announce(llmaRoundLimitLabel(data) || (data.stopReason === 'length' ? translate('Reply cut off at the max token limit') : translate('Reply complete')));
                     }
                     llmaFinishStreamState(!data.failure && !data.truncated && data.stopReason != 'length');
                     if (onComplete) onComplete(cleanFinal);
