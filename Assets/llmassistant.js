@@ -129,6 +129,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
 
     LLMAState.activeAssistantId = assistantId;
     LLMAState.activeThreadId    = null;
+    llmaSessions.onThreadLoaded(null);
     LLMAState.draftParams       = null;
     llmaCodeMode.onNewChat();
     LLMAState.activeThreadAssistantId = null;
