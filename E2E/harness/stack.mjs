@@ -88,6 +88,17 @@ async function waitFor(url, label, timeoutMs, child) {
     throw new Error(`${label} did not answer ${url} within ${Math.round(timeoutMs / 1000)}s. See E2E/.run/*.log`);
 }
 
+/** Wait for this process to finish binding before sending requests to its port. */
+async function waitForLog(file, marker, offset, label, child) {
+    let deadline = Date.now() + 600000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null || child.signalCode !== null) throw new Error(`${label} exited before it was ready.`);
+        if (fs.readFileSync(file).subarray(offset).toString('utf8').includes(marker)) return;
+        await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error(`${label} did not become ready.`);
+}
+
 /** Links (a junction on Windows) or copies one entry of the real SwarmUI folder into the private root. */
 function linkEntry(from, to) {
     let stat = fs.statSync(from);
@@ -100,9 +111,9 @@ function linkEntry(from, to) {
 }
 
 /** Builds the private SwarmUI root described at the top of this file and returns its path. */
-function buildPrivateRoot(root) {
-    let sandbox = path.join(os.tmpdir(), `llma-e2e-swarm-root-${SWARM_PORT}`);
-    fs.rmSync(sandbox, { recursive: true, force: true }); // removes the links, never what they point to
+function buildPrivateRoot(root, isolated = false, runDir = null) {
+    let sandbox = isolated ? path.join(runDir, 'root') : path.join(os.tmpdir(), `llma-e2e-swarm-root-${SWARM_PORT}`);
+    if (!isolated) fs.rmSync(sandbox, { recursive: true, force: true }); // removes the links, never what they point to
     let skipTop = new Set(['src', 'Data', 'Output', 'Models', '.git', '.vs', 'node_modules']);
     fs.mkdirSync(path.join(sandbox, 'src', 'bin'), { recursive: true });
     fs.mkdirSync(path.join(sandbox, 'src', 'Extensions'), { recursive: true });
@@ -134,7 +145,7 @@ function writeHeaderOnlySafetensors(file, tensorNames, metadata = null) {
 }
 
 /** Writes the throwaway Swarm data folder and returns its paths. */
-function seedData(runDir) {
+function seedData(runDir, multiUser = false) {
     let dataDir = path.join(runDir, 'data');
     let outputDir = path.join(runDir, 'output');
     let modelsDir = path.join(runDir, 'models');
@@ -165,6 +176,7 @@ function seedData(runDir) {
         'InstallDate: 2025-01-01',
         'InstallVersion: e2e',
         'LaunchMode: none',
+        ...(multiUser ? ['UserAuthorization:', '\tAuthorizationRequired: true', '\tAllowLocalhostBypass: false', '\tRegistration:', '\t\tAllowRegistration: true', '\t\tSimplePasswordRegistration: true', '\t\tNewUserDefaultRole: poweruser'] : []),
         'Maintenance:',
         '\tCheckForUpdates: false',
         'Paths:',
@@ -191,32 +203,48 @@ function seedData(runDir) {
 }
 
 /** Starts the mock and Swarm; resolves with { stop() } once both answer. */
-export async function startStack() {
+export async function startStack({ isolated = false } = {}) {
     let root = swarmRoot();
     let swarmDll = path.join(root, 'src', 'bin', 'live_release', 'SwarmUI.dll');
     if (!fs.existsSync(swarmDll)) {
         throw new Error(`SwarmUI is not built: ${swarmDll} is missing. Build SwarmUI first (dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release).`);
     }
-    let runDir = path.join(e2eDir, '.run');
-    fs.rmSync(runDir, { recursive: true, force: true });
+    let runDir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'llma-e2e-isolated-data-')) : path.join(e2eDir, '.run');
+    if (!isolated) fs.rmSync(runDir, { recursive: true, force: true });
     fs.mkdirSync(runDir, { recursive: true });
 
+    let mock, swarm;
+    try {
+
     log('building MockLLM...');
-    let mockProject = path.join(e2eDir, 'MockLLM', 'MockLLM.csproj');
+    let mockDir = path.join(e2eDir, 'MockLLM');
+    if (isolated) {
+        let privateMock = path.join(runDir, 'mock-project');
+        fs.mkdirSync(privateMock, { recursive: true });
+        for (let file of ['MockLLM.csproj', 'Program.cs']) fs.copyFileSync(path.join(mockDir, file), path.join(privateMock, file));
+        mockDir = privateMock;
+    }
+    let mockProject = path.join(mockDir, 'MockLLM.csproj');
     run('dotnet', ['build', mockProject, '-c', 'Release', '--nologo', '-v', 'q']);
-    let mockDll = path.join(e2eDir, 'MockLLM', 'bin', 'Release', 'net8.0', 'MockLLM.dll');
-    let mock = spawn('dotnet', [mockDll, '--port', String(MOCK_PORT)], {
-        stdio: ['ignore', fs.openSync(path.join(runDir, 'mock.log'), 'w'), fs.openSync(path.join(runDir, 'mock.log'), 'a')],
+    let mockDll = path.join(mockDir, 'bin', 'Release', 'net8.0', 'MockLLM.dll');
+    let mockLogPath = path.join(runDir, 'mock.log');
+    let mockLog = fs.openSync(mockLogPath, 'w');
+    mock = spawn('dotnet', [mockDll, '--port', String(MOCK_PORT)], {
+        stdio: ['ignore', mockLog, mockLog],
         detached: !isWindows
     });
+    fs.closeSync(mockLog);
+    if (isolated) await waitForLog(mockLogPath, '[MockLLM] Listening', 0, 'MockLLM', mock);
     await waitFor(`${MOCK_URL}/__health`, 'MockLLM', 30000, mock);
     log(`MockLLM up on ${MOCK_URL}`);
 
-    let seeded = seedData(runDir);
-    let sandbox = buildPrivateRoot(root);
+    let seeded = seedData(runDir, isolated);
+    let sandbox = buildPrivateRoot(root, isolated, runDir);
     log('starting throwaway SwarmUI (it builds the extension first, which takes a minute or two)...');
-    let swarmLog = fs.openSync(path.join(runDir, 'swarm.log'), 'w');
-    let swarm = spawn('dotnet', [
+    let swarmLogPath = path.join(runDir, 'swarm.log');
+    let launchSwarm = () => {
+        let swarmLog = fs.openSync(swarmLogPath, 'a');
+        let child = spawn('dotnet', [
         path.join(sandbox, 'src', 'bin', 'live_release', 'SwarmUI.dll'),
         '--environment', 'dev',
         '--launch_mode', 'none',
@@ -230,12 +258,26 @@ export async function startStack() {
         env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development', DOTNET_CLI_UI_LANGUAGE: 'en', DOTNET_CLI_TELEMETRY_OPTOUT: '1' },
         stdio: ['ignore', swarmLog, swarmLog],
         detached: !isWindows
-    });
+        });
+        fs.closeSync(swarmLog);
+        return child;
+    };
+    swarm = launchSwarm();
+    let restart = async () => {
+        let exited = swarm.exitCode !== null || swarm.signalCode !== null ? Promise.resolve() : new Promise(resolve => swarm.once('exit', resolve));
+        killTree(swarm);
+        await exited;
+        let offset = fs.statSync(swarmLogPath).size;
+        swarm = launchSwarm();
+        if (isolated) await waitForLog(swarmLogPath, 'is now running.', offset, 'SwarmUI restart', swarm);
+        await waitFor(`${SWARM_URL}/`, 'SwarmUI restart', 600000, swarm);
+    };
     let stop = () => {
         killTree(swarm);
         killTree(mock);
     };
     try {
+        if (isolated) await waitForLog(swarmLogPath, 'is now running.', 0, 'SwarmUI', swarm);
         await waitFor(`${SWARM_URL}/`, 'SwarmUI', 600000, swarm);
     }
     catch (e) {
@@ -250,7 +292,34 @@ export async function startStack() {
         throw new Error(`SwarmUI is up but the LLM Assistant extension did not load. First errors in E2E/.run/swarm.log:\n${problems}`);
     }
     log(`SwarmUI up on ${SWARM_URL}`);
-    return { stop, runDir };
+    // Isolated test roots are generated directly under the system temp directory. Never remove a caller-supplied path.
+    let dispose = async () => {
+        let exits = [swarm, mock].map(child => child.exitCode !== null || child.signalCode !== null
+            ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve)));
+        stop();
+        await Promise.all(exits);
+        if (isolated) {
+            for (let dir of [runDir]) {
+                if (path.dirname(dir) !== os.tmpdir() || !path.basename(dir).startsWith('llma-e2e-isolated-')) {
+                    throw new Error('Refusing to remove a non-isolated test directory.');
+                }
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        }
+    };
+    return { stop, restart, dispose, runDir };
+    }
+    catch (error) {
+        let children = [swarm, mock].filter(Boolean);
+        let exits = children.map(child => child.exitCode !== null || child.signalCode !== null
+            ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve)));
+        for (let child of children) killTree(child);
+        await Promise.all(exits);
+        if (isolated && path.dirname(runDir) === os.tmpdir() && path.basename(runDir).startsWith('llma-e2e-isolated-data-')) {
+            fs.rmSync(runDir, { recursive: true, force: true });
+        }
+        throw error;
+    }
 }
 
 /** Command line use: `node harness/stack.mjs` keeps the stack running until Ctrl+C, for poking at it by hand. */

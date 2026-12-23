@@ -39,6 +39,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder();
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls($"http://localhost:{port}");
 WebApplication app = builder.Build();
+app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine("[MockLLM] Listening"));
 
 object gate = new();
 JsonArray scenarios = [];
