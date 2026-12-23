@@ -697,10 +697,13 @@
                         </div>
                         <div id="llma-task-paused" class="alert alert-warning translate" hidden>Automatic tasks are paused.</div>
                         <div id="llma-schedules-list"></div>
-                        <label class="llma-task-row mt-3 small" id="llma-task-auto-label" hidden>
-                            <input id="llma-task-auto" type="checkbox" class="form-check-input m-0">
-                            <span class="translate">Allow immediate task activation in Auto mode. Otherwise chat asks first. Documents and tool results may still require approval.</span>
-                        </label>
+                        <div class="mt-3 small" id="llma-task-chat-settings" hidden>
+                            <p class="translate mb-2">To schedule from chat, use a model that supports tools. Enable Create a task (task_create) in Settings → Tools. In Settings → Assistants, check Create a task under Enabled Tools and save your assistant. If the wrench in chat is crossed out, click it to enable tool calling.</p>
+                            <label class="llma-task-row" id="llma-task-auto-label">
+                                <input id="llma-task-auto" type="checkbox" class="form-check-input m-0">
+                                <span class="translate">Allow immediate task activation in Auto mode. Otherwise chat asks first. Documents and tool results may still require approval.</span>
+                            </label>
+                        </div>
                     </div>
                     <div id="llma-schedules-editor" style="display:none;"></div>
                 </div>
