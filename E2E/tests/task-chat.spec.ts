@@ -42,10 +42,13 @@ test('chat confirms a recurring task, then its receipt opens the saved editor', 
     expect(await records(llm)).toHaveLength(0);
     await llm.locator('.llma-tool-approval button[data-decision="allow"]').click();
     await expect(lastAssistant(llm)).toContainText('The check is scheduled.');
-    expect((await toolResults())[0]).toMatchObject({ success: true, enabled: true, when: 'every 30 minutes' });
+    expect((await toolResults())[0]).toMatchObject({
+        success: true, enabled: true, when: 'every 30 minutes', mode: 'independent',
+        delivery: expect.stringContaining('separate chat for each run')
+    });
     let [stored] = await records(llm);
     expect(stored).toMatchObject({ title: 'Delivery updates', enabled: true, source: 'assistant', assistantId: 'default', model: 'mock-model', approvalMode: 'ask', toolIds: [] });
-    expect(stored.task.threadId).toBe(stored.createdBy);
+    expect(stored.task).toMatchObject({ threadId: stored.createdBy, mode: 'independent' });
     expect(stored.nextRunAt).toBeTruthy();
     let card = llm.locator('.llma-task-card');
     await expect(card).toContainText('Delivery updates');
@@ -63,10 +66,12 @@ test('chat confirms a recurring task, then its receipt opens the saved editor', 
 
 test('opted-in Auto starts directly but requests confirmation after earlier tool results', async ({ llm }) => {
     expect((await api(llm, 'LLMAssistantSaveSchedule', { autoActivate: true })).success).toBe(true);
-    await setScenarios([turn(request, [check], 'Started.'), turn('More updates', [check], 'No changes.')]);
-    await send(llm, request);
+    const linked = { ...check, arguments: { ...check.arguments, task: { mode: 'linked' } } };
+    await setScenarios([turn(request, [linked], 'Started.'), turn('More updates', [check], 'No changes.')]);
+    await send(llm, request + ' Reply in this chat.');
     await expect(lastAssistant(llm)).toContainText('Started.');
-    expect(await records(llm)).toMatchObject([{ enabled: true }]);
+    expect((await toolResults())[0]).toMatchObject({ mode: 'linked', delivery: expect.stringContaining('final reply to this chat') });
+    expect(await records(llm)).toMatchObject([{ enabled: true, task: { mode: 'linked' } }]);
     await send(llm, 'More updates');
     await llm.locator('.llma-tool-approval button[data-decision="deny"]').click();
     await expect(lastAssistant(llm)).toContainText('No changes.');
@@ -116,20 +121,23 @@ test('task operations are scoped to the creating chat and stop after takeover in
         branches: [{ actions: [{ kind: 'increment', key: 'visits' }] }]
     };
     let made = await run('task_create', { title: 'Count visits', task });
-    expect(made).toMatchObject({ success: true, enabled: false });
+    expect(made).toMatchObject({ success: true, enabled: false, mode: 'silent', delivery: expect.stringContaining('No assistant replies') });
     let id = made.id;
     expect((await run('task_list', {}, other)).tasks).toEqual([]);
     for (let tool of ids.filter(t => !['task_list', 'task_create'].includes(t))) {
         expect((await run(tool, { id }, other)).success).toBe(false);
     }
     expect((await run('task_get', { id })).task.mode).toBe('silent');
-    expect((await run('task_resume', { id })).enabled).toBe(true);
+    expect(await run('task_resume', { id })).toMatchObject({ enabled: true, mode: 'silent', delivery: made.delivery });
     expect((await run('task_update', { id, title: 'Renamed' })).title).toBe('Renamed');
     expect((await run('task_state', { id, key: 'visits', value: 7 })).state.visits).toBe(7);
     expect((await run('task_run', { id })).success).toBe(true);
     await expect.poll(async () => (await run('task_state', { id })).state.visits).toBe(8);
     await expect.poll(async () => (await run('task_history', { id })).history.length).toBeGreaterThan(0);
     expect((await run('task_pause', { id })).enabled).toBe(false);
+    const edited = await run('task_update', { id, prompt: 'Continue the scene', task: { mode: 'persistent' } });
+    expect(edited).toMatchObject({ enabled: false, mode: 'persistent', delivery: expect.stringContaining('dedicated chat') });
+    expect((await run('task_get', { id })).delivery).toBe(edited.delivery);
     let [record] = await records(llm);
     expect((await api(llm, 'LLMAssistantSaveSchedule', { schedule: { ...record, title: 'Owned by user' } })).success).toBe(true);
     expect((await run('task_cancel', { id })).success).toBe(false);
