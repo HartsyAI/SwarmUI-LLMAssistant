@@ -423,6 +423,9 @@ function llmaBindThreadListEvents(list) {
             if (item.dataset.id != LLMAState.activeThreadId) {
                 llmaSwitchThread(item.dataset.id);
             }
+            else {
+                llmaInvalidateThreadNavigation();
+            }
         });
         item.addEventListener('keydown', (e) => {
             // F2 starts rename on the focused item (matches OS file-manager convention). Enter and Space need nothing here: the title is a button.
@@ -711,14 +714,22 @@ function llmaBeginRenameThread(itemEl) {
 }
 
 // -- Create Thread --
+// An older chat fetch must not replace a newer selection or fresh chat.
+let llmaThreadNavigationVersion = 0;
+function llmaInvalidateThreadNavigation() {
+    llmaThreadNavigationVersion++;
+}
+
 // Server creates the thread (assigns id/timestamps/title); we trust the returned blob.
 async function llmaCreateThread(assistantId) {
+    llmaInvalidateThreadNavigation();
+    const navigationVersion = llmaThreadNavigationVersion;
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
     const initialTitle = assistant ? `Chat with ${assistant.name}` : 'New Chat';
 
     let thread;
     let creationScope = llmaCodeMode.scopeVersion;
-    let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion;
+    let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion && navigationVersion == llmaThreadNavigationVersion;
     const rewriteCreation = llmaRewriteControls.onThreadCreating();
     try {
         const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
@@ -810,10 +821,12 @@ async function llmaSwitchThread(threadId) {
         return;
     }
 
+    const navigationVersion = ++llmaThreadNavigationVersion;
+
     try {
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
         // A turn may have started while the chat was loading. Keep its live approval controls attached.
-        if (LLMAState.isGenerating) {
+        if (LLMAState.isGenerating || navigationVersion != llmaThreadNavigationVersion) {
             return;
         }
         const thread = result?.thread
@@ -885,7 +898,9 @@ async function llmaSwitchThread(threadId) {
             document.getElementById('llma-sidebar')?.classList.remove('sidebar-open');
         }
     } catch {
-        llmaShowToast('Failed to load chat', 'error');
+        if (navigationVersion == llmaThreadNavigationVersion) {
+            llmaShowToast('Failed to load chat', 'error');
+        }
     }
 }
 
@@ -1076,6 +1091,7 @@ function llmaFilterThreads(query) {
 
 // -- UI State Helpers --
 function llmaShowWelcome() {
+    llmaInvalidateThreadNavigation();
     const welcome = document.getElementById('llma-welcome');
     const chat    = document.getElementById('llma-chat-panel');
     if (welcome) welcome.style.display = '';
