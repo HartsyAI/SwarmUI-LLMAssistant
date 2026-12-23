@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -491,6 +492,10 @@ public sealed class CodeToolsTests : IDisposable
     }
 
     // ---- definitions ----
+
+    [Fact]
+    public void EveryWorkspaceHandlerRequiresCodeModePermission()
+        => Assert.All(ToolConstants.CodeIds, id => Assert.Same(LLMAssistantAPI.PermCodeMode, ToolExecutorService.RequiredPermission(id)));
 
     [Fact]
     public void EveryCodeToolHasAnOffDefinitionWithAHandlerOfTheSameId()

@@ -51,17 +51,14 @@ public static class ToolExecutorService
         [ToolConstants.ScheduleCreate] = LLMAssistantAPI.PermToolSchedules,
         [ToolConstants.ScheduleList] = LLMAssistantAPI.PermToolSchedules,
         [ToolConstants.ScheduleCancel] = LLMAssistantAPI.PermToolSchedules,
-        [ToolConstants.CodeRead] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeWrite] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeEdit] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeGlob] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeGrep] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeBash] = LLMAssistantAPI.PermCodeMode,
-        [ToolConstants.CodeTodo] = LLMAssistantAPI.PermCodeMode,
     };
 
     static ToolExecutorService()
     {
+        foreach (string id in ToolConstants.CodeIds)
+        {
+            HandlerPermissions[id] = LLMAssistantAPI.PermCodeMode;
+        }
         foreach (string id in ToolConstants.TaskIds)
         {
             HandlerPermissions[id] = LLMAssistantAPI.PermToolSchedules;
