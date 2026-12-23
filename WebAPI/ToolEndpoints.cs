@@ -1,6 +1,7 @@
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.Services.Onboarding;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using SwarmUI.Utils;
@@ -146,17 +147,24 @@ public static class ToolEndpoints
         // result/asset associates with the active thread. Null for the Settings "Run Test" caller.
         string assistantId = rawInput["assistantId"]?.ToString();
         string threadId = rawInput["threadId"]?.ToString();
-        JObject args = (rawInput["arguments"] ?? rawInput["args"]) as JObject;
-        if (args is null)
+        JToken argToken = rawInput["arguments"] ?? rawInput["args"];
+        JObject args;
+        if (argToken is null)
         {
-            JToken argToken = rawInput["arguments"] ?? rawInput["args"];
-            if (argToken?.Type == JTokenType.String)
-            {
-                try { args = JObject.Parse(argToken.ToString()); }
-                catch { /* fall through */ }
-            }
+            args = new JObject();
         }
-        args ??= new JObject();
+        else if (argToken is JObject obj)
+        {
+            args = obj;
+        }
+        else if (argToken.Type == JTokenType.String && LLMMessageMapping.TryParseArguments(argToken.ToString(), out JObject parsed, out _))
+        {
+            args = parsed;
+        }
+        else
+        {
+            return new JObject { ["success"] = false, ["error"] = "Tool arguments must be one valid JSON object." };
+        }
         if (string.IsNullOrEmpty(toolId))
         {
             return new JObject { ["success"] = false, ["error"] = "toolId is required" };

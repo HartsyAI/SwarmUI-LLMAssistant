@@ -344,6 +344,112 @@ public class ToolTurnRunnerTests
         Assert.Equal("{\"tz\":", callTurn.ToolCalls![0]["arguments"]!.ToString());
     }
 
+    [Theory]
+    [InlineData("{\"content\":\"partial")]
+    [InlineData("{\"content\":\"ok\"")]
+    [InlineData("[]")]
+    [InlineData("{'content':'not JSON'}")]
+    [InlineData("{\"content\":\"a\",}")]
+    public async Task IncompleteOrNonObjectArgsMustNotDispatch(string args)
+    {
+        ScriptedChatProvider provider = new([Call("c1", "get_time", args), Stop(StopReason.ToolCall)], [Text("done"), Stop(StopReason.Stop)]);
+        int dispatched = 0;
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), new RecordingChatSink());
+        Assert.Equal(0, dispatched);
+        Assert.Equal(args, result.ToolEvents[0]!["arguments"]!.ToString());
+        Assert.Contains("not valid JSON", result.ToolEvents[0]!["result"]!["error"]!.ToString());
+        Assert.Equal(args, provider.Inputs[1].Messages.Single(m => m.Role == LLMRoles.Assistant && m.ToolCalls is { Count: > 0 }).ToolCalls![0]["arguments"]!.ToString());
+    }
+
+    [Fact]
+    public async Task AToolCallFromLengthStoppedRoundMustNotDispatch()
+    {
+        ScriptedChatProvider provider = new([Text("partial"), Call("c1", "get_time"), Call("c2", "get_time"), Stop(StopReason.Length)], [Text("done"), Stop(StopReason.Stop)]);
+        int dispatched = 0;
+        RecordingChatSink sink = new();
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), sink);
+        Assert.Equal(0, dispatched);
+        Assert.Equal("length", result.StopReason);
+        Assert.Empty(result.ToolEvents);
+        Assert.Equal(["chunk:partial", "done"], sink.Events);
+        Assert.Single(provider.Inputs);
+    }
+
+    [Fact]
+    public async Task LengthInLaterRoundDoesNotUndoEarlierToolResult()
+    {
+        ScriptedChatProvider provider = new([Call("c1", "get_time"), Stop(StopReason.ToolCall)], [Call("c2", "get_time"), Stop(StopReason.Length)]);
+        List<string> dispatched = [];
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (call, _) => { dispatched.Add(call.Id); return Task.FromResult(new JObject { ["ok"] = true }); }, []), new RecordingChatSink());
+        Assert.Equal(["c1"], dispatched);
+        Assert.Single(result.ToolEvents);
+        Assert.Equal("length", result.StopReason);
+    }
+
+    [Fact]
+    public async Task ACompletedCallWithoutAnExplicitStopStillDispatches()
+    {
+        ScriptedChatProvider provider = new([Call("c1", "get_time")], [Text("done"), Stop(StopReason.Stop)]);
+        int dispatched = 0;
+        await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), new RecordingChatSink());
+        Assert.Equal(1, dispatched);
+    }
+
+    [Fact]
+    public async Task ARelayedToolResultIsNotDiscardedAtLengthStop()
+    {
+        NativeToolCall call = new() { Id = "c1", Name = "get_time", Arguments = "{}" };
+        ScriptedChatProvider provider = new([Call("c1", "get_time"), new TextChunk { Kind = TextChunkKind.ToolResult, ToolCall = call, Text = "{\"ok\":true}" }, Stop(StopReason.Length)]);
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => throw new Exception("Already ran"), []), new RecordingChatSink());
+        Assert.True(result.ToolEvents[0]!["result"]!["ok"]!.Value<bool>());
+        Assert.Equal("length", result.StopReason);
+    }
+
+    [Fact]
+    public async Task ARelayedResultDoesNotReleaseOtherCallsFromALengthStoppedRound()
+    {
+        NativeToolCall first = new() { Id = "c1", Name = "get_time", Arguments = "{}" };
+        ScriptedChatProvider provider = new([
+            Call("c1", "get_time"), Call("c2", "get_time"),
+            new TextChunk { Kind = TextChunkKind.ToolResult, ToolCall = first, Text = "{\"ok\":true}" }, Stop(StopReason.Length)]);
+        int dispatched = 0;
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), new RecordingChatSink());
+        Assert.Equal(0, dispatched);
+        Assert.Single(result.ToolEvents);
+        Assert.True(result.ToolEvents[0]!["result"]!["ok"]!.Value<bool>());
+        Assert.Equal("length", result.StopReason);
+    }
+
+    [Fact]
+    public async Task RelayedCallIndexCanDisambiguateEmptyIds()
+    {
+        NativeToolCall first = new() { Id = "", Name = "get_time", Arguments = "{\"n\":1}" };
+        NativeToolCall second = new() { Id = "", Name = "get_time", Arguments = "{\"n\":2}" };
+        ScriptedChatProvider provider = new([
+            new TextChunk { Kind = TextChunkKind.NativeToolCall, ToolCallIndex = 0, ToolCall = first },
+            new TextChunk { Kind = TextChunkKind.NativeToolCall, ToolCallIndex = 1, ToolCall = second },
+            new TextChunk { Kind = TextChunkKind.ToolResult, ToolCallIndex = 1, ToolCall = second, Text = "{\"ok\":true}" }, Stop(StopReason.Length)]);
+        int dispatched = 0;
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), new RecordingChatSink());
+        Assert.Equal(0, dispatched);
+        Assert.Single(result.ToolEvents);
+        Assert.Equal(2, result.ToolEvents[0]!["arguments"]!["n"]!.Value<int>());
+        Assert.True(result.ToolEvents[0]!["result"]!["ok"]!.Value<bool>());
+    }
+
+    [Fact]
+    public async Task RelayedResultWithDuplicateIdsDoesNotReleaseTheSecondCall()
+    {
+        NativeToolCall relayed = new() { Id = "same", Name = "get_time", Arguments = "{}" };
+        ScriptedChatProvider provider = new([Call("same", "get_time"), Call("same", "get_time"),
+            new TextChunk { Kind = TextChunkKind.ToolResult, ToolCall = relayed, Text = "{\"ok\":true}" }, Stop(StopReason.Length)]);
+        int dispatched = 0;
+        ToolTurnOutcome result = await ToolTurnRunner.RunAsync(Input(GetTime()), Context(provider, (_, _) => { dispatched++; return Task.FromResult(new JObject()); }, []), new RecordingChatSink());
+        Assert.Equal(0, dispatched);
+        Assert.Single(result.ToolEvents);
+        Assert.True(result.ToolEvents[0]!["result"]!["ok"]!.Value<bool>());
+    }
+
     [Fact]
     public async Task AnErrorStopKeepsTheProvidersMessage()
     {

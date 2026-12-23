@@ -107,6 +107,14 @@ public static class LLMMessageMapping
         }
         try
         {
+            // Json.NET accepts non-JSON extensions (such as single quotes and trailing commas).
+            // Validate the complete wire text before parsing it into the host's JObject shape.
+            using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                problem = "they are not a JSON object";
+                return false;
+            }
             if (JToken.Parse(json) is JObject parsed)
             {
                 arguments = parsed;
@@ -115,6 +123,10 @@ public static class LLMMessageMapping
             problem = "they are not a JSON object";
         }
         catch (JsonException ex)
+        {
+            problem = ex.Message;
+        }
+        catch (System.Text.Json.JsonException ex)
         {
             problem = ex.Message;
         }
