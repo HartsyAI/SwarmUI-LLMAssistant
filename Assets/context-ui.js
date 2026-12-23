@@ -405,7 +405,7 @@ class LLMAContextUI {
             + (section ? `<pre class="llma-mem-section small">${llmaEscapeHtml(section)}</pre>` : `<div class="small text-muted">${translate('Nothing yet: the memory fills as the chat works and as summaries are written.')}</div>`)
             + `<div class="small fw-bold mt-2 mb-1">${translate('Pinned messages')}</div>${pinnedHtml}`
             + (generatedHtml ? `<div class="small fw-bold mt-2">${translate('Generated notes')}</div><div class="small text-muted">${translate('Edit notes from each summary below. The summary and earlier messages can also contain outdated details.')}</div>${generatedHtml}` : '')
-            + `<div class="small text-muted mt-2">${translate('Stored for this chat. Enter one item per line in lists. Generated notes stay separate.')}</div>${notes}`
+            + `<div class="small text-muted mt-2">${translate('Stored for this chat. Enter one item per line in lists. A stored goal overrides generated goals; leave it blank to use the latest generated goal. Generated notes stay separate.')}</div>${notes}`
             + `<details><summary>${translate('Advanced · Stored notes (JSON)')}</summary><textarea class="form-control llma-mem-json" rows="10" spellcheck="false">${llmaEscapeHtml(JSON.stringify(memory, null, 2))}</textarea></details>`
             + `<div class="d-flex gap-2 pt-1"><button type="button" class="basic-button btn-sm llma-mem-save">${translate('Save memory')}</button>`
             + `<span class="small text-muted align-self-center">${translate('Edits are cut to the memory\'s caps; the open tasks and touched files are not stored here.')}</span></div>`

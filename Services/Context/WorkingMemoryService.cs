@@ -18,8 +18,19 @@ public static class WorkingMemoryService
 
     /// <summary>The memory the model is given: the stored notes, then the summarizer's updates that still apply to the chat's active path, oldest first.
     /// An update applies while the messages its summary covers are still the start of the active path (the check <see cref="CompactionPlanner.FindActive"/>
-    /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too.</summary>
-    public static JObject Get(JObject thread) => WorkingMemory.Merge(Stored(thread), Generated(thread));
+    /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too. A nonempty stored goal is the owner's and takes priority;
+    /// without one, the newest applicable generated goal remains in effect.</summary>
+    public static JObject Get(JObject thread)
+    {
+        JObject stored = Stored(thread);
+        string ownerGoal = stored.Value<string>("goal") ?? "";
+        JObject memory = WorkingMemory.Merge(stored, Generated(thread));
+        if (!string.IsNullOrEmpty(ownerGoal))
+        {
+            memory["goal"] = ownerGoal;
+        }
+        return memory;
+    }
 
     /// <summary>Replay generated notes separately. A correction on one branch cannot remove a stored fact or pin.</summary>
     internal static JObject Generated(JObject thread)
