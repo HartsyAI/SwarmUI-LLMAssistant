@@ -187,6 +187,7 @@ public sealed partial class TaskRuntime
         ToolTurnContext context = new()
         {
             Session = session, ThreadId = _threadId, AssistantId = _assistant, ApprovalMode = turn.ApprovalMode, Budget = _budget,
+            MessageLimitOmitted = turn.MessageLimitOmitted, WindowOmitted = turn.HistoryOverflowMessages,
         };
         using BackgroundSink sink = new(_user, _threadId, limits);
         ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(turn.Input, context, sink, ct);
@@ -204,6 +205,10 @@ public sealed partial class TaskRuntime
                 return;
             }
             JObject reply = new() { ["role"] = Roles.Assistant, ["kind"] = "task_reply", ["content"] = text };
+            if (turn.MessageLimitOmitted > 0 || turn.HistoryOverflowMessages > 0)
+            {
+                reply["meta"] = new JObject { ["messageLimitOmitted"] = turn.MessageLimitOmitted, ["windowOmitted"] = turn.HistoryOverflowMessages };
+            }
             JObject updated = ThreadStorageService.AppendMessage(_user, _chatId, reply, _leaf) ?? throw new OperationCanceledException("The conversation changed.");
             ScheduleStore.Mutate(_user, _id, s =>
             {

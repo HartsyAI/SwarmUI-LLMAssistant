@@ -42,6 +42,9 @@ public sealed class ToolTurnContext
     /// <summary>The compute device the model ran on, stored in the reply's meta.</summary>
     public string DeviceLabel;
 
+    /// <summary>History omitted by the configured message limit and by window fitting, respectively.</summary>
+    public int MessageLimitOmitted, WindowOmitted;
+
     /// <summary>Whether the reply becomes the thread's active leaf (only lane 0 does in compare mode).</summary>
     public bool SetActiveLeaf = true;
 
@@ -352,6 +355,14 @@ public static class ToolTurnRunner
         if (!string.IsNullOrEmpty(ctx.DeviceLabel))
         {
             meta["device"] = ctx.DeviceLabel;
+        }
+        if (ctx.MessageLimitOmitted > 0)
+        {
+            meta["messageLimitOmitted"] = ctx.MessageLimitOmitted;
+        }
+        if (ctx.WindowOmitted > 0)
+        {
+            meta["windowOmitted"] = ctx.WindowOmitted;
         }
         if (outcome.Error is not null)
         {

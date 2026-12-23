@@ -220,6 +220,24 @@ public class CompactionPlannerTests
     }
 
     [Fact]
+    public void MessageLimitCountsOnlyUnsummarizedMessagesItOmits()
+    {
+        JObject thread = Thread(12);
+        JObject settings = new() { ["parameters"] = new JObject { ["maxContextMessages"] = 2 } };
+        List<ChatMessageData> plain = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, new JObject(), out int withoutSummary);
+        Assert.Equal(2, plain.Count);
+        Assert.Equal(10, withoutSummary);
+        List<JObject> path = Path(thread);
+        WithRecord(thread, RecordFor(path, 7));
+        List<ChatMessageData> summarized = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, new JObject(), out int withSummary);
+        Assert.Equal(3, summarized.Count);
+        Assert.Equal(1, withSummary);
+        Assert.Contains("the summary", summarized[0].Content);
+        ChatEndpoints.BuildHistoryWithMessageLimit(thread, new JObject(), new JObject(), out int unlimited);
+        Assert.Equal(0, unlimited);
+    }
+
+    [Fact]
     public void ContextUsesTheNewestReportedFigureAndEstimatesWhatCameAfter()
     {
         JObject thread = Thread(6, (i, m) =>

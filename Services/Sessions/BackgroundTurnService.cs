@@ -310,6 +310,8 @@ public static class BackgroundTurnService
                 ThreadId = entry.ThreadId,
                 AssistantId = prepared.AssistantId,
                 ApprovalMode = prepared.ApprovalMode,
+                MessageLimitOmitted = prepared.MessageLimitOmitted,
+                WindowOmitted = prepared.HistoryOverflowMessages,
             };
             using BackgroundSink sink = new(user, entry.ThreadId, entry.Limits);
             ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(prepared.Input, context, sink, cts.Token);

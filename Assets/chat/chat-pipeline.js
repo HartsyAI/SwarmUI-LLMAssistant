@@ -355,6 +355,7 @@
         const bubble = document.querySelector(`[data-msg-id="${assistantMsgId}"] .llma-msg-bubble`);
         const startTime = performance.now();
         let firstChunk = true;
+        let messageLimitOmitted = 0, windowOmitted = 0;
         // The model list is a snapshot and may be stale after a load, unload, or switch.
         // Only a backend status event can tell us that this request is loading a model.
         llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
@@ -379,6 +380,11 @@
                 else if (data.compaction || data.compactionFailed || data.compactionSkipped) {
                     llmaShowLoadStatusInBubble(bubble, translate('Processing prompt'));
                 }
+                if (data.contextMessageLimit > 0) {
+                    messageLimitOmitted = data.contextMessageLimit;
+                    return;
+                }
+                if (data.contextTrimmed > 0) windowOmitted = data.contextTrimmed;
                 if (llmaContext.onFrame(data)) {
                     return;
                 }
@@ -499,6 +505,8 @@
                         msg.content = cleanFull;
                         msg.rawContent = fullRaw;
                         msg.meta = { genTime: elapsed, model: modelName };
+                        if (messageLimitOmitted) msg.meta.messageLimitOmitted = messageLimitOmitted;
+                        if (windowOmitted) msg.meta.windowOmitted = windowOmitted;
                         if (data.truncated) msg.meta.truncated = true;
                         if (data.reason) msg.meta.reason = data.reason;
                         if (data.stopReason) msg.meta.stopReason = data.stopReason;
@@ -529,6 +537,7 @@
                         if (modelName) parts.push(modelName);
                         parts.push(`${elapsed}s`);
                         if (data.stopReason === 'length') parts.push(translate('cut off (max tokens)'));
+                        parts.push(...llmaHistoryOmissionLabels({ messageLimitOmitted, windowOmitted }));
                         metaDiv.textContent = parts.join(' · ');
                         metaDiv.classList.toggle('llma-msg-meta-truncated', data.stopReason === 'length');
                     }

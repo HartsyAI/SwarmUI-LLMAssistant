@@ -331,6 +331,8 @@
                 if (!ctl || ctl.isDone()) {
                     return;
                 }
+                if (data.contextMessageLimit > 0) { lanes[lane].node.meta.messageLimitOmitted = data.contextMessageLimit; return; }
+                if (data.contextTrimmed > 0) { lanes[lane].node.meta.windowOmitted = data.contextTrimmed; return; }
                 if (data.status) { ctl.status(data); return; }
                 if (data.chunk)  { ctl.chunk(data.chunk); }
                 if (data.iteration !== undefined) ctl.newIteration();
@@ -439,7 +441,7 @@
                 const metaEl = L.col && L.col.querySelector('.llma-msg-meta');
                 if (metaEl) {
                     let devLabel = (L.device && L.device != 'cloud') ? `${llmaDeviceLabel(L.device)} · ` : '';
-                    metaEl.textContent = `${devLabel}${elapsed}s${data.truncated ? ' · ' + translate('truncated') : ''}${data.stopReason === 'length' ? ' · ' + translate('cut off (max tokens)') : ''}`;
+                    metaEl.textContent = [`${devLabel}${elapsed}s${data.truncated ? ' · ' + translate('truncated') : ''}${data.stopReason === 'length' ? ' · ' + translate('cut off (max tokens)') : ''}`, ...llmaHistoryOmissionLabels(L.node.meta)].join(' · ');
                     metaEl.classList.toggle('llma-msg-meta-truncated', data.stopReason === 'length');
                 }
             },
@@ -636,7 +638,7 @@
             const metaEl = col.querySelector('.llma-msg-meta');
             if (metaEl) {
                 const cutOff = node.meta && node.meta.stopReason === 'length';
-                metaEl.textContent = `${label}${node.meta && node.meta.genTime ? ` · ${node.meta.genTime}s` : ''}${cutOff ? ' · ' + translate('cut off (max tokens)') : ''}`;
+                metaEl.textContent = [`${label}${node.meta && node.meta.genTime ? ` · ${node.meta.genTime}s` : ''}${cutOff ? ' · ' + translate('cut off (max tokens)') : ''}`, ...llmaHistoryOmissionLabels(node.meta)].join(' · ');
                 metaEl.classList.toggle('llma-msg-meta-truncated', !!cutOff);
             }
             col.querySelector('.llma-msg-body').appendChild(llmaBuildCompareActions(node.id));

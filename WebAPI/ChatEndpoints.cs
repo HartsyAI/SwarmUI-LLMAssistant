@@ -965,7 +965,12 @@ public static class ChatEndpoints
             {
                 await SendWsFrame(socket, new JObject { ["toolsUnsupported"] = prepared.ToolsUnsupportedModel });
             }
-            await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: prepared.ApprovalMode);
+            if (prepared.MessageLimitOmitted > 0)
+            {
+                await SendWsFrame(socket, new JObject { ["contextMessageLimit"] = prepared.MessageLimitOmitted });
+            }
+            await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: prepared.ApprovalMode,
+                messageLimitOmitted: prepared.MessageLimitOmitted, windowOmitted: prepared.HistoryOverflowMessages);
         }
         catch
         {
@@ -1253,7 +1258,7 @@ public static class ChatEndpoints
         // Build the active-branch history ONCE; it's identical for every lane (same prompt, same context).
         // Each lane gets its own ExtendedLLMInput (its own model, device and tool rounds). Attached documents are fitted to the smallest window among the models.
         int smallestWindow = await ChatDocuments.SmallestWindowAsync(session, thread, modelsArr.Select(e => e is JObject lane ? lane["model"]?.ToString() : e?.ToString()), settings);
-        List<ChatMessageData> baseHistory = BuildHistoryFromThread(thread, settings, rawInput, session.User, smallestWindow);
+        List<ChatMessageData> baseHistory = BuildHistoryWithMessageLimit(thread, settings, rawInput, out int messageLimitOmitted, session.User, smallestWindow);
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         bool toolsOn = EffectiveToolsEnabled(thread, assistantId, settings, session.User);
         List<JObject> enabledTools = toolsOn
@@ -1324,6 +1329,10 @@ public static class ChatEndpoints
                 {
                     await SendJsonLane(socket, sendLock, lane, new JObject { ["contextTrimmed"] = omitted });
                 }
+                if (messageLimitOmitted > 0)
+                {
+                    await SendJsonLane(socket, sendLock, lane, new JObject { ["contextMessageLimit"] = messageLimitOmitted });
+                }
                 ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(laneHistory, systemPrompt, L.Model, session.User, laneProfile.ToolReplayChars);
                 input.RequestSession = session;
                 input.ConversationId = ThreadConversationId(threadId);
@@ -1344,7 +1353,8 @@ public static class ChatEndpoints
                     clientAssistantMessageId: L.AssistantMessageId,
                     lane: lane, sendLock: sendLock, parentMessageId: parentUserId,
                     compareGroupId: parentUserId, deviceLabel: L.Device, setActiveLeaf: lane == 0,
-                    ct: cts.Token, approvalMode: ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
+                    ct: cts.Token, approvalMode: ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools),
+                    messageLimitOmitted: messageLimitOmitted, windowOmitted: omitted);
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
@@ -1439,6 +1449,10 @@ public static class ChatEndpoints
     }
 
     internal static List<ChatMessageData> BuildHistoryFromThread(JObject thread, JObject settings, JObject rawInput, User user = null, int contextWindow = 0)
+        => BuildHistoryWithMessageLimit(thread, settings, rawInput, out _, user, contextWindow);
+
+    /// <summary>Builds the active history and reports messages omitted by the message limit after summary substitution.</summary>
+    internal static List<ChatMessageData> BuildHistoryWithMessageLimit(JObject thread, JObject settings, JObject rawInput, out int messageLimitOmitted, User user = null, int contextWindow = 0)
     {
         List<ChatMessageData> history = [];
         // Branch model: the LLM only ever sees the ACTIVE path (root → active leaf), never off-path siblings.
@@ -1501,6 +1515,7 @@ public static class ChatEndpoints
         List<ChatMessageData> sent = leadsWithSummary
             ? [history[0], .. TruncateHistory(history.GetRange(1, history.Count - 1), settings, rawInput)]
             : TruncateHistory(history, settings, rawInput);
+        messageLimitOmitted = history.Count - sent.Count;
         if (user is not null)
         {
             ChatDocuments.AddToHistory(user, savedPath, summary, sentPath, history, sent, DocumentCaps.From(settings).Budget(contextWindow));
