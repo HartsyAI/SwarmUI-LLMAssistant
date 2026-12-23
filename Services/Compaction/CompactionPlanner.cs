@@ -301,9 +301,18 @@ public static class CompactionPlanner
     public static bool IsDue(long contextTokens, int window, double threshold)
         => window > 0 && threshold is > 0 and <= 1 && contextTokens >= window * threshold;
 
+    /// <summary>The default transcript limits used when no explicit working context window is configured.</summary>
+    internal const int TranscriptMessageChars = 6000, TranscriptToolArgsChars = 300;
+
+    /// <summary>Whether the default transcript would omit part of a message or a tool call's arguments.</summary>
+    internal static bool TranscriptWouldClip(IEnumerable<JObject> messages)
+        => messages.Any(message => (message["content"]?.ToString().Length ?? 0) > TranscriptMessageChars
+            || (message["toolCalls"] as JArray)?.OfType<JObject>().Any(call =>
+                (call["arguments"]?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 0) > TranscriptToolArgsChars) == true);
+
     /// <summary>The text of <paramref name="messages"/> for the summarizer to read: role, text, and one line per tool call, each message cut to
     /// <paramref name="perMessageChars"/> characters and tool arguments to <paramref name="perToolArgsChars"/> characters.</summary>
-    public static string BuildTranscript(IEnumerable<JObject> messages, int perMessageChars = 6000, int perToolArgsChars = 300)
+    public static string BuildTranscript(IEnumerable<JObject> messages, int perMessageChars = TranscriptMessageChars, int perToolArgsChars = TranscriptToolArgsChars)
     {
         StringBuilder sb = new();
         foreach (JObject message in messages)
@@ -336,7 +345,7 @@ public static class CompactionPlanner
         {
             sb.AppendLine("Conversation to summarize:");
         }
-        sb.AppendLine(BuildTranscript(plan.ToSummarize, preserveFullText ? int.MaxValue : 6000, preserveFullText ? int.MaxValue : 300));
+        sb.AppendLine(BuildTranscript(plan.ToSummarize, preserveFullText ? int.MaxValue : TranscriptMessageChars, preserveFullText ? int.MaxValue : TranscriptToolArgsChars));
         if (!string.IsNullOrWhiteSpace(extraInstructions))
         {
             sb.AppendLine().Append("Also: ").AppendLine(extraInstructions.Trim());

@@ -101,6 +101,10 @@ public static class CompactionService
         string summary = null;
         JObject update = null;
         bool bounded = ContextProfileService.HasWorkingWindow(model, profileSettings, thread);
+        if (!bounded && CompactionPlanner.TranscriptWouldClip(plan.ToSummarize))
+        {
+            throw new SwarmReadableErrorException("A message or tool argument is too long to summarize safely. Set a working context window for this model or shorten the message, then try again.");
+        }
         double ratio = bounded ? TokenCalibrationService.RatioFor(session?.User, model) : 0;
         CompactionRecord previous = plan.Previous;
         int offset = 0;
@@ -151,7 +155,7 @@ public static class CompactionService
                 input.ConversationId = null;
                 LLMGenerateResult result = await (summarize ?? LLMDispatcher.GenerateDetailed)(input, ct);
                 ct.ThrowIfCancellationRequested();
-                if (bounded && result?.FinishReason == LLMGenerateResult.Length)
+                if (result?.FinishReason == LLMGenerateResult.Length)
                 {
                     // A cut-off answer is not safe to use as a rolling summary or mark as covering messages.
                     // A failed optional retry leaves its already-complete first answer intact.

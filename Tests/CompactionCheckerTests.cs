@@ -277,6 +277,66 @@ public class CompactionCheckerTests
         Assert.Equal("m3", record.UpToMessageId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DefaultSummaryRefusesInputThatWouldBeClipped(bool toolArguments)
+    {
+        JObject thread = Thread(8);
+        if (toolArguments)
+        {
+            thread["messages"][0]["toolCalls"] = new JArray(new JObject { ["name"] = "test", ["arguments"] = new JObject { ["value"] = new string('x', 350) + " END_SENTINEL" } });
+        }
+        else
+        {
+            thread["messages"][0]["content"] = new string('x', 6000) + " END_SENTINEL";
+        }
+        string original = thread.ToString();
+        int calls = 0;
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new LLMGenerateResult("summary", "", LLMGenerateResult.Stop));
+        }));
+        Assert.Contains("too long to summarize safely", error.Message);
+        Assert.Equal(0, calls);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TruncatedFirstSummaryNeverClaimsCoverage(bool bounded)
+    {
+        JObject thread = Thread(8);
+        if (bounded) thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8192, ["summaryMaxTokens"] = 500 };
+        string original = thread.ToString();
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(() => CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None,
+            (_, _) => Task.FromResult(new LLMGenerateResult("partial summary", "", LLMGenerateResult.Length))));
+        Assert.Contains("summary was cut off", error.Message);
+        Assert.Equal(original, thread.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TruncatedCheckerRetryKeepsTheCompleteFirstSummary(bool bounded)
+    {
+        JObject thread = Thread(8);
+        if (bounded) thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 8192, ["summaryMaxTokens"] = 500 };
+        int calls = 0;
+        (CompactionRecord record, JObject update) = await CompactionService.SummarizeWithUpdateAsync(thread, null, "model-a", null, CancellationToken.None, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(calls == 1
+                ? new LLMGenerateResult("First complete summary\nWORKING_MEMORY: {\"goal\":\"ship it\"}", "", LLMGenerateResult.Stop)
+                : new LLMGenerateResult("cut short", "", LLMGenerateResult.Length));
+        });
+        Assert.Equal(2, calls);
+        Assert.Equal("First complete summary", record.Summary);
+        Assert.Equal("ship it", update!["goal"]!.ToString());
+    }
+
     [Fact]
     public async Task TruncatedChunkNeverClaimsCoverage()
     {

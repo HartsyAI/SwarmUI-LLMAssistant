@@ -391,6 +391,25 @@ test('/compact on a chat too short to shorten says so and sends nothing', async 
     await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
 });
 
+test('/compact refuses to cover a message that would be clipped', async ({ llm }, testInfo) => {
+    await setContext(llm, { auto: false });
+    let original = 'scene ' + 'x'.repeat(6000) + ' END_SENTINEL';
+    await setScenarios([exchange('END_SENTINEL', 'First reply.', 100), exchange('next turn', 'Second reply.', 100), exchange('last turn', 'Third reply.', 100)]);
+    await exchangeWith(llm, original, 'First reply.');
+    await exchangeWith(llm, 'next turn', 'Second reply.');
+    await exchangeWith(llm, 'last turn', 'Third reply.');
+    let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let before = (await mockRequests()).length;
+    await send(llm, '/compact');
+    await expect(llm.locator('.llma-toast')).toContainText('too long to summarize safely');
+    await llm.screenshot({ path: testInfo.outputPath('summary-refused.png') });
+    expect((await mockRequests()).length).toBe(before);
+    await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
+    let stored = await api(llm, 'LLMAssistantGetThread', { threadId });
+    expect(stored.thread.messages.find((m: any) => m.role === 'user').content).toBe(original);
+    expect(stored.activeCompaction).toBeUndefined();
+});
+
 test('a summary stops applying when a message it covers is edited, or the chat is forked before it', async ({ llm }) => {
     await setScenarios([summarizer('SUMMARY: stale soon.'), exchange('one', 'A.', 100), exchange('two', 'B.', 200), exchange('three', 'C.', 300)]);
     for (let [text, reply] of [['one', 'A.'], ['two', 'B.'], ['three', 'C.']]) {
