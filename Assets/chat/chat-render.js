@@ -9,8 +9,8 @@
     /** Compact, distinct reasons why this reply did not receive earlier messages. */
     function llmaHistoryOmissionLabels(meta) {
         let parts = [];
-        if (meta?.messageLimitOmitted > 0) parts.push(translate('{0} omitted by message limit').replace('{0}', meta.messageLimitOmitted));
-        if (meta?.windowOmitted > 0) parts.push(translate('{0} omitted to fit context window').replace('{0}', meta.windowOmitted));
+        if (meta?.messageLimitOmitted > 0) parts.push(translate(meta.messageLimitOmitted == 1 ? '1 earlier message omitted by message limit' : '{0} earlier messages omitted by message limit').replace('{0}', meta.messageLimitOmitted));
+        if (meta?.windowOmitted > 0) parts.push(translate(meta.windowOmitted == 1 ? '1 earlier message omitted to fit context window' : '{0} earlier messages omitted to fit context window').replace('{0}', meta.windowOmitted));
         return parts;
     }
 

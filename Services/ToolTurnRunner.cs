@@ -356,8 +356,14 @@ public static class ToolTurnRunner
         {
             meta["device"] = ctx.DeviceLabel;
         }
-        if (ctx.MessageLimitOmitted > 0) meta["messageLimitOmitted"] = ctx.MessageLimitOmitted;
-        if (ctx.WindowOmitted > 0) meta["windowOmitted"] = ctx.WindowOmitted;
+        if (ctx.MessageLimitOmitted > 0)
+        {
+            meta["messageLimitOmitted"] = ctx.MessageLimitOmitted;
+        }
+        if (ctx.WindowOmitted > 0)
+        {
+            meta["windowOmitted"] = ctx.WindowOmitted;
+        }
         if (outcome.Error is not null)
         {
             meta["error"] = outcome.Error;
