@@ -53,6 +53,40 @@ public static class WorkingMemoryService
         return updates;
     }
 
+    /// <summary>Changes one still-applicable generated update only if it has not changed since it was shown to the user.</summary>
+    internal static string SetGeneratedUpdate(JObject thread, string id, JObject expected, JObject update)
+    {
+        JObject record = (thread?["compactions"] as JArray)?.OfType<JObject>().FirstOrDefault(r => r.Value<string>("id") == id);
+        CompactionRecord parsed = CompactionRecord.FromJson(record);
+        if (parsed?.WorkingMemoryUpdate is null)
+        {
+            return "The generated notes no longer exist. Reopen memory and try again.";
+        }
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        int index = CompactionPlanner.IndexOf(path, parsed.UpToMessageId);
+        if (index < 0 || CompactionPlanner.Fingerprint(path.Take(index + 1)) != parsed.CoverHash)
+        {
+            return "These generated notes no longer apply to this branch. Reopen memory.";
+        }
+        if (!JToken.DeepEquals(record["workingMemoryUpdate"], expected))
+        {
+            return "These generated notes changed. Reopen memory and try again.";
+        }
+        foreach (JProperty field in update.Properties())
+        {
+            if (field.Name == "goal" ? field.Value.Type != JTokenType.String
+                : !WorkingMemory.ListKeys.Contains(field.Name) || field.Value is not JArray list || list.Any(v => v.Type != JTokenType.String))
+            {
+                return "Generated notes must contain a goal and lists of text.";
+            }
+        }
+        JObject clean = WorkingMemory.Normalize(update);
+        clean.Remove("commands");
+        clean.Remove("pinned");
+        record["workingMemoryUpdate"] = clean;
+        return null;
+    }
+
     /// <summary>Replaces a chat's working memory with <paramref name="memory"/> (normalized). Returns the chat as it now is, or null when it was not found.</summary>
     public static JObject Save(User user, string threadId, JToken memory)
         => ThreadStorageService.Mutate(user, threadId, t =>

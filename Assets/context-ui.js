@@ -380,6 +380,17 @@ class LLMAContextUI {
             return `<label class="d-block my-2">${translate(label)}
                 <textarea class="form-control form-control-sm" data-note="${key}" rows="2">${llmaEscapeHtml(value)}</textarea></label>`;
         }).join('');
+        let generated = (data.compactions || []).filter(record => record.memoryActive && record.workingMemoryUpdate && typeof record.workingMemoryUpdate == 'object');
+        let generatedHtml = generated.map(record => {
+            let update = record.workingMemoryUpdate;
+            let rows = fields.map(([key, label]) => {
+                let value = key == 'goal' ? update.goal || '' : (Array.isArray(update[key]) ? update[key].join('\n') : '');
+                return `<label class="d-block my-2">${translate(label)}<textarea class="form-control form-control-sm" data-generated-note="${key}" rows="2">${llmaEscapeHtml(value)}</textarea></label>`;
+            }).join('');
+            let when = record.createdAt ? new Date(record.createdAt).toLocaleString() : '';
+            return `<details class="llma-generated-memory mt-2" data-compaction="${llmaEscapeHtml(record.id)}"><summary>${translate('Generated notes from summary')} · ${llmaEscapeHtml(when)} · ${llmaEscapeHtml(record.model || '')}</summary>${rows}`
+                + `<button type="button" class="basic-button btn-sm llma-generated-save">${translate('Save generated notes')}</button></details>`;
+        }).join('');
         let pinnedHtml = pinned.length == 0
             ? `<div class="small text-muted">${translate('No pinned messages. Pin one from its actions under the message.')}</div>`
             : `<ul class="list-group list-group-flush">${pinned.map(p => `<li class="list-group-item bg-transparent d-flex align-items-start gap-2">`
@@ -389,6 +400,7 @@ class LLMAContextUI {
             + `<div class="small fw-bold mb-1">${translate('What the model sees')}</div>`
             + (section ? `<pre class="llma-mem-section small">${llmaEscapeHtml(section)}</pre>` : `<div class="small text-muted">${translate('Nothing yet: the memory fills as the chat works and as summaries are written.')}</div>`)
             + `<div class="small fw-bold mt-2 mb-1">${translate('Pinned messages')}</div>${pinnedHtml}`
+            + (generatedHtml ? `<div class="small fw-bold mt-2">${translate('Generated notes')}</div><div class="small text-muted">${translate('Edit notes from each summary below. The summary and earlier messages can also contain outdated details.')}</div>${generatedHtml}` : '')
             + `<div class="small text-muted mt-2">${translate('Stored for this chat. Enter one item per line in lists. Generated notes stay separate.')}</div>${notes}`
             + `<details><summary>${translate('Advanced · Stored notes (JSON)')}</summary><textarea class="form-control llma-mem-json" rows="10" spellcheck="false">${llmaEscapeHtml(JSON.stringify(memory, null, 2))}</textarea></details>`
             + `<div class="d-flex gap-2 pt-1"><button type="button" class="basic-button btn-sm llma-mem-save">${translate('Save memory')}</button>`
@@ -399,9 +411,16 @@ class LLMAContextUI {
         }
         let raw = body.querySelector('.llma-mem-json');
         let inputs = body.querySelectorAll('[data-note]');
+        let generatedEditors = body.querySelectorAll('.llma-generated-memory');
+        let disableGenerated = () => {
+            for (let editor of generatedEditors) {
+                for (let control of editor.querySelectorAll('textarea, button')) control.disabled = true;
+            }
+        };
         // Only one editor owns a draft at once. Preserve stored commands and pins.
         raw.oninput = () => {
             this.memoryDirty = true;
+            disableGenerated();
             for (let input of inputs) {
                 input.disabled = true;
             }
@@ -409,6 +428,7 @@ class LLMAContextUI {
         for (let input of inputs) {
             input.oninput = () => {
                 this.memoryDirty = true;
+                disableGenerated();
                 raw.readOnly = true;
                 let draft = JSON.parse(raw.value);
                 draft[input.dataset.note] = input.dataset.note == 'goal' ? input.value : input.value.split('\n').map(line => line.trim()).filter(Boolean);
@@ -416,6 +436,47 @@ class LLMAContextUI {
             };
         }
         body.querySelector('.llma-mem-save').addEventListener('click', () => this.saveMemory());
+        for (let editor of generatedEditors) {
+            for (let input of editor.querySelectorAll('textarea')) {
+                input.addEventListener('input', () => {
+                    this.memoryDirty = true;
+                    raw.disabled = true;
+                    for (let stored of inputs) stored.disabled = true;
+                    body.querySelector('.llma-mem-save').disabled = true;
+                    for (let other of generatedEditors) {
+                        if (other != editor) {
+                            for (let control of other.querySelectorAll('textarea, button')) control.disabled = true;
+                        }
+                    }
+                });
+            }
+            editor.querySelector('.llma-generated-save').addEventListener('click', () => this.saveGeneratedMemory(editor));
+        }
+    }
+
+    /** Save one generated update, rejecting stale content or a branch that no longer contains its summary. */
+    async saveGeneratedMemory(editor) {
+        let record = (this.compactions?.compactions || []).find(item => item.id == editor.dataset.compaction);
+        if (!record || this.compactions?.threadId != this.threadId()) {
+            llmaShowToast(translate('Reopen memory for the selected chat.'), 'error');
+            return;
+        }
+        let update = {};
+        for (let input of editor.querySelectorAll('[data-generated-note]')) {
+            update[input.dataset.generatedNote] = input.dataset.generatedNote == 'goal' ? input.value : input.value.split('\n').map(line => line.trim()).filter(Boolean);
+        }
+        let request = this.request;
+        let snapshot = JSON.stringify(update);
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantUpdateCompaction', { threadId: this.threadId(), compactionId: record.id, workingMemoryUpdate: update, expectedWorkingMemoryUpdate: record.workingMemoryUpdate }), translate('Could not save generated notes'));
+        let now = {};
+        for (let input of editor.querySelectorAll('[data-generated-note]')) {
+            now[input.dataset.generatedNote] = input.dataset.generatedNote == 'goal' ? input.value : input.value.split('\n').map(line => line.trim()).filter(Boolean);
+        }
+        if (reply?.success && request == this.request && snapshot == JSON.stringify(now)) {
+            this.memoryDirty = false;
+            llmaShowToast(translate('Generated notes saved.'), 'success');
+            if (await this.loadCompactions() && request == this.request && !this.memoryDirty) this.renderMemory();
+        }
     }
 
     /** Saves the edited working-memory JSON. */
