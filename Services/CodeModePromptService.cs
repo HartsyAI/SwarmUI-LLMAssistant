@@ -85,6 +85,56 @@ public static class CodeModePromptService
         "This workspace has no AGENTS.md: before relying on a build or test command, find it (look for *.csproj, package.json, Makefile or a README), "
         + "and offer to record the commands in an AGENTS.md.";
 
+    /// <summary>The canonical tools named in the built-in preambles.</summary>
+    private static readonly string[] PreambleTools = [ToolConstants.CodeMap, ToolConstants.CodeGlob, ToolConstants.CodeGrep, ToolConstants.CodeRead,
+        ToolConstants.CodeEdit, ToolConstants.CodeWrite, ToolConstants.CodeTodo, ToolConstants.CodeCheck, ToolConstants.CodeBash];
+
+    /// <summary>The built-in instructions for the tools actually offered. Null keeps the all-tools defaults for existing callers.</summary>
+    internal static string PreambleForTools(bool compact, IReadOnlySet<string> offered)
+    {
+        if (offered is null || PreambleTools.All(offered.Contains))
+        {
+            return compact ? DefaultCompactPreamble : DefaultPreamble;
+        }
+        List<string> lines = ["# Working as a coding agent", "", compact ? "Use the available workspace tools. Inspect before changing; do not guess."
+            : "Work in the workspace with the tools available to this chat. Inspect before changing; do not guess file contents."];
+        if (offered.Contains(ToolConstants.CodeMap))
+        {
+            lines.Add("- code_map shows the workspace's shape.");
+        }
+        List<string> search = new[] { ToolConstants.CodeGlob, ToolConstants.CodeGrep }.Where(offered.Contains).ToList();
+        if (search.Count > 0)
+        {
+            lines.Add($"- Find files with {string.Join(" and ", search)}.");
+        }
+        if (offered.Contains(ToolConstants.CodeRead))
+        {
+            lines.Add("- Read files with code_read before editing.");
+        }
+        if (offered.Contains(ToolConstants.CodeEdit))
+        {
+            lines.Add("- Use code_edit for exact replacements; copy oldText from what you read.");
+        }
+        if (offered.Contains(ToolConstants.CodeWrite))
+        {
+            lines.Add("- Use code_write for a new file or a full rewrite.");
+        }
+        if (offered.Contains(ToolConstants.CodeTodo))
+        {
+            lines.Add("- For three or more steps, keep the task list with code_todo.");
+        }
+        List<string> checks = new[] { ToolConstants.CodeCheck, ToolConstants.CodeBash }.Where(offered.Contains).ToList();
+        if (checks.Count > 0)
+        {
+            lines.Add($"- Check changes with {string.Join(" or ", checks)} unless project instructions say not to.");
+        }
+        lines.Add("- If a required capability is unavailable, explain what remains instead of claiming it was done.");
+        lines.Add("- Make one tool call at a time and read its result; use one valid JSON object for arguments.");
+        lines.Add("- Respect refused calls. Ask if the request is unclear or a change could lose work.");
+        lines.Add("- Finish with what changed, how it was checked and what remains. Project instructions take precedence.");
+        return string.Join('\n', lines);
+    }
+
     // ===== The decisions (pure, so they are tested without a server) =====
 
     /// <summary>Whether <paramref name="model"/> runs in this server's own process, so a host path written into its prompt never leaves the machine.
@@ -102,10 +152,10 @@ public static class CodeModePromptService
 
     /// <summary>The preamble text: the admin's replacement when set, else the built-in text, then the workspace lines.
     /// <paramref name="absolutePath"/> is the workspace's full path when it may be shown to this model, else null.</summary>
-    public static string BuildPreamble(JObject codeSettings, bool compact, string workspaceLabel, string absolutePath, bool hasInstructions, string os, string shell)
+    public static string BuildPreamble(JObject codeSettings, bool compact, string workspaceLabel, string absolutePath, bool hasInstructions, string os, string shell, IReadOnlySet<string> offered = null)
     {
         string custom = codeSettings?[compact ? "compactPreamble" : "preamble"]?.ToString()?.Replace("\r\n", "\n").Trim();
-        string text = string.IsNullOrEmpty(custom) ? (compact ? DefaultCompactPreamble : DefaultPreamble) : custom;
+        string text = string.IsNullOrEmpty(custom) ? PreambleForTools(compact, offered) : custom;
         if (text.Length > MaxPreambleChars)
         {
             text = text[..MaxPreambleChars];
@@ -118,10 +168,17 @@ public static class CodeModePromptService
             sb.Append(" (").Append(absolutePath).Append(')');
         }
         sb.Append(". Paths you give the tools are relative to it and use /.\n");
-        sb.Append("System: ").Append(os).Append("; code_bash runs commands with ").Append(shell).Append(", starting in the workspace.");
+        sb.Append("System: ").Append(os);
+        if (offered is null || offered.Contains(ToolConstants.CodeBash))
+        {
+            sb.Append("; code_bash runs commands with ").Append(shell).Append(", starting in the workspace");
+        }
+        sb.Append('.');
         if (!hasInstructions)
         {
-            sb.Append('\n').Append(NoInstructionsHint);
+            sb.Append('\n').Append(offered is null || offered.Contains(ToolConstants.CodeWrite) || offered.Contains(ToolConstants.CodeEdit)
+                ? NoInstructionsHint
+                : "This workspace has no AGENTS.md: before relying on a build or test command, find it (look for *.csproj, package.json, Makefile or a README).");
         }
         return sb.ToString();
     }
@@ -137,13 +194,17 @@ public static class CodeModePromptService
 
     /// <summary>The note added to the latest user message for this turn: the approval mode, and a reminder to check the last changes when
     /// <paramref name="unverified"/>. Marked as coming from the workspace, not the user. <paramref name="unattended"/>: nobody can answer an approval.</summary>
-    public static string BuildTurnNote(string approvalMode, bool unverified, bool unattended = false)
+    public static string BuildTurnNote(string approvalMode, bool unverified, bool unattended = false, IReadOnlySet<string> offered = null)
     {
         StringBuilder sb = new("[Code workspace note, not written by the user. Approval mode is ");
         sb.Append(DescribeMode(approvalMode, unattended)).Append('.');
         if (unverified)
         {
-            sb.Append(" Your last changes were not checked: run the project's checks with code_check or code_bash before going on, unless the project's instructions say not to.");
+            List<string> checks = new[] { ToolConstants.CodeCheck, ToolConstants.CodeBash }.Where(id => offered is null || offered.Contains(id)).ToList();
+            bool mayRunChecks = ApprovalPolicy.Normalize(approvalMode) != ApprovalModes.Plan
+                && !(unattended && ApprovalPolicy.Normalize(approvalMode) == ApprovalModes.Ask);
+            sb.Append(checks.Count > 0 && mayRunChecks ? $" Your last changes were not checked: run the project's checks with {string.Join(" or ", checks)} before going on, unless the project's instructions say not to."
+                : " Your last changes were not checked. Tell the user what remains unverified.");
         }
         sb.Append(']');
         return sb.ToString();
@@ -257,6 +318,11 @@ public static class CodeModePromptService
     public static bool Applies(User user, JObject thread, IEnumerable<JObject> enabledTools)
         => CodeModeService.BringsCodeTools(thread, user) && ProjectInstructionsService.HasCodeTool(enabledTools);
 
+    /// <summary>Canonical tool names whose offered definitions still use the matching built-in handlers.</summary>
+    internal static HashSet<string> OfferedCanonicalTools(IEnumerable<JObject> enabledTools)
+        => [.. enabledTools.Where(t => t["id"]?.ToString() == t["handlerId"]?.ToString())
+            .Select(t => t["id"]?.ToString()).Where(id => !string.IsNullOrEmpty(id))];
+
     /// <summary>The system prompt with the preamble added after it, for a chat the code-mode prompt <see cref="Applies">applies</see> to; otherwise unchanged.</summary>
     public static string Append(string systemPrompt, User user, JObject thread, IEnumerable<JObject> enabledTools, LLMModelInfo model, int window)
     {
@@ -268,7 +334,8 @@ public static class CodeModePromptService
         Workspace workspace = WorkspaceService.ResolveForThread(user, thread);
         bool showPath = IsLocalModel(model) || codeSettings["sendWorkspacePath"]?.Value<bool>() == true;
         bool hasInstructions = workspace is not null && ProjectInstructionsService.HasAny(workspace);
-        string preamble = BuildPreamble(codeSettings, UseCompact(window), workspace?.Label, showPath ? workspace?.Root : null, hasInstructions, OsName, ShellName);
+        HashSet<string> offered = OfferedCanonicalTools(enabledTools);
+        string preamble = BuildPreamble(codeSettings, UseCompact(window), workspace?.Label, showPath ? workspace?.Root : null, hasInstructions, OsName, ShellName, offered);
         return string.IsNullOrEmpty(systemPrompt) ? preamble : $"{systemPrompt}\n\n{preamble}";
     }
 
@@ -280,6 +347,7 @@ public static class CodeModePromptService
             return null;
         }
         bool nudge = SharedCodeSettings()["verifyNudge"]?.Value<bool>() != false;
-        return BuildTurnNote(approvalMode, nudge && LastTurnUnverified(ThreadStorageService.GetActivePath(thread)), unattended);
+        HashSet<string> offered = OfferedCanonicalTools(enabledTools);
+        return BuildTurnNote(approvalMode, nudge && LastTurnUnverified(ThreadStorageService.GetActivePath(thread)), unattended, offered);
     }
 }

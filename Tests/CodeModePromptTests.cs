@@ -115,6 +115,74 @@ public sealed class CodeModePromptTests : IDisposable
         Assert.True(huge.IndexOf("\n\nWorkspace:", StringComparison.Ordinal) == CodeModePromptService.MaxPreambleChars);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuiltInPreambleNamesOnlyOfferedTools(bool compact)
+    {
+        HashSet<string> offered = ["code_read", "code_glob"];
+        string text = CodeModePromptService.BuildPreamble(null, compact, "my-app", null, true, "Linux", "/bin/sh", offered);
+        Assert.Contains("code_read", text);
+        Assert.Contains("code_glob", text);
+        foreach (string absent in new[] { "code_map", "code_grep", "code_edit", "code_write", "code_todo", "code_check", "code_bash" })
+        {
+            Assert.DoesNotContain(absent, text);
+        }
+        Assert.Contains("required capability is unavailable", text);
+    }
+
+    [Fact]
+    public void CustomPreambleIsNotRewrittenWhenToolAvailabilityChanges()
+    {
+        JObject settings = new() { ["preamble"] = "Custom instructions mention code_edit." };
+        string text = CodeModePromptService.BuildPreamble(settings, false, "my-app", null, true, "Linux", "/bin/sh", new HashSet<string> { "code_read" });
+        Assert.StartsWith("Custom instructions mention code_edit.\n\nWorkspace:", text);
+        Assert.DoesNotContain("code_bash", text);
+    }
+
+    [Fact]
+    public void VerificationNudgeNamesOnlyOfferedCheckTools()
+    {
+        string none = CodeModePromptService.BuildTurnNote("ask", true, offered: new HashSet<string> { "code_read" });
+        Assert.Contains("Tell the user what remains unverified", none);
+        Assert.DoesNotContain("code_check", none);
+        Assert.DoesNotContain("code_bash", none);
+        string one = CodeModePromptService.BuildTurnNote("ask", true, offered: new HashSet<string> { "code_check" });
+        Assert.Contains("code_check", one);
+        Assert.DoesNotContain("code_bash", one);
+    }
+
+    [Fact]
+    public void CanonicalNamesRequireMatchingHandlers()
+    {
+        JObject[] tools = [new() { ["id"] = "code_bash", ["handlerId"] = "code_read" },
+            new() { ["id"] = "run_checks", ["handlerId"] = "code_check" }, new() { ["id"] = "code_read", ["handlerId"] = "code_read" }];
+        HashSet<string> offered = CodeModePromptService.OfferedCanonicalTools(tools);
+        Assert.Contains("code_read", offered);
+        Assert.DoesNotContain("code_bash", offered);
+        string note = CodeModePromptService.BuildTurnNote("ask", true, offered: offered);
+        Assert.Contains("Tell the user what remains unverified", note);
+        Assert.DoesNotContain("code_check", note);
+    }
+
+    [Theory]
+    [InlineData("plan", false)]
+    [InlineData("ask", true)]
+    public void VerificationNudgeDoesNotRequestCommandsWhenTheyAreRefused(string mode, bool unattended)
+    {
+        string note = CodeModePromptService.BuildTurnNote(mode, true, unattended, new HashSet<string> { "code_check" });
+        Assert.DoesNotContain("run the project's checks", note);
+        Assert.Contains("Tell the user what remains unverified", note);
+    }
+
+    [Fact]
+    public void ReadOnlyWorkspaceDoesNotOfferToWriteInstructions()
+    {
+        string text = CodeModePromptService.BuildPreamble(null, false, "my-app", null, false, "Linux", "/bin/sh", new HashSet<string> { "code_read" });
+        Assert.Contains("no AGENTS.md", text);
+        Assert.DoesNotContain("offer to record", text);
+    }
+
     // ---- the turn note ----
 
     [Fact]
