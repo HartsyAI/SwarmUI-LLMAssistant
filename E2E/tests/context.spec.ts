@@ -253,9 +253,9 @@ test('a short chat with no summary plan sends a skipped completion frame', async
     await expect(llm.locator('.llma-compaction-marker')).toHaveCount(0);
 });
 
-test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }) => {
+test('a chat that nears the window is summarized before the next reply, and the model is sent the summary', async ({ llm }, testInfo) => {
     await setScenarios([
-        summarizer('SUMMARY: the user greeted and counted to two.'),
+        summarizer('SUMMARY: the user greeted and counted to two.\nSecond line: the lantern glows.'),
         exchange('turn one', 'Reply one.', 1000, 100),
         exchange('turn two', 'Reply two.', 2000, 100),
         exchange('turn three', 'Reply three.', 3000, 300),
@@ -289,6 +289,21 @@ test('a chat that nears the window is summarized before the next reply, and the 
     await expect(marker.locator('summary')).toContainText('Earlier messages were summarized (2');
     await marker.locator('summary').click();
     await expect(marker.locator('.llma-compaction-text')).toContainText('SUMMARY: the user greeted');
+    let text = marker.locator('.llma-compaction-text');
+    await expect(text).toHaveCSS('white-space', 'pre-wrap');
+    await expect(text).toHaveCSS('overflow-wrap', 'anywhere');
+    expect(await text.textContent()).toContain('\nSecond line: the lantern glows.');
+    let colors = await text.evaluate(el => {
+        let probe = document.createElement('span');
+        probe.style.color = 'var(--text)';
+        el.appendChild(probe);
+        let result = [getComputedStyle(el).color, getComputedStyle(probe).color];
+        probe.remove();
+        return result;
+    });
+    expect(colors[0]).toBe(colors[1]);
+    await expect(marker.locator('summary')).toHaveCSS('color', colors[1]);
+    await llm.screenshot({ path: testInfo.outputPath('expanded-summary.png') });
     // The bar now reflects the shorter chat: the last reply reported 700 tokens.
     await expect(llm.locator('#llma-ctx-tokens')).toHaveText('Last context: 700 / 4,000 tokens');
     await marker.locator('.llma-compaction-review').click();
