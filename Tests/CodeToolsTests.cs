@@ -179,9 +179,26 @@ public sealed class CodeToolsTests : IDisposable
         Assert.Equal(1, result.Value<int>("endLine"));
         Assert.True(result.Value<bool>("truncated"));
         Assert.Equal(4, result.Value<int>("totalLines"));
-        // The model can pick up after it.
+        Assert.Equal(2, result.Value<int>("nextOffset"));
+        JObject oversized = await Read(("path", "wide.txt"), ("offset", 2));
+        Assert.Contains("Line 2 exceeds", Failed(oversized));
+        Assert.Null(oversized["nextOffset"]);
+        // The model can still read the lines after it separately.
         JObject next = await Read(("path", "wide.txt"), ("offset", 3));
         Assert.StartsWith("short one\nshort two\n", next.Value<string>("content"));
+    }
+
+    [Fact]
+    public async Task ReadReportsAnOversizedFirstLineInsteadOfRepeatingItsOffset()
+    {
+        Put("one-line.txt", new string('x', CodeReadTool.MaxChars));
+        JObject result = await Read(("path", "one-line.txt"));
+        Assert.Contains("Line 1 exceeds", Failed(result));
+        Assert.Null(result["nextOffset"]);
+        Put("fits.txt", new string('x', CodeReadTool.MaxChars - 1));
+        JObject fits = await Read(("path", "fits.txt"));
+        Ok(fits);
+        Assert.Equal(CodeReadTool.MaxChars, fits.Value<string>("content").Length);
     }
 
     [Fact]

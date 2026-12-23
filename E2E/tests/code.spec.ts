@@ -57,6 +57,27 @@ test('a chat writes, reads, edits, finds and searches files in its workspace', a
     expect(grepped.matches).toEqual([{ file: 'src/app.js', line: 1, text: 'let name = "new";' }]);
 });
 
+test('an oversized line reports an actionable read error instead of a repeating offset', async ({ llm }, testInfo) => {
+    await enableCodeTools(llm);
+    await reopen(llm);
+    await setMode(llm, 'auto');
+    await setScenarios([turn('read the long line', [
+        { name: 'code_write', arguments: { path: 'wide.txt', content: 'first\n' + 'x'.repeat(120000) + '\nafter\n' } },
+        { name: 'code_read', arguments: { path: 'wide.txt' } },
+        { name: 'code_read', arguments: { path: 'wide.txt', offset: 2 } },
+        { name: 'code_read', arguments: { path: 'wide.txt', offset: 3 } },
+    ], 'Read attempts complete.')]);
+    await send(llm, 'read the long line');
+    await expect(lastAssistant(llm)).toContainText('Read attempts complete.');
+    let results = await toolResults();
+    expect(results[1]).toMatchObject({ success: true, content: 'first\n', nextOffset: 2 });
+    expect(results[2].success).toBe(false);
+    expect(results[2].error).toContain('Line 2 exceeds');
+    expect(results[2].nextOffset).toBeUndefined();
+    expect(results[3]).toMatchObject({ success: true, content: 'after\n' });
+    await llm.screenshot({ path: testInfo.outputPath('oversized-line.png') });
+});
+
 test('an edit that is ambiguous or misses is refused with what to do, and the file is unchanged', async ({ llm }) => {
     await enableCodeTools(llm);
     await reopen(llm);

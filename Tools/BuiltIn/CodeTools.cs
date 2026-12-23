@@ -174,6 +174,10 @@ public sealed class CodeReadTool : CodeToolBase
             {
                 continue;
             }
+            if (taken == 0 && text.Length + 1 > MaxChars)
+            {
+                return Fail($"Line {line} exceeds the {MaxChars}-character read limit including its trailing newline and cannot be returned using line pagination. If permitted, use a workspace command to inspect it in smaller portions.");
+            }
             if (cut || taken >= limit || content.Length + text.Length + 1 > MaxChars)
             {
                 // Once a line does not fit, no later line is taken: the range returned stays unbroken. Keep counting, so the model learns how long the file is.
