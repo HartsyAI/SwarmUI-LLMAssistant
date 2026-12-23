@@ -523,6 +523,8 @@ test('a chat in Code mode is told how to work and what its approval mode allows,
     // The mock is a remote endpoint: the workspace's host path is not sent to it.
     expect(first.system).not.toContain('llm_assistant');
     expect(first.lastUser).toMatch(/^hello agent\n\n\[Code workspace note, not written by the user\. Approval mode is Ask/);
+    expect(first.lastUser).toContain('call the appropriate tool; the approval interface will ask when required');
+    expect(first.lastUser).toContain('if the request is unclear or the change could lose work');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     let saved = (await api(llm, 'LLMAssistantGetThread', { threadId })).thread;
     expect(JSON.stringify(saved)).not.toContain('Code workspace note');
@@ -534,6 +536,7 @@ test('a chat in Code mode is told how to work and what its approval mode allows,
     let second = await sentWith('second turn');
     expect(second.system).toBe(first.system);
     expect(second.lastUser).toContain('Approval mode is Auto');
+    expect(second.lastUser).not.toContain('call the appropriate tool');
     // Only the newest user message carries the note.
     let sentMessages = (await mockRequests()).filter(r => JSON.stringify(r.messages ?? []).includes('second turn')).at(-1).messages;
     expect(sentMessages.filter((m: any) => textOf(m.content).includes('Code workspace note'))).toHaveLength(1);
