@@ -7,6 +7,9 @@ using System.Text;
 
 namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 
+/// <summary>A schedule store cannot be read safely; do not replace it with an empty list.</summary>
+public sealed class ScheduleStoreException(string message, Exception inner) : Exception(message, inner) { }
+
 /// <summary>Where schedules are kept: one JSON list per user in the user's own generic data (the way chats are), and a short list of which users have any, in the shared user's
 /// data, so the scheduler can find them after a restart without anyone logging in. Every change goes through <see cref="Mutate"/> or <see cref="Save"/> under one lock, so a
 /// run recording itself and a user editing the schedule at the same time cannot lose each other's changes.</summary>
@@ -65,6 +68,7 @@ public static class ScheduleStore
             {
                 return false;
             }
+            EnsureIndexReadable();
             schedule["armedAt"] = DateTime.UtcNow.ToString("o");
             foreach (string field in new[] { "workspaceStamp", "idleLeaves", "deferUntil", "deferPath", "pendingAction", "completedAt" })
             {
@@ -83,6 +87,12 @@ public static class ScheduleStore
     public static JArray List(User user)
     {
         string raw = user?.GetGenericData(DataName, ListKey);
+        return ParseArray(raw, "Your saved task list is invalid. No task changes were made; contact an administrator or restore the task data from a backup.");
+    }
+
+    /// <summary>Reads an absent list as empty, but never mistakes invalid saved data for an empty list.</summary>
+    internal static JArray ParseArray(string raw, string error)
+    {
         if (string.IsNullOrEmpty(raw))
         {
             return [];
@@ -91,9 +101,9 @@ public static class ScheduleStore
         {
             return JArray.Parse(raw);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return [];
+            throw new ScheduleStoreException(error, ex);
         }
     }
 
@@ -156,6 +166,7 @@ public static class ScheduleStore
             {
                 return false;
             }
+            EnsureIndexReadable();
             TaskRuntime.Cancel(user, id);
             schedule.Remove();
             Write(user, list);
@@ -170,9 +181,20 @@ public static class ScheduleStore
         {
             throw new InvalidOperationException(NoPersistError);
         }
+        // Do not write the user list if the shared scheduler index cannot safely be updated.
+        EnsureIndexReadable();
         user.SaveGenericData(DataName, ListKey, list.ToString(Formatting.None));
         TaskEvents.Subscribe(user, list);
         SetHasSchedules(user.UserID, list.Count > 0);
+    }
+
+    /// <summary>Refuse mutations before cancelling a run or changing stored data when the shared index cannot be read.</summary>
+    private static void EnsureIndexReadable()
+    {
+        if (Program.Sessions?.GenericSharedUser is not null)
+        {
+            _ = ReadUsers();
+        }
     }
 
     /// <summary>The ids of the users that have schedules.</summary>
@@ -197,14 +219,7 @@ public static class ScheduleStore
     private static List<string> ReadUsers()
     {
         string raw = Program.Sessions?.GenericSharedUser?.GetGenericData(DataName, UsersKey);
-        try
-        {
-            return string.IsNullOrEmpty(raw) ? [] : [.. JArray.Parse(raw).Select(t => t.ToString())];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+        return [.. ParseArray(raw, "The task scheduler's user index is invalid. No task changes were made; contact an administrator or restore the index from a backup.").Select(t => t.ToString())];
     }
 
     /// <summary>Adds a user to the list of users with schedules, or removes it. Call with the lock held.</summary>

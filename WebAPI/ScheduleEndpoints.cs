@@ -12,12 +12,15 @@ public static class ScheduleEndpoints
 {
     /// <summary>Return the caller's schedules and editor choices. The summary poll sends no prompts, variable contents or conversation text.</summary>
     public static Task<JObject> LLMAssistantGetSchedules(Session session, JObject rawInput)
+        => Guard(() => GetSchedules(session, rawInput));
+
+    private static JObject GetSchedules(Session session, JObject rawInput)
     {
         User user = session.User;
         JArray schedules = ScheduleStore.List(user);
         if (rawInput["summaryOnly"] is JValue { Type: JTokenType.Boolean, Value: true })
         {
-            return Task.FromResult(Summary(user, schedules, rawInput["typingThreadId"]?.ToString()));
+            return Summary(user, schedules, rawInput["typingThreadId"]?.ToString());
         }
         string userId = user.UserID;
         SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
@@ -60,13 +63,13 @@ public static class ScheduleEndpoints
         {
             threads = new JArray(index.Where(Linkable).Select(t => new JObject { ["id"] = t["id"], ["title"] = t["title"] }));
         }
-        return Task.FromResult(new JObject
+        return new JObject
         {
             ["success"] = true, ["schedules"] = schedules, ["max"] = ScheduleLimits.MaxPerUser,
             ["toolChoices"] = byAssistant[active] ?? new JArray(), ["toolsByAssistant"] = byAssistant, ["assistants"] = assistants,
             ["threads"] = threads, ["workspaces"] = workspaces, ["codeTools"] = codeTools,
             ["paused"] = Program.NoPersist || options.Value<bool>("paused"), ["autoActivate"] = !Program.NoPersist && options.Value<bool>("autoActivate"),
-        });
+        };
     }
 
     private static JObject Choice(JObject item) => new() { ["id"] = item["id"], ["name"] = item["name"] };
@@ -110,8 +113,20 @@ public static class ScheduleEndpoints
 
     /// <summary>Save a schedule or a task definition, update a personal switch, answer an approval or set a variable.</summary>
     public static Task<JObject> LLMAssistantSaveSchedule(Session session, JObject rawInput)
-        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+        => Guard(() => Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
             : rawInput["schedule"] is null ? Control(session.User, rawInput) : Save(session.User, JsonInput.ReadObject(rawInput["schedule"])));
+
+    private static Task<JObject> Guard(Func<JObject> action)
+    {
+        try
+        {
+            return Task.FromResult(action());
+        }
+        catch (ScheduleStoreException ex)
+        {
+            return Task.FromResult(Fail(ex.Message));
+        }
+    }
 
     private static JObject Control(User user, JObject request)
     {
@@ -125,10 +140,10 @@ public static class ScheduleEndpoints
             {
                 return Fail("Invalid or unavailable task setting.");
             }
+            JArray list = ScheduleStore.List(user);
             ScheduleStore.UpdateObject(user, "options", options => options[key] = option);
             if (key == "paused")
             {
-                JArray list = ScheduleStore.List(user);
                 TaskEvents.Subscribe(user, list);
                 if (option.Value<bool>())
                 {
@@ -268,12 +283,24 @@ public static class ScheduleEndpoints
 
     /// <summary>Deletes a schedule. The chat that listed its runs, and the runs, stay.</summary>
     public static Task<JObject> LLMAssistantDeleteSchedule(Session session, string scheduleId)
-        => Task.FromResult(Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
+        => Guard(() => Program.NoPersist ? Fail(ScheduleStore.NoPersistError)
             : ScheduleStore.Delete(session.User, scheduleId) ? new JObject { ["success"] = true } : Fail("There is no such schedule."));
 
     /// <summary>Run now leaves the next time untouched. An optional event is an authenticated external trigger,
     /// accepted only by an enabled task subscribed to that source. The caller cannot supply internal event fields.</summary>
     public static async Task<JObject> LLMAssistantRunSchedule(Session session, JObject rawInput)
+    {
+        try
+        {
+            return await RunSchedule(session, rawInput);
+        }
+        catch (ScheduleStoreException ex)
+        {
+            return Fail(ex.Message);
+        }
+    }
+
+    private static async Task<JObject> RunSchedule(Session session, JObject rawInput)
     {
         if (Program.NoPersist)
         {
