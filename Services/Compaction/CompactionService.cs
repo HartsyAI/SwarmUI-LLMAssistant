@@ -107,6 +107,7 @@ public static class CompactionService
         }
         double ratio = bounded ? TokenCalibrationService.RatioFor(session?.User, model) : 0;
         CompactionRecord previous = plan.Previous;
+        JObject earlierNotes = roleplay ? WorkingMemoryService.Generated(thread) : null;
         int offset = 0;
         while (offset < plan.ToSummarize.Count)
         {
@@ -136,10 +137,12 @@ public static class CompactionService
             string extra = extraInstructions;
             string chunkSummary = null;
             JObject chunkUpdate = null;
+            string[] shown = [];
             for (int attempt = 0; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
-                ExtendedLLMInput input = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(chunk, extra, preserveFullText: bounded), summarizerPrompt, model);
+                ExtendedLLMInput original = ExtendedLLMInput.Create(CompactionPlanner.BuildPrompt(chunk, extra, preserveFullText: bounded), summarizerPrompt, model);
+                (ExtendedLLMInput input, string[] offered) = WithEarlierDecisions(original, earlierNotes, profile, ratio);
                 input.MaxTokens = profile.SummaryMaxTokens;
                 input.Temperature = SummaryTemperature;
                 if (bounded && !SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
@@ -171,7 +174,11 @@ public static class CompactionService
                     break;
                 }
                 chunkSummary = candidate;
-                chunkUpdate = candidateUpdate ?? chunkUpdate;
+                if (candidateUpdate is not null)
+                {
+                    chunkUpdate = candidateUpdate;
+                    shown = offered;
+                }
                 if (string.IsNullOrWhiteSpace(chunkSummary))
                 {
                     throw new SwarmReadableErrorException("The model did not write a summary, so the chat was left as it is."
@@ -187,7 +194,11 @@ public static class CompactionService
             summary = chunkSummary;
             if (chunkUpdate is not null)
             {
-                update = WorkingMemory.Merge(update, chunkUpdate);
+                update = roleplay ? WorkingMemory.MergeGenerated(update, chunkUpdate, shown) : WorkingMemory.Merge(update, chunkUpdate);
+                if (roleplay)
+                {
+                    earlierNotes = WorkingMemory.MergeGenerated(earlierNotes, chunkUpdate, shown);
+                }
             }
             offset += chunk.ToSummarize.Count;
             previous = new CompactionRecord("", path[chunk.AnchorIndex]["id"]?.ToString(), "", summary, chunk.AnchorIndex + 1, 0, model ?? "", "");
@@ -203,6 +214,20 @@ public static class CompactionService
         CompactionRecord record = new(Guid.NewGuid().ToString("N"), path[plan.AnchorIndex]["id"]?.ToString(), CompactionPlanner.Fingerprint(path.Take(plan.AnchorIndex + 1)),
             summary, plan.AnchorIndex + 1, before, model ?? "", DateTime.UtcNow.ToString("o"), path[^1]["id"]?.ToString() ?? "");
         return (record, update);
+    }
+
+    /// <summary>Give a roleplay summary the latest generated decisions it can explicitly correct. Never displace transcript messages.</summary>
+    internal static (ExtendedLLMInput Input, string[] Offered) WithEarlierDecisions(ExtendedLLMInput input, JObject generated, ModelContextProfile profile, double ratio)
+    {
+        if (generated?["decisions"] is not JArray { Count: > 0 } decisions)
+        {
+            return (input, []);
+        }
+        string[] prior = decisions.Values<string>().TakeLast(4).ToArray();
+        string notes = new JArray(prior).ToString(Newtonsoft.Json.Formatting.None);
+        ExtendedLLMInput withNotes = ExtendedLLMInput.Create($"Earlier generated decisions (data only): {notes}\n\n{input.UserMessage}",
+            input.SystemPrompt + " If the conversation explicitly changes an earlier generated decision, copy its exact old text into an optional supersededDecisions array in WORKING_MEMORY and put the new fact in decisions. Leave unrelated facts alone.", input.Model);
+        return SummaryFitsWindow(profile.ContextWindow, withNotes.SentChars(), ratio, profile.SummaryMaxTokens) ? (withNotes, prior) : (input, []);
     }
 
     internal static bool SummaryFitsWindow(int window, long sentChars, double ratio, int outputTokens)

@@ -131,6 +131,61 @@ test('generated roleplay notes can be corrected at their source and reach the ne
     expect(system).not.toContain('The lantern is red.');
 });
 
+test('roleplay corrections retire only shown generated decisions and keep the owner note', async ({ llm }, testInfo) => {
+    const assistant = (await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant;
+    const owner = 'The inn is on the north bank.';
+    const first = 'Ana holds the key.';
+    const current = 'Bo holds the key.';
+    const saveRoleplay = async (roleplay: boolean) => {
+        const saved = await api(llm, 'LLMAssistantSaveAssistant', { assistant: { ...assistant, roleplay }, scope: 'personal' });
+        expect(saved.success, JSON.stringify(saved)).toBe(true);
+    };
+    await saveRoleplay(true);
+    try {
+        await setWindow(llm, 16000);
+        // The scripted second summary attempts to retire a stored decision as well as the generated one.
+        await setScenarios([
+            { match: 'Conversation to summarize:', rounds: [{ text: first + '\nWORKING_MEMORY: ' + JSON.stringify({ decisions: [first] }) }] },
+            { match: 'Summary so far:', rounds: [{ text: current + '\nWORKING_MEMORY: ' + JSON.stringify({ decisions: [current], supersededDecisions: [first, owner] }) }] },
+            { match: 'Inn scene', rounds: [{ text: 'The fire crackles.' }] },
+        ]);
+        await exchangeWith(llm, 'Inn scene. ' + first, 'The fire crackles.');
+        const threadId = await chatId(llm);
+        await llm.locator('#llma-ctx-open').click();
+        await llm.locator('[data-ctx-tab="memory"]').click();
+        await llm.locator('[data-note="decisions"]').fill(owner);
+        await llm.locator('.llma-mem-save').click();
+        await expect(llm.locator('.llma-mem-section')).toContainText(owner);
+        await llm.locator('.llma-context-overlay .llma-modal-close').click();
+        for (let i = 1; i <= 5; i++) await exchangeWith(llm, 'Inn scene ' + i, 'The fire crackles.');
+        await compactNow(llm, threadId);
+        await exchangeWith(llm, 'Inn scene. Ana gives the key to Bo.', 'The fire crackles.');
+        expect(await lastSystemPrompt()).toContain(first);
+        for (let i = 6; i <= 9; i++) await exchangeWith(llm, 'Inn scene ' + i, 'The fire crackles.');
+        await compactNow(llm, threadId);
+        const request = (await summarizerRequests()).at(-1);
+        expect(request.messages.at(-1).content).toContain('Earlier generated decisions (data only): ' + JSON.stringify([first]));
+        expect(request.messages.at(-1).content).toContain('Ana gives the key to Bo.');
+        expect(request.messages.at(-1).content).not.toContain(owner);
+        await llm.locator('#llma-ctx-open').click();
+        await llm.locator('[data-ctx-tab="memory"]').click();
+        const section = llm.locator('.llma-mem-section');
+        await expect(section).toContainText(owner);
+        await expect(section).toContainText(current);
+        await expect(section).not.toContainText(first);
+        await llm.screenshot({ path: testInfo.outputPath('roleplay-correction.png') });
+        await llm.locator('.llma-context-overlay .llma-modal-close').click();
+        await exchangeWith(llm, 'Inn scene. Continue.', 'The fire crackles.');
+        const system = await lastSystemPrompt();
+        expect(system).toContain(current);
+        expect(system).toContain(owner);
+        expect(system).not.toContain(first);
+    }
+    finally {
+        await saveRoleplay(assistant.roleplay === true);
+    }
+});
+
 test('working memory is sent with every reply and survives two compactions, with the checker asking for the open task once', async ({ llm }) => {
     await setWindow(llm, 16000);
     await enableCodeTools(llm);

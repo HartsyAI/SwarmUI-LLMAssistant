@@ -19,12 +19,15 @@ public static class WorkingMemoryService
     /// <summary>The memory the model is given: the stored notes, then the summarizer's updates that still apply to the chat's active path, oldest first.
     /// An update applies while the messages its summary covers are still the start of the active path (the check <see cref="CompactionPlanner.FindActive"/>
     /// makes), so an edit, a deletion or a switch to a branch that drops them drops the notes too.</summary>
-    public static JObject Get(JObject thread)
+    public static JObject Get(JObject thread) => WorkingMemory.Merge(Stored(thread), Generated(thread));
+
+    /// <summary>Replay generated notes separately. A correction on one branch cannot remove a stored fact or pin.</summary>
+    internal static JObject Generated(JObject thread)
     {
-        JObject memory = Stored(thread);
+        JObject memory = WorkingMemory.Empty();
         foreach (JObject update in AppliedUpdates(thread))
         {
-            memory = WorkingMemory.Merge(memory, update);
+            memory = WorkingMemory.MergeGenerated(memory, update, memory["decisions"].Values<string>().ToArray());
         }
         return memory;
     }
@@ -81,6 +84,11 @@ public static class WorkingMemoryService
             }
         }
         JObject clean = WorkingMemory.Normalize(update);
+        // Corrections belong to the record, not the editable fields.
+        if (parsed.WorkingMemoryUpdate["supersededDecisions"] is JArray corrections)
+        {
+            clean["supersededDecisions"] = corrections;
+        }
         clean.Remove("commands");
         clean.Remove("pinned");
         record["workingMemoryUpdate"] = clean;

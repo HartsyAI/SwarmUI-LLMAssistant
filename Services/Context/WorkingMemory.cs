@@ -72,6 +72,27 @@ public static class WorkingMemory
         return merged;
     }
 
+    /// <summary>Fold generated notes only, never the owner's memory. A correction can retire an exact decision shown to the
+    /// summarizer. The model judges whether the story changed. The exact match only limits which notes it can retire.
+    /// Keep the corrections alongside the new decisions so replaying a chunked summary has the same effect.</summary>
+    internal static JObject MergeGenerated(JObject current, JObject update, IReadOnlyCollection<string> shown)
+    {
+        JObject earlier = Normalize(current);
+        string[] retired = Arr(update?["supersededDecisions"]).Where(t => t.Type == JTokenType.String)
+            .Select(t => t.ToString()).Where(shown.Contains).Distinct().ToArray();
+        if (retired.Length > 0)
+        {
+            earlier["decisions"] = new JArray(Arr(earlier["decisions"]).Where(item => !retired.Contains(item.ToString())));
+        }
+        JObject merged = Merge(earlier, update);
+        string[] corrections = Arr(current?["supersededDecisions"]).Select(t => t.ToString()).Union(retired).TakeLast(MaxItems).ToArray();
+        if (corrections.Length > 0)
+        {
+            merged["supersededDecisions"] = new JArray(corrections);
+        }
+        return merged;
+    }
+
     /// <summary>The memory as the model is told it, with the open tasks and the touched files given by the caller. Empty when nothing is set (the prompt then has no
     /// section at all). Sections past <see cref="MaxRenderChars"/> are left out, and the text says so.</summary>
     public static string Render(JObject memory, IEnumerable<JObject> openTasks, IEnumerable<string> files)
