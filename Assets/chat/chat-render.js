@@ -6,6 +6,14 @@
 (function () {
     'use strict';
 
+    /** Compact, distinct reasons why this reply did not receive earlier messages. */
+    function llmaHistoryOmissionLabels(meta) {
+        let parts = [];
+        if (meta?.messageLimitOmitted > 0) parts.push(translate('{0} omitted by message limit').replace('{0}', meta.messageLimitOmitted));
+        if (meta?.windowOmitted > 0) parts.push(translate('{0} omitted to fit context window').replace('{0}', meta.windowOmitted));
+        return parts;
+    }
+
     /** Render a full message list into the thread container (used on thread load/switch). */
     function llmaRenderMessageHistory(messages, keepScroll = false) {
         const container = document.getElementById('llma-messages');
@@ -319,11 +327,12 @@
             if (meta) {
                 const parts = [];
                 if (meta.model) parts.push(meta.model);
-                parts.push(`${meta.genTime || '?'}s`);
+                if (meta.genTime != null) parts.push(`${meta.genTime}s`);
                 if (meta.stopReason === 'length') {
                     parts.push(translate('cut off (max tokens)'));
                     metaDiv.classList.add('llma-msg-meta-truncated');
                 }
+                parts.push(...llmaHistoryOmissionLabels(meta));
                 metaDiv.textContent = parts.join(' · ');
             }
 
@@ -461,6 +470,7 @@
 
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaRenderMessageHistory   = llmaRenderMessageHistory;
+    window.llmaHistoryOmissionLabels  = llmaHistoryOmissionLabels;
     window.llmaAppendMessageToDOM     = llmaAppendMessageToDOM;
     window.llmaScrollToBottom         = llmaScrollToBottom;
     window.llmaResumeAutoFollow       = llmaResumeAutoFollow;

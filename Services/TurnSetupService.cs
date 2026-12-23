@@ -25,7 +25,7 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="HistoryOverflowMessages">How many of the oldest messages would not fit the window beside the reply's reserve and the fixed parts of the request.
 /// They are still sent: trimming them is a later step, with a notice (see <see cref="TurnSetupService.FitHistory"/>).</param>
 /// <param name="Budget">What the request's window is spent on, slice by slice (see <see cref="ContextBudget"/>), for the dry run's report and the context inspector. Null only when there is no request.</param>
-public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0, JObject Budget = null);
+public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0, JObject Budget = null, int MessageLimitOmitted = 0);
 
 /// <summary>Builds the request for one reply in a chat: the instructions, the tools, the history and the parameters. One builder for a reply on a chat socket and for a
 /// session working in the background, so the two never differ in what a model is told or offered (skills, code tools, project instructions, summaries).</summary>
@@ -124,7 +124,7 @@ public static class TurnSetupService
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
         profile = ContextProfileService.WithReplyReservation(profile, model, settings, thread, replyTokens);
-        List<ChatMessageData> history = ChatEndpoints.BuildHistoryFromThread(thread, settings, rawInput, session.User, window);
+        List<ChatMessageData> history = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, rawInput, out int messageLimitOmitted, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
         // Each message's size before any trim, for the budget's recent/older split.
@@ -170,13 +170,14 @@ public static class TurnSetupService
         // What changes from turn to turn in code mode (the approval mode, a reminder to check unchecked changes) rides on this request's copy of the newest user message, never the saved chat.
         bool sentTrimmed = historyOverflow > 0;
         JObject budget = BuildBudget(window, profile, tokensPerChar, fixedTokens, toolTokens, memorySection, fullSizes, leadsWithSummary ? 1 : 0, fitted.Count - (leadsWithSummary ? 1 : 0), history, sentTrimmed, historyOverflow, wouldCompact);
+        budget["messageLimitOmitted"] = messageLimitOmitted;
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
-        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget);
+        return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget, messageLimitOmitted);
     }
 
     /// <summary>The request's window spent slice by slice, for the dry run and the context inspector: the reply's reserve, the instructions (which include the

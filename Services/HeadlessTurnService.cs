@@ -257,6 +257,7 @@ public static class HeadlessTurnService
             ["contextWindow"] = prepared.ContextWindow,
             ["wouldCompact"] = prepared.WouldCompact,
             ["historyOverflow"] = prepared.HistoryOverflowMessages,
+            ["messageLimitOmitted"] = prepared.MessageLimitOmitted,
             // What the window is spent on, slice by slice (the same report LLMAssistantGetContextBudget returns).
             ["budget"] = prepared.Budget,
             ["warnings"] = warnings,
@@ -282,7 +283,9 @@ public static class HeadlessTurnService
                 return Fail("The reply was stopped before it began.", threadId);
             }
             CollectingSink sink = new();
-            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = prepared.ApprovalMode };
+            if (prepared.MessageLimitOmitted > 0) notices.Add(new JObject { ["contextMessageLimit"] = prepared.MessageLimitOmitted });
+            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = prepared.ApprovalMode,
+                MessageLimitOmitted = prepared.MessageLimitOmitted, WindowOmitted = prepared.HistoryOverflowMessages };
             ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(prepared.Input, context, sink, linked.Token);
             if (outcome.StopReason == "error")
             {

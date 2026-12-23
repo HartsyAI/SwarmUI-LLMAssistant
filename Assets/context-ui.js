@@ -150,7 +150,8 @@ class LLMAContextUI {
         }
         let reply = null;
         try {
-            reply = await llmaRequest('LLMAssistantGetContextBudget', { threadId: this.threadId(), model: LLMAState.currentModel });
+            let limit = LLMAState.threadParams[thread]?.maxContextMessages;
+            reply = await llmaRequest('LLMAssistantGetContextBudget', { threadId: thread, model, ...(limit > 0 ? { maxContextMessages: limit } : {}) });
         }
         catch (ex) {
             reply = null;
@@ -203,6 +204,9 @@ class LLMAContextUI {
         }
         if (budget.historyTrimmed) {
             notes.push(`<div class="small text-warning">${translate('{0} older messages are left out of this reply to fit. The chat keeps them.').replace('{0}', budget.historyOverflow || '')}</div>`);
+        }
+        if (budget.messageLimitOmitted > 0) {
+            notes.push(`<div class="small text-warning">${translate('{0} earlier messages are omitted by the message limit. The chat keeps them.').replace('{0}', budget.messageLimitOmitted)}</div>`);
         }
         if (budget.wouldCompact) {
             notes.push(`<div class="small text-info">${translate('The chat is long enough that the start of it would be summarized first.')}</div>`);

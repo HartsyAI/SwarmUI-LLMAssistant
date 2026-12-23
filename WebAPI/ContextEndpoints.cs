@@ -178,6 +178,10 @@ public static class ContextEndpoints
         {
             options["model"] = model;
         }
+        if (rawInput["maxContextMessages"] is JValue { Type: JTokenType.Integer } limit)
+        {
+            options["maxContextMessages"] = limit.DeepClone();
+        }
         PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, options, null, Program.GlobalProgramCancel, dryRun: true);
         if (prepared is null)
         {
