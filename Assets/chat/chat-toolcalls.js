@@ -149,6 +149,18 @@
         let running = calls.some(c => llmaToolState(c) == 'running');
         let pending = group.querySelector('.llma-tool-call-bubble.pending');
         let failed = group.querySelector('.llma-tool-call-bubble.error');
+        let notice = group.querySelector('.llma-tool-denial-notice');
+        let declined = calls.some(c => llmaToolState(c) == 'declined');
+        if (declined && !notice) {
+            notice = document.createElement('div');
+            notice.className = 'llma-tool-denial-notice alert alert-warning small py-1 px-2 my-1';
+            notice.setAttribute('role', 'status');
+            notice.textContent = translate('A tool call was declined and was not run.');
+            group.insertBefore(notice, group.querySelector('.llma-tool-group-body'));
+        }
+        else if (!declined && notice) {
+            notice.remove();
+        }
         let summary = group.querySelector('.llma-tool-group-summary');
         summary.textContent = running ? `${text}…` : text;
         // A lone step needs no row of its own: its details show straight under the summary line.

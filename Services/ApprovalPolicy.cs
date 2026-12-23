@@ -70,7 +70,7 @@ public static class ApprovalPolicy
     public static string DenialMessage(string toolId, string reason) => reason switch
     {
         "plan" => $"Plan mode: '{toolId}' would change something, so it was not run. Describe what you would do with it instead, and the user can switch out of plan mode to let it happen.",
-        "user" => $"The user declined to run '{toolId}'. Do not try it again unless they ask; carry on without it or ask what they would like instead.",
+        "user" => $"The user declined to run '{toolId}'. The tool handler was not run and made no changes. Do not try it again unless they ask; carry on without it or ask what they would like instead.",
         _ => $"'{toolId}' needs the user's approval, and this request cannot ask for it, so it was not run.",
     };
 }
