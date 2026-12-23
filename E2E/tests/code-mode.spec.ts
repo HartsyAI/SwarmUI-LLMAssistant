@@ -551,6 +551,28 @@ test('a chat in Code mode is told how to work and what its approval mode allows,
     expect(JSON.stringify(plain.messages)).not.toContain('Code workspace note');
 });
 
+test('coding instructions do not advertise disabled workspace tools', async ({ llm }, testInfo) => {
+    let tools = (await api(llm, 'LLMAssistantGetTools')).tools as any[];
+    for (let tool of tools.filter(t => t.id.startsWith('code_') && t.id !== 'code_read')) {
+        expect((await api(llm, 'LLMAssistantSaveTool', { tool: { ...tool, enabled: false }, scope: 'shared' })).success).toBe(true);
+    }
+    await reopen(llm);
+    await goCode(llm);
+    await setScenarios([turn('inspect available tools', [], 'Ready.')]);
+    await send(llm, 'inspect available tools');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let request = (await mockRequests()).findLast(r => (r.tools ?? []).length > 0 && JSON.stringify(r.messages ?? []).includes('inspect available tools'));
+    let names = request.tools.map((t: any) => t.function.name);
+    expect(names).toContain('code_read');
+    expect(names).not.toContain('code_edit');
+    let system = textOf(request.messages.find((m: any) => m.role === 'system')?.content);
+    expect(system).toContain('code_read');
+    for (let absent of ['code_edit', 'code_write', 'code_glob', 'code_grep', 'code_map', 'code_todo', 'code_bash', 'code_check']) {
+        expect(system).not.toContain(absent);
+    }
+    await llm.screenshot({ path: testInfo.outputPath('offered-code-tools.png') });
+});
+
 test('after a reply changes files and runs no command, the next turn reminds the model to check them', async ({ llm }) => {
     await setScenarios([
         turn('make a file', [{ name: 'code_write', arguments: { path: 'made.js', content: 'let a = 1;\n' } }], 'Made.'),
