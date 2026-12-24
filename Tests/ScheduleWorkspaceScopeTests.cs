@@ -84,6 +84,9 @@ public class ScheduleWorkspaceScopeTests
             JObject ordinary = new() { ["id"] = "roleplay", ["toolIds"] = new JArray("memory_read") };
             Assert.Null(ScheduleWorkspaceScope.ForTask(user, ordinary));
             Assert.Null(ScheduleWorkspaceScope.Error(user, ordinary));
+            ordinary["toolIds"] = new JArray(ToolConstants.CodeTodo);
+            Assert.Null(ScheduleWorkspaceScope.ForTask(user, ordinary));
+            Assert.Null(ScheduleWorkspaceScope.Error(user, ordinary));
             JObject legacyCode = new() { ["id"] = "legacy-code", ["title"] = "Legacy Code", ["assistantId"] = "default", ["approvalMode"] = "ask",
                 ["toolIds"] = new JArray(ToolConstants.CodeRead), ["trigger"] = new JObject { ["kind"] = "every", ["everyMinutes"] = 60 } };
             Assert.Equal("user:default", ScheduleWorkspaceScope.ForTask(user, legacyCode));
