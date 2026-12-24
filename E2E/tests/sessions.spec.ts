@@ -272,6 +272,8 @@ test('sessions can nest only as deep as the limit, and a chat has a bound on how
     let parent = await newChat(llm);
     await setScenarios([{ regex: '.*', rounds: [{ text: 'ok', delayMs: 4000 }] }]);
     let child = await start(llm, parent, 'Child', 'depth-task');
+    // Direct tools serialize with the child's background turn. Wait before probing its depth limit.
+    await waitStatus(llm, child, 'done');
     // The default allows one level: a session cannot start sessions.
     let deeper = await run(llm, child, 'session_start', { title: 'Grandchild', prompt: 'x', model: 'mock-model' });
     expect(deeper.success).toBe(false);
