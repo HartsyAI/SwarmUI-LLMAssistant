@@ -50,6 +50,8 @@ public sealed class LocalModelCatalogTests
             yield return new($"model-{calls}.gguf", "model.gguf");
         }
         LocalModelCatalog catalog = new(_ => { }, Scan);
+        List<string> published = [];
+        catalog.Published += (roots, index) => published.Add($"{roots[0]}/{index.Page("", 0, 1).Rows[0].Id}");
         await catalog.Open(["root"]).Completion;
         await catalog.Open(["root"], true).Completion;
         Assert.NotNull(catalog.Open(["root"]).Models.Find("model-1.gguf"));
@@ -59,6 +61,7 @@ public sealed class LocalModelCatalogTests
         Assert.NotNull(catalog.Open(["root"]).Models.Find("model-3.gguf"));
         await catalog.Open(["other"]).Completion;
         Assert.NotNull(catalog.Open(["other"]).Models.Find("model-4.gguf"));
+        Assert.Equal(new[] { "root/model-1.gguf", "root/model-3.gguf", "other/model-4.gguf" }, published);
     }
 
     [Fact]

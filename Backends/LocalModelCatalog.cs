@@ -104,6 +104,9 @@ internal sealed class LocalModelCatalog
         Scan = scan ?? LocalModelDiscovery.Scan;
     }
 
+    /// <summary>Notify the host browser outside the catalog lock once a usable index is ready.</summary>
+    internal event Action<string[], Index> Published;
+
     internal void Invalidate()
     {
         lock (Gate)
@@ -177,6 +180,7 @@ internal sealed class LocalModelCatalog
         {
             Skipped(ex.Message);
         }
+        bool publish = false;
         lock (Gate)
         {
             if (!token.IsCancellationRequested)
@@ -184,6 +188,7 @@ internal sealed class LocalModelCatalog
                 if (next.Skipped == 0 || next.Count > 0)
                 {
                     Current = next;
+                    publish = true;
                 }
                 else
                 {
@@ -193,6 +198,17 @@ internal sealed class LocalModelCatalog
                 {
                     RefreshAt = Environment.TickCount64 + 300_000;
                 }
+            }
+        }
+        if (publish && !token.IsCancellationRequested)
+        {
+            try
+            {
+                Published?.Invoke(roots, next);
+            }
+            catch (Exception ex)
+            {
+                Warn($"[LLMAssistant] Could not update the Swarm model browser: {ex.Message}");
             }
         }
     }

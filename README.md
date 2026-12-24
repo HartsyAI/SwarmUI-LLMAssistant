@@ -100,7 +100,7 @@ It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# 
 
 3. Restart SwarmUI. An **LLM Assistant** tab appears in the main tab strip.
 
-4. (Local engine only) Drop GGUF weights into `Models/llm/`. They show up in SwarmUI's model browser too, since the extension registers `LLM` as a first-class model type.
+4. (Local engine only) Drop GGUF weights into `Models/llm/`. The chat picker searches the full local index in pages of 100. SwarmUI's LLM browser receives file names from that same scan up to its Model List Sanity Cap. Use chat search for larger libraries.
 
 ---
 

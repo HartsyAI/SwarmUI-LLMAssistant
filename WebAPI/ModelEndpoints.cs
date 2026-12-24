@@ -44,7 +44,9 @@ public static class ModelEndpoints
                 scanning |= page.Scanning;
                 if (page.Skipped > 0)
                 {
-                    warnings.Add($"Skipped {page.Skipped} inaccessible model locations. See the server log.");
+                    warnings.Add(page.Skipped == 1
+                        ? "Skipped 1 inaccessible model location. See the server log."
+                        : $"Skipped {page.Skipped} inaccessible model locations. See the server log.");
                 }
                 refresh = false;
             }

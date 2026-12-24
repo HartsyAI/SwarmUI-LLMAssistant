@@ -153,14 +153,14 @@ public class LLMAssistantExtension : Extension
         Logs.Info($"[LLMAssistant] Registered {count} vendored library asset(s).");
     }
 
+    // Register after the host finishes its synchronous startup scan.
+    public override void OnPreLaunch() => CoreBridge.RegisterLocalModels();
+
     public override void OnInit()
     {
-        // Core has no model-type registration call and clears its sets on any model-path save; CoreBridge keeps the type registered.
-        CoreBridge.RegisterModelType("LLM", "llm");
         // Removable backend pack: supplies the actual LLM providers behind ILLMProvider.
         // Delete this line + the Backends/ folder to fall back to a native Swarm LLM API.
         Backends.LLMBackendPack.Register();
-        Program.ModelRefreshEvent += Backends.HartsyLocalLLMProvider.Catalog.Invalidate;
         // Skills, commands and prompt styles that ship with the extension (so far only styles; the folder is looked at for the others if they appear).
         PromptAssetService.BundledRoot = Path.Combine(FilePath, "Assets", "prompt-assets");
         RegisterBuiltInTools();
@@ -253,7 +253,6 @@ public class LLMAssistantExtension : Extension
     {
         T2IEngine.PostBatchEvent -= Services.Schedules.TaskEvents.AfterBatch;
         McpServerManager.Instance.DisposeAll();
-        Program.ModelRefreshEvent -= Backends.HartsyLocalLLMProvider.Catalog.Invalidate;
         Backends.HartsyLocalLLMProvider.Catalog.Stop();
         CoreBridge.Shutdown();
     }
