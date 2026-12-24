@@ -441,6 +441,8 @@ A Git repository is available when its existing checkout is added as a workspace
 
 Older Code chats may ask you to confirm their current folders before continuing. In **Changes**, older history without a recorded folder can be reviewed and attached to the confirmed folder; its original journal is backed up and no files are restored during that step. A Code task with an unconfirmed or changed folder shows **Review folders** in Tasks and waits until you confirm the current paths. Its saved schedule and previous runs remain in place.
 
+Folder confirmation tracks the resolved path and changes made through Swarm's shared-folder settings. Replacing a directory externally with another directory at the same path is not detected; protect the server's filesystem and review your workspace if its contents or ownership change.
+
 Use a filename alone to search recursively. If a literal path misses, `code_glob` also checks nested folders under that directory and marks any fallback results. For a small edit, give `code_edit` a short exact substring and optionally a one-based `line`. The substring must be unique on that line. A scoped edit cannot use `replaceAll`. An identical failed match in the same turn is declined before approval until a successful write or command can have changed the file.
 
 The **Changes** panel can revert edits made with the file tools. Use **vs HEAD** to check for other changes, including files modified by commands. Review command arguments carefully because they run as the server user.

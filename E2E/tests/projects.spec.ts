@@ -13,10 +13,14 @@ async function makeWorkspace(page: Page, name: string) {
 }
 
 async function makeCodeChat(page: Page, title: string, workspace: string) {
-    let result = await api(page, 'LLMAssistantCreateThread', { assistantId: 'default', title, mode: 'code', rememberChat: false });
+    let result = await api(page, 'LLMAssistantCreateThread', { assistantId: 'default', title, mode: 'code', workspaceId: workspace, rememberChat: false });
     expect(result.success, JSON.stringify(result)).toBe(true);
     let id = result.thread.id as string;
-    expect((await api(page, 'LLMAssistantSetThreadWorkspace', { threadId: id, workspaceId: workspace, expectedWorkspace: 'user:default' })).success).toBe(true);
+    if (!result.thread.scopeToken) {
+        let current = (await api(page, 'LLMAssistantGetThread', { threadId: id })).thread;
+        let bound = await api(page, 'LLMAssistantBindLegacyWorkspace', { threadId: id, expectedWorkspace: workspace, expectedCandidateScope: current.scopeCandidate });
+        expect(bound.success, JSON.stringify(bound)).toBe(true);
+    }
     return id;
 }
 
