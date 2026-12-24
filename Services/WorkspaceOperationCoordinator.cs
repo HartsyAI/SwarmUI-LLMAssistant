@@ -182,13 +182,13 @@ public static class WorkspaceOperationCoordinator
             JObject thread = ThreadStorageService.GetThread(user, threadId);
             if (thread?.Value<string>("mode") != "code") return lease;
             string saved = thread.Value<string>("scopeToken");
-            string live = WorkspaceScope.Compute(user, thread);
             if (saved is null && !allowStale)
             {
                 error = "Confirm this older Code chat's current workspace before continuing.";
                 lease.Dispose();
                 return null;
             }
+            string live = allowStale ? null : WorkspaceScope.Compute(user, thread);
             if (required && (string.IsNullOrEmpty(expectedScope) || saved != expectedScope))
                 error = "This chat's project or workspace changed. Reopen the chat before continuing.";
             else if (!allowStale && (live is null || saved != live))
@@ -210,6 +210,29 @@ public static class WorkspaceOperationCoordinator
         public void Dispose()
         {
             lock (Gate) { if (!_released) { _released = true; _changingRoots = false; } }
+        }
+    }
+
+    private sealed class RootReadLease : IDisposable
+    {
+        private bool _released;
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                if (!_released) { _released = true; _active--; }
+            }
+        }
+    }
+
+    /// <summary>Reserves the shared root and project registry for trusted operations without a thread, such as binding a schedule.</summary>
+    public static IDisposable TryBeginRootRead()
+    {
+        lock (Gate)
+        {
+            if (_changingRoots) return null;
+            _active++;
+            return new RootReadLease();
         }
     }
 

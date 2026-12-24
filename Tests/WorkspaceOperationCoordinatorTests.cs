@@ -26,7 +26,9 @@ public class WorkspaceOperationCoordinatorTests
         Program.NoPersist = false;
         try
         {
-            JObject thread = ThreadStorageService.CreateThread(user, "default", "test", "code", "user:first");
+            JObject legacy = ThreadStorageService.CreateThread(user, "default", "legacy", "code", "user:first");
+            Assert.Null(WorkspaceOperationCoordinator.TryBegin(user, legacy.Value<string>("id"), "user:first", out _, requireCodeExpectation: true));
+            JObject thread = ThreadStorageService.CreateThread(user, "default", "test", "chat", "user:first");
             string id = thread.Value<string>("id");
             Assert.Null(WorkspaceOperationCoordinator.TryBeginChange(user, "missing", null, out _, requireCodeExpectation: false));
             using (IDisposable deletion = WorkspaceOperationCoordinator.TryBeginChange(user, "missing", null, out _, requireCodeExpectation: false, allowMissing: true))
@@ -34,7 +36,6 @@ public class WorkspaceOperationCoordinatorTests
                 Assert.NotNull(deletion);
                 Assert.Null(WorkspaceOperationCoordinator.TryBegin(user, "missing", null, out _));
             }
-            Assert.Null(WorkspaceOperationCoordinator.TryBegin(user, id, null, out _, requireCodeExpectation: true));
             Assert.Null(WorkspaceOperationCoordinator.TryBegin(user, id, "user:other", out _, requireCodeExpectation: true));
             IDisposable first = WorkspaceOperationCoordinator.TryBegin(user, id, "user:first", out _, requireCodeExpectation: true);
             Assert.NotNull(first);
@@ -59,6 +60,11 @@ public class WorkspaceOperationCoordinatorTests
             first.Dispose();
             Assert.Null(WorkspaceOperationCoordinator.TryBeginChange(user, id, "user:first", out _));
             second.Dispose();
+            using (IDisposable roots = WorkspaceOperationCoordinator.TryBeginRootRead())
+            {
+                Assert.NotNull(roots);
+                Assert.Null(WorkspaceOperationCoordinator.TryBeginRootChange());
+            }
             using (IDisposable change = WorkspaceOperationCoordinator.TryBeginChange(user, id, "user:first", out _))
             {
                 Assert.NotNull(change);
