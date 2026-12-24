@@ -912,6 +912,7 @@ class LLMACodeMode {
         let actual = null;
         let failure = '';
         let uncertain = false;
+        let mutationSent = false;
         let project = this.project && llmaProjects.projects.find(item => item.id == this.project.id);
         let projectConfirmed = !this.project;
         let actualProject = this.project ? { ...this.project } : null;
@@ -937,6 +938,7 @@ class LLMACodeMode {
                 let folders = preview.folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
                 if (!confirm(`${translate('Confirm the target folders for this chat:')}\n\n${folders}`)) return false;
             }
+            mutationSent = true;
             let result = detachProject
                 ? await llmaRequest('LLMAssistantDetachThreadProject', { threadId, expectedProjectId: actualProject?.id, workspaceId: requested,
                     expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate, expectedUnboundSource: unboundSource })
@@ -970,7 +972,7 @@ class LLMACodeMode {
         }
         catch (error) {
             failure = llmaShortError(error) || translate('Could not change the workspace');
-            uncertain = true;
+            uncertain = mutationSent;
         }
         if (actual === null) {
             this.workspaceUnconfirmed.add(threadId);
@@ -990,7 +992,9 @@ class LLMACodeMode {
             catch { actual = null; }
         }
         if (actual === null) {
-            llmaShowToast(translate('Could not confirm this chat’s workspace. Reopen the chat before continuing.'), 'error');
+            let message = failure ? `${failure} ${translate('Reopen the chat before continuing.')}`
+                : translate('Could not confirm this chat’s workspace. Reopen the chat before continuing.');
+            llmaShowToast(message, 'error');
             return false;
         }
         this.workspaceUnconfirmed.delete(threadId);

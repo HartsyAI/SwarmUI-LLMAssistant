@@ -25,6 +25,7 @@ public static class WorkspaceEndpoints
         JObject thread = ThreadStorageService.GetThread(session.User, threadId);
         if (thread is null || thread.Value<string>("mode") != "code")
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This is not a Code chat." });
+        string originalScope = thread.Value<string>("scopeToken");
         workspaceId = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
         string projectId = thread.Value<string>("projectId");
         if (detachProject)
@@ -46,6 +47,11 @@ public static class WorkspaceEndpoints
         thread["workspace"] = workspaceId;
         thread.Remove("scopeToken");
         WorkspaceScope.ForClient(session.User, thread);
+        if (detachProject || originalScope != thread.Value<string>("scopeCandidate"))
+        {
+            (JObject allowed, string dependencyError) = SessionManager.ChangeScope(session.User, threadId, current => current);
+            if (allowed is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = dependencyError });
+        }
         return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = detachProject || WorkspaceScope.NeedsRootConfirmation(session.User, thread),
             ["scopeCandidate"] = thread["scopeCandidate"], ["folders"] = thread["scopeCandidateFolders"] });
     }

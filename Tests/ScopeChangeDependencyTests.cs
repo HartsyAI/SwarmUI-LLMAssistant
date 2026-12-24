@@ -49,7 +49,7 @@ public class ScopeChangeDependencyTests
             user.SaveGenericData(ScheduleStore.DataName, "list", new JArray(new JObject { ["id"] = "linked", ["task"] = new JObject { ["threadId"] = id } }).ToString());
             Assert.Contains("linked", Change(id).Error);
             user.SaveGenericData(ScheduleStore.DataName, "list", new JArray(new JObject { ["id"] = "legacy", [ScheduleFields.CreatedBy] = id }).ToString());
-            Assert.Contains("chat-created", Change(id).Error);
+            Assert.Contains("created a task", Change(id).Error);
             Assert.Contains("linked to a task", SessionManager.ChangeMode(user, id, "chat", "code").Error);
             user.SaveGenericData(ScheduleStore.DataName, "list", "{bad json");
             Assert.Contains("could not be checked", Change(id).Error);
