@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using LiteDB;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -82,6 +83,27 @@ public class ProjectMemberInstructionTests
                 Assert.Contains($"MEMBER-{i:D2}-RULE", compact);
                 Assert.Contains($"LOCAL-{i:D2}-RULE", compact);
             }
+            // A linked task may use a different project from its source conversation. Its
+            // conversation history comes from the source, but guidance must come from its run.
+            JArray targetMembers = new(members[2].DeepClone(), members[3].DeepClone());
+            (JObject targetProject, string targetError) = ProjectStore.Change(user,
+                new JObject { ["action"] = "create", ["name"] = "Target project", ["members"] = targetMembers });
+            Assert.Null(targetError);
+            JObject binding = new() { ["mode"] = "code", ["workspace"] = "user:member02", ["projectId"] = targetProject["id"], ["projectRevision"] = targetProject["revision"] };
+            string targetScope = WorkspaceScope.Compute(user, binding);
+            JObject scheduled = ThreadStorageService.CreateThread(user, "default", "Scheduled", "code", "user:member02",
+                targetProject.Value<string>("id"), targetProject.Value<long>("revision"), targetScope);
+            JObject source = (JObject)thread.DeepClone();
+            source["messages"] = new JArray(new JObject { ["id"] = "source-message", ["role"] = "user", ["content"] = "source history" });
+            source["activeLeafId"] = "source-message";
+            JObject linked = TaskRuntime.LinkedTurnContext(source, scheduled, "default", true, "scheduled task");
+            string linkedPrompt = ProjectInstructionsService.Append("BASE", user, linked, tools);
+            Assert.Contains("MEMBER-02-RULE", linkedPrompt);
+            Assert.Contains("MEMBER-03-RULE", linkedPrompt);
+            Assert.DoesNotContain("MEMBER-00-RULE", linkedPrompt);
+            Assert.DoesNotContain("MEMBER-01-RULE", linkedPrompt);
+            Assert.Equal(scheduled.Value<string>("id"), linked.Value<string>("id"));
+            Assert.Equal("source history", linked["messages"][0].Value<string>("content"));
             thread["scopeToken"] = "stale";
             Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, thread, tools));
             thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
