@@ -439,6 +439,8 @@ Use **New project** to name a project and choose already-authorized workspaces. 
 
 A Git repository is available when its existing checkout is added as a workspace; adding it does not connect GitHub, clone a repository, or grant access to folders beyond those already authorized. Workspace paths are used by the file tools, but `code_bash` commands run as the SwarmUI process and are not restricted to the workspace. Check the server's OS permissions and output-directory configuration for your deployment.
 
+Older Code chats may ask you to confirm their current folders before continuing. In **Changes**, older history without a recorded folder can be reviewed and attached to the confirmed folder; its original journal is backed up and no files are restored during that step. A Code task with an unconfirmed or changed folder shows **Review folders** in Tasks and waits until you confirm the current paths. Its saved schedule and previous runs remain in place.
+
 Use a filename alone to search recursively. If a literal path misses, `code_glob` also checks nested folders under that directory and marks any fallback results. For a small edit, give `code_edit` a short exact substring and optionally a one-based `line`. The substring must be unique on that line. A scoped edit cannot use `replaceAll`. An identical failed match in the same turn is declined before approval until a successful write or command can have changed the file.
 
 The **Changes** panel can revert edits made with the file tools. Use **vs HEAD** to check for other changes, including files modified by commands. Review command arguments carefully because they run as the server user.
