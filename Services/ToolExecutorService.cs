@@ -219,6 +219,10 @@ public static class ToolExecutorService
                 if (current.Id != selectedWorkspace.Id || !string.Equals(PathSandbox.RealPath(Path.GetFullPath(current.Root)), selectedRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     return Error("The workspace changed while approval was pending. Please try again.");
             }
+            // Permission may have been revoked while a hook or approval was waiting. Recheck every
+            // Code handler, including aliases and noninteractive calls, just before it can run.
+            if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
+                return Error("You do not have permission to use Code tools. Ask an admin to grant LLM Code Mode.");
             // Per-user-per-hour rate limit. Applied AFTER perms so a permission-denied caller
             // doesn't poison their own rate budget. No-op for handlers without a default limit
             // and for users who explicitly disabled the limit via their tool config.

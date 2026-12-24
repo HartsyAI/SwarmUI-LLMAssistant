@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Tests.Fakes;
 using Hartsy.Extensions.LLMAssistant.Tools;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
@@ -75,4 +76,67 @@ public class WorkspaceHandlerPermissionTests
         }
         finally { Program.Sessions = previousSessions; Program.NoPersist = noPersist; }
     }
+    [Fact]
+    public async Task RevokedCodePermissionDuringApprovalPreventsCustomWorkspaceHandler()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = "permission-wait-" + Guid.NewGuid().ToString("N") };
+        user.SessionHandlerSource = handler;
+        user.MayCreateSessions = true;
+        user.CalculatedRole = new Role("permission-wait");
+        user.CalculatedRole.Data.PermissionFlags.Add(LLMAssistantAPI.PermCodeMode.ID);
+        handler.GenericSharedUser = user;
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        SessionHandler previousSessions = Program.Sessions;
+        string previousPath = Program.ServerSettings.Paths.OutputPath;
+        bool previousAppend = Program.ServerSettings.Paths.AppendUserNameToOutputPath, noPersist = Program.NoPersist;
+        string temp = Path.Combine(Path.GetTempPath(), "llma-permission-wait-" + Guid.NewGuid().ToString("N"));
+        ExtensionWorkspaceTool extension = new();
+        ToolRegistryService.RegisterHandler(extension);
+        try
+        {
+            Program.Sessions = handler;
+            Program.NoPersist = false;
+            Program.ServerSettings.Paths.OutputPath = temp;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
+            Assert.NotNull(WorkspaceService.Create(user, "one", out _));
+            SettingsService.ReplaceUserSettings(user, new JObject { ["tools"] = new JObject { ["extension_alias"] = new JObject {
+                ["id"] = "extension_alias", ["handlerId"] = extension.HandlerId, ["handlerType"] = "builtin", ["enabled"] = true } } });
+            JObject chat = ThreadStorageService.CreateThread(user, "default", "Permission", "code", "user:one");
+            chat["scopeToken"] = WorkspaceScope.Compute(user, chat);
+            ThreadStorageService.SaveThread(user, chat);
+            string id = chat.Value<string>("id");
+            string token = chat.Value<string>("scopeToken");
+            Assert.False(string.IsNullOrEmpty(token));
+            PendingRequestRegistry<string> pending = new();
+            RecordingChatSink sink = new() { CanApprove = true };
+            sink.OnApproval = request =>
+            {
+                user.CalculatedRole.Data.PermissionFlags.Clear();
+                Assert.True(pending.TryResolve(user.UserID, request.Value<string>("approvalId"), "allow"));
+                return Task.CompletedTask;
+            };
+            ToolApprovalGate gate = new("ask", user.UserID, id, sink, pending);
+            JObject result = await ToolExecutorService.ExecuteTool("extension_alias", new JObject(), session,
+                threadId: id, gate: gate, callId: "call", expectedScope: token);
+            Assert.Contains("tool_approval:extension_alias", sink.Events);
+            Assert.False(result.Value<bool>("success"));
+            Assert.Contains("permission", result.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+            Assert.False(extension.Called);
+        }
+        finally
+        {
+            Program.Sessions = previousSessions;
+            Program.ServerSettings.Paths.OutputPath = previousPath;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = previousAppend;
+            Program.NoPersist = noPersist;
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+        }
+    }
+
 }
