@@ -484,14 +484,14 @@ test('explicit conversion asks first, preserves the chat and clears its old grou
     await llm.evaluate(() => { (0, eval)('llmaCodeMode').canUse = true; });
     await llm.locator('#llma-thread-group-toggle').selectOption('groups');
     await llm.locator('#llma-group-new').click();
-    await llm.getByRole('textbox', { name: 'Group name' }).fill('Old shelf');
-    await llm.getByRole('button', { name: 'Save group' }).click();
+    await llm.getByRole('textbox', { name: 'Folder name' }).fill('Old shelf');
+    await llm.getByRole('button', { name: 'Save folder' }).click();
     let row = llm.locator(`.llma-thread-item[data-id="${id}"]`);
     let openMenu = async () => {
         await row.getByRole('button', { name: 'Organize chat' }).click();
     };
     await openMenu();
-    await llm.locator(`.llma-chat-organize[data-id="${id}"] select`).selectOption({ label: 'Group: Old shelf' });
+    await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByLabel('Move to folder').selectOption({ label: 'Folder: Old shelf' });
     await expect(llm.locator('.llma-custom-group').filter({ hasText: 'Old shelf' }).locator(`.llma-thread-item[data-id="${id}"]`)).toBeVisible();
     await openMenu();
     await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();

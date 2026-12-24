@@ -171,6 +171,7 @@ test('a pinned chat is listed first under Pinned, stays there after a reload, an
     await chat(llm, 'Bravo chat', [['bravo message', 'bravo reply']]);
     await chat(llm, 'Charlie chat', [['charlie message', 'charlie reply']]);
     await reopen(llm);
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
     expect(await names(llm)).toEqual(['Charlie chat', 'Bravo chat', 'Alpha chat']);
     await expect(llm.locator('.llma-thread-group-label')).toHaveText(['Today']);
 
@@ -220,6 +221,7 @@ test('a pin is kept when the pinned chat is renamed, branched or continued, and 
     let id = await chat(llm, 'Keep me', [['keep question', 'keep answer']]);
     await chat(llm, 'Newer chat', [['newer question', 'newer answer']]);
     await reopen(llm);
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
     let keep = rows(llm).filter({ hasText: 'Keep me' });
     await keep.hover();
     await keep.locator('.llma-thread-pin').click();
@@ -250,6 +252,7 @@ test('a pinned chat keeps the sessions it started under it, and a session has no
     let child = started.result.id;
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: child })).thread?.sessionStatus, { timeout: 30_000 }).toBe('done');
     await reopen(llm);
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
     expect(await names(llm)).toEqual(['Parent chat', 'Child session', 'Newest chat']);
     await expect(rows(llm).filter({ hasText: 'Child session' }).locator('.llma-thread-pin')).toHaveCount(0);
 
@@ -504,6 +507,7 @@ test('quick pin clicks reach the server in order and a refused pin shows what th
     let id = await chat(llm, 'Clicky', [['click question', 'click answer']]);
     await chat(llm, 'Other', [['other question', 'other answer']]);
     await reopen(llm);
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
     let row = rows(llm).filter({ hasText: 'Clicky' });
     await row.hover();
     // Three clicks in a row end pinned (pin, unpin, pin), on the page and on the server.

@@ -32,8 +32,8 @@ async function chooseGroups(page: Page) {
 
 async function addGroup(page: Page, name: string) {
     await page.locator('#llma-group-new').click();
-    await page.getByRole('textbox', { name: 'Group name' }).fill(name);
-    await page.getByRole('button', { name: 'Save group' }).click();
+    await page.getByRole('textbox', { name: 'Folder name' }).fill(name);
+    await page.getByRole('button', { name: 'Save folder' }).click();
     await expect(group(page, name)).toBeVisible();
 }
 
@@ -51,7 +51,7 @@ test('Chat and Code mode show their own conversations without changing their sav
     await chooseGroups(llm);
     await addGroup(llm, 'Chat shelf');
     await row(llm, chat).getByRole('button', { name: 'Organize chat' }).click();
-    await menu(llm, chat).getByLabel('Move to group').selectOption({ label: 'Group: Chat shelf' });
+    await menu(llm, chat).getByLabel('Move to folder').selectOption({ label: 'Folder: Chat shelf' });
     await expect(group(llm, 'Chat shelf').locator(`.llma-thread-item[data-id="${chat}"]`)).toBeVisible();
 
     await llm.locator('label[for="llma-mode-code"]').click();
@@ -63,7 +63,7 @@ test('Chat and Code mode show their own conversations without changing their sav
     await expect(llm.locator('#llma-thread-title')).toHaveText('Atlas coding session');
     await addGroup(llm, 'Code shelf');
     await row(llm, code).getByRole('button', { name: 'Organize chat' }).click();
-    await menu(llm, code).getByLabel('Move to group').selectOption({ label: 'Group: Code shelf' });
+    await menu(llm, code).getByLabel('Move to folder').selectOption({ label: 'Folder: Code shelf' });
     await expect(group(llm, 'Code shelf').locator(`.llma-thread-item[data-id="${code}"]`)).toBeVisible();
 
     // Search is also limited to the selected mode, not the other list's hidden chats.
@@ -107,41 +107,41 @@ test('groups support accessible moves, dragging, ordering, rename and deletion w
     let stories = group(llm, 'Stories');
     let research = group(llm, 'Research');
     let ungrouped = llm.locator('.llma-custom-group[data-group-id=""]');
-    await research.getByRole('button', { name: 'Collapse group Research' }).focus();
-    await research.getByRole('button', { name: 'Move group up' }).focus();
-    await research.getByRole('button', { name: 'Move group up' }).press('Enter');
+    await research.getByRole('button', { name: 'Collapse folder Research' }).focus();
+    await research.getByRole('button', { name: 'Move folder up' }).focus();
+    await research.getByRole('button', { name: 'Move folder up' }).press('Enter');
     await expect.poll(async () => {
         let labels = await llm.locator('.llma-custom-group-toggle span').allTextContents();
         return labels.indexOf('Research') < labels.indexOf('Stories');
     }).toBe(true);
-    await expect(research.getByRole('button', { name: 'Collapse group Research' })).toBeFocused();
+    await expect(research.getByRole('button', { name: 'Collapse folder Research' })).toBeFocused();
     await expect(ungrouped.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
     await expect(ungrouped.locator(`.llma-thread-item[data-id="${second}"]`)).toBeVisible();
 
     // A select provides the same move as drag/drop for keyboard and touch users.
     await row(llm, first).getByRole('button', { name: 'Organize chat' }).click();
-    let move = menu(llm, first).getByLabel('Move to group');
+    let move = menu(llm, first).getByLabel('Move to folder');
     await move.focus();
     await expect(move.getByRole('option', { name: 'Ungrouped', exact: true })).toHaveCount(1);
-    await expect(move.getByRole('option', { name: 'Group: Ungrouped', exact: true })).toHaveCount(1);
-    await move.selectOption({ label: 'Group: Ungrouped' });
+    await expect(move.getByRole('option', { name: 'Folder: Ungrouped', exact: true })).toHaveCount(1);
+    await move.selectOption({ label: 'Folder: Ungrouped' });
     let namedUngrouped = group(llm, 'Ungrouped');
     await expect(namedUngrouped.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
-    await expect(namedUngrouped.locator('.llma-custom-group-toggle')).toHaveAttribute('aria-label', /Ungrouped \(custom group\)/);
-    await expect(namedUngrouped.locator('.llma-custom-group-toggle span[aria-hidden="true"]')).toHaveText('▣');
-    await expect(ungrouped.locator('.llma-custom-group-toggle')).toHaveAttribute('aria-label', /Ungrouped \(no group\)/);
-    await expect(ungrouped.locator('.llma-custom-group-toggle')).toContainText('(no group)');
+    await expect(namedUngrouped.locator('.llma-custom-group-toggle')).toHaveAttribute('aria-label', /Ungrouped \(folder\)/);
+    await expect(namedUngrouped.locator('.llma-custom-group-toggle svg')).toBeVisible();
+    await expect(ungrouped).toHaveClass(/llma-loose-chats/);
+    await expect(ungrouped.locator('.llma-custom-group-header')).toHaveCount(0);
     await expect(row(llm, first).getByRole('button', { name: 'Organize chat' })).toBeFocused();
     await row(llm, first).getByRole('button', { name: 'Organize chat' }).click();
-    await menu(llm, first).getByLabel('Move to group').selectOption({ label: 'Group: Stories' });
+    await menu(llm, first).getByLabel('Move to folder').selectOption({ label: 'Folder: Stories' });
     await expect(stories.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
 
     // The same control can move a chat out of a group without dragging.
     await row(llm, first).getByRole('button', { name: 'Organize chat' }).click();
-    await menu(llm, first).getByLabel('Move to group').selectOption({ label: 'Ungrouped' });
+    await menu(llm, first).getByLabel('Move to folder').selectOption({ label: 'Ungrouped' });
     await expect(ungrouped.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
     await row(llm, first).getByRole('button', { name: 'Organize chat' }).click();
-    await menu(llm, first).getByLabel('Move to group').selectOption({ label: 'Group: Stories' });
+    await menu(llm, first).getByLabel('Move to folder').selectOption({ label: 'Folder: Stories' });
     await expect(stories.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
 
     // Drag another chat into the group, then use the keyboard-operable reorder control.
@@ -155,9 +155,9 @@ test('groups support accessible moves, dragging, ordering, rename and deletion w
     await expect(row(llm, second).getByRole('button', { name: 'Organize chat' })).toBeFocused();
     await llm.screenshot({ path: testInfo.outputPath('organized-chats.png') });
 
-    await stories.getByRole('button', { name: 'Collapse group' }).press('Enter');
+    await stories.getByRole('button', { name: 'Collapse folder' }).press('Enter');
     await expect(stories.locator('.llma-thread-item')).toHaveCount(0);
-    await stories.getByRole('button', { name: 'Expand group' }).press('Enter');
+    await stories.getByRole('button', { name: 'Expand folder' }).press('Enter');
     await expect(stories.locator('.llma-thread-item')).toHaveCount(2);
 
     await reopen(llm);
@@ -168,14 +168,14 @@ test('groups support accessible moves, dragging, ordering, rename and deletion w
     expect(labels.indexOf('Research')).toBeLessThan(labels.indexOf('Stories'));
 
     await stories.locator('.llma-custom-group-header').hover();
-    await stories.getByRole('button', { name: 'Rename group' }).click();
-    await llm.getByRole('textbox', { name: 'Group name' }).fill('Tales');
-    await llm.getByRole('button', { name: 'Save group' }).click();
+    await stories.getByRole('button', { name: 'Rename folder' }).click();
+    await llm.getByRole('textbox', { name: 'Folder name' }).fill('Tales');
+    await llm.getByRole('button', { name: 'Save folder' }).click();
     let renamed = group(llm, 'Tales');
     await expect(renamed.locator('.llma-thread-item')).toHaveCount(2);
     await renamed.locator('.llma-custom-group-header').hover();
-    await renamed.getByRole('button', { name: 'Delete group' }).click();
-    await renamed.getByRole('button', { name: 'Delete group' }).last().click();
+    await renamed.getByRole('button', { name: 'Delete folder' }).click();
+    await renamed.getByRole('button', { name: 'Delete folder' }).last().click();
     await expect(renamed).toHaveCount(0);
     await expect(ungrouped.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
     await expect(ungrouped.locator(`.llma-thread-item[data-id="${second}"]`)).toBeVisible();
@@ -203,9 +203,9 @@ test('moving and pinning a grouped chat keeps its child session attached and lis
         await addGroup(llm, 'Nested checks');
         await addGroup(llm, 'Destination group');
         await row(llm, parent).getByRole('button', { name: 'Organize chat' }).click();
-        await menu(llm, parent).getByLabel('Move to group').selectOption({ label: 'Group: Nested checks' });
+        await menu(llm, parent).getByLabel('Move to folder').selectOption({ label: 'Folder: Nested checks' });
         await row(llm, other).getByRole('button', { name: 'Organize chat' }).click();
-        await menu(llm, other).getByLabel('Move to group').selectOption({ label: 'Group: Nested checks' });
+        await menu(llm, other).getByLabel('Move to folder').selectOption({ label: 'Folder: Nested checks' });
 
         let nested = group(llm, 'Nested checks');
         await expect(nested.locator(`.llma-thread-item[data-id="${parent}"]`)).toHaveCount(1);
@@ -219,25 +219,25 @@ test('moving and pinning a grouped chat keeps its child session attached and lis
         // Pins cannot be dragged below non-pins, or vice versa, within one group.
         let roots = nested.locator('.llma-thread-item[data-depth="0"] .llma-thread-name');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
-        await row(llm, parent).dragTo(row(llm, other));
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await row(llm, parent).dragTo(row(llm, other), { targetPosition: { x: 10, y: 2 } });
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
-        await row(llm, other).dragTo(row(llm, parent));
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await row(llm, other).dragTo(row(llm, parent), { targetPosition: { x: 10, y: 2 } });
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
         await row(llm, parent).dragTo(nested.locator('.llma-custom-group-header'));
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
 
         // A pinned chat can still be dragged into a different group which already contains non-pins.
         await row(llm, destinationChat).getByRole('button', { name: 'Organize chat' }).click();
-        await menu(llm, destinationChat).getByLabel('Move to group').selectOption({ label: 'Group: Destination group' });
+        await menu(llm, destinationChat).getByLabel('Move to folder').selectOption({ label: 'Folder: Destination group' });
         let destination = group(llm, 'Destination group');
         await expect(destination.locator(`.llma-thread-item[data-id="${destinationChat}"]`)).toBeVisible();
         await row(llm, parent).dragTo(destination.locator('.llma-custom-group-header'));
         await expect(destination.locator('.llma-thread-item[data-depth="0"] .llma-thread-name')).toHaveText(['Roleplay parent', 'Destination occupant']);
         await expect(destination.locator(`.llma-thread-item[data-id="${child}"][data-depth="1"]`)).toHaveCount(1);
-        await row(llm, other).dragTo(row(llm, parent));
+        await row(llm, other).dragTo(row(llm, parent), { targetPosition: { x: 10, y: 2 } });
         await expect(destination.locator('.llma-thread-item[data-depth="0"] .llma-thread-name')).toHaveText(['Roleplay parent', 'Other chat', 'Destination occupant']);
         await reopen(llm);
         await chooseGroups(llm);
@@ -248,6 +248,214 @@ test('moving and pinning a grouped chat keeps its child session attached and lis
     finally {
         await resetSessionTools(llm);
     }
+});
+
+test('dragging a chat onto another creates a folder, with cancel and reload preserving chats', async ({ llm }, testInfo) => {
+    let first = await createChat(llm, 'First folder chat');
+    let second = await createChat(llm, 'Second folder chat');
+    let third = await createChat(llm, 'Third folder chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+
+    // New, rename and drag cannot silently overwrite another folder name being edited.
+    await addGroup(llm, 'Existing editor folder');
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: /group name|folder name/i });
+    await name.fill('Keep this unfinished name');
+    await llm.locator('#llma-group-new').click();
+    await expect(name).toHaveValue('Keep this unfinished name');
+    await group(llm, 'Existing editor folder').locator('.llma-custom-group-header').hover();
+    await group(llm, 'Existing editor folder').getByRole('button', { name: 'Rename folder' }).click();
+    await expect(name).toHaveValue('Keep this unfinished name');
+    await row(llm, first).dragTo(row(llm, second));
+    await expect(name).toHaveValue('Keep this unfinished name');
+    await expect(llm.locator('.llma-toast').last()).toContainText('Save or cancel the folder you are editing first.');
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    // A central drop offers a name without saving or moving either chat yet.
+    await row(llm, first).dragTo(row(llm, second));
+    await expect(name).toBeVisible();
+    await name.fill('Cancelled folder');
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(name).toHaveCount(0);
+    await expect(row(llm, first)).toBeVisible();
+    await expect(row(llm, second)).toBeVisible();
+    let cancelled = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    expect(cancelled.groups.some((g: any) => g.name === 'Cancelled folder')).toBe(false);
+    expect(cancelled.groups.some((g: any) => g.threads.includes(first) || g.threads.includes(second))).toBe(false);
+
+    await row(llm, first).dragTo(row(llm, second));
+    await expect(name).toBeVisible();
+    await name.fill('Orchard stories');
+    await llm.getByRole('button', { name: /save (group|folder)/i }).click();
+    let stories = group(llm, 'Orchard stories');
+    await expect(stories.locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
+    await expect(stories.locator(`.llma-thread-item[data-id="${second}"]`)).toBeVisible();
+    await expect(row(llm, first)).toHaveCount(1);
+    await expect(row(llm, second)).toHaveCount(1);
+
+    // Additional chats can be dropped into the folder and ordered without creating another folder.
+    await row(llm, third).dragTo(stories.locator('.llma-custom-group-header'));
+    await expect(stories.locator(`.llma-thread-item[data-id="${third}"]`)).toBeVisible();
+    await row(llm, third).dragTo(row(llm, second), { targetPosition: { x: 10, y: 2 } });
+    await expect(stories.locator('.llma-thread-item[data-depth="0"] .llma-thread-name')).toHaveText(['Third folder chat', 'Second folder chat', 'First folder chat']);
+    await llm.screenshot({ path: testInfo.outputPath('chat-folders.png') });
+    await reopen(llm);
+    await chooseGroups(llm);
+    stories = group(llm, 'Orchard stories');
+    await expect(stories.locator('.llma-thread-item[data-depth="0"] .llma-thread-name')).toHaveText(['Third folder chat', 'Second folder chat', 'First folder chat']);
+    let saved = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    let entry = saved.groups.find((g: any) => g.name === 'Orchard stories');
+    expect(entry.threads).toEqual([third, second, first]);
+
+    // Even when no loose chats exist, dragging out reveals a reachable drop target.
+    let firstBox = await row(llm, first).boundingBox();
+    expect(firstBox).not.toBeNull();
+    await llm.mouse.move(firstBox!.x + 10, firstBox!.y + firstBox!.height / 2);
+    await llm.mouse.down();
+    await llm.mouse.move(firstBox!.x + 30, firstBox!.y + firstBox!.height / 2, { steps: 5 });
+    let looseDrop = llm.locator('.llma-loose-drop');
+    await expect(looseDrop).toBeVisible();
+    let looseBox = await looseDrop.boundingBox();
+    expect(looseBox).not.toBeNull();
+    await llm.mouse.move(looseBox!.x + looseBox!.width / 2, looseBox!.y + looseBox!.height / 2, { steps: 8 });
+    await llm.mouse.up();
+    await expect(llm.locator('.llma-loose-chats').locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
+    await expect(stories.locator(`.llma-thread-item[data-id="${first}"]`)).toHaveCount(0);
+    await reopen(llm);
+    await chooseGroups(llm);
+    await expect(llm.locator('.llma-loose-chats').locator(`.llma-thread-item[data-id="${first}"]`)).toBeVisible();
+    let all = (await api(llm, 'LLMAssistantGetThreads')).threads as any[];
+    expect(all.map(t => t.id)).toEqual(expect.arrayContaining([first, second, third]));
+});
+
+test('keyboard users can create a folder from a grouped chat and an ungrouped chat', async ({ llm }) => {
+    let source = await createChat(llm, 'Already in a folder');
+    let target = await createChat(llm, 'Loose folder target');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await addGroup(llm, 'Existing folder');
+    await row(llm, source).getByRole('button', { name: 'Organize chat' }).click();
+    await menu(llm, source).getByLabel('Move to folder').selectOption({ label: 'Folder: Existing folder' });
+    let original = group(llm, 'Existing folder');
+    await expect(original.locator(`.llma-thread-item[data-id="${source}"]`)).toBeVisible();
+
+    await row(llm, source).getByRole('button', { name: 'Organize chat' }).click();
+    await menu(llm, source).getByLabel(/Create folder with/i).selectOption(target);
+    await menu(llm, source).getByRole('button', { name: 'Create folder', exact: true }).click();
+    let name = llm.getByRole('textbox', { name: /group name|folder name/i });
+    await expect(name).toBeFocused();
+    await name.fill('Grouped together');
+    await llm.getByRole('button', { name: /save (group|folder)/i }).press('Enter');
+    let created = group(llm, 'Grouped together');
+    await expect(created.locator(`.llma-thread-item[data-id="${source}"]`)).toBeVisible();
+    await expect(created.locator(`.llma-thread-item[data-id="${target}"]`)).toBeVisible();
+    await expect(original.locator('.llma-thread-item')).toHaveCount(0);
+    await reopen(llm);
+    await chooseGroups(llm);
+    created = group(llm, 'Grouped together');
+    await expect(created.locator(`.llma-thread-item[data-id="${source}"]`)).toBeVisible();
+    await expect(created.locator(`.llma-thread-item[data-id="${target}"]`)).toBeVisible();
+    await expect(group(llm, 'Existing folder').locator('.llma-thread-item')).toHaveCount(0);
+});
+
+test('an unfinished rename survives delete attempts and a folder removed in another session', async ({ llm }) => {
+    await createChat(llm, 'Editor lifecycle chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await addGroup(llm, 'Rename target');
+    let target = group(llm, 'Rename target');
+    await target.locator('.llma-custom-group-header').hover();
+    await target.getByRole('button', { name: 'Rename folder' }).click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Precious unsaved rename');
+    await target.locator('.llma-custom-group-header').hover();
+    await target.getByRole('button', { name: 'Delete folder' }).click();
+    await expect(name).toHaveValue('Precious unsaved rename');
+    await expect(llm.locator('.llma-toast').last()).toContainText('Save or cancel the folder you are editing first.');
+    await expect(target.getByText('Delete this folder?')).toHaveCount(0);
+
+    // A concurrent client may delete the folder while this tab retains the draft.
+    let stored = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    let id = stored.groups.find((g: any) => g.name === 'Rename target').id;
+    expect((await api(llm, 'LLMAssistantOrganizeChats', { action: 'deleteGroup', groupId: id })).success).toBe(true);
+    await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+    await expect(name).toHaveValue('Precious unsaved rename');
+    await expect(llm.getByText('This folder is no longer available', { exact: false })).toBeVisible();
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(name).toHaveCount(0);
+    await llm.locator('#llma-group-new').click();
+    await expect(name).toBeVisible();
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
+test('New folder exits search and shows an existing unfinished name', async ({ llm }) => {
+    await createChat(llm, 'Search editor chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Retained draft');
+    await llm.locator('#llma-thread-search').fill('Search editor chat');
+    await expect(name).toHaveCount(0);
+    await llm.locator('#llma-group-new').click();
+    await expect(llm.locator('#llma-thread-search')).toHaveValue('');
+    await expect(name).toHaveValue('Retained draft');
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
+test('a failed folder reload keeps the unfinished name and allows retry', async ({ llm }) => {
+    await createChat(llm, 'Folder load recovery chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Keep this across load failure');
+    await llm.route('**/API/LLMAssistantGetChatOrganization', route => route.fulfill({ json: { success: false, error: 'Temporarily unavailable' } }));
+    try {
+        await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+        await expect(name).toHaveValue('Keep this across load failure');
+        await expect(llm.getByText('Folders could not be loaded', { exact: false })).toBeVisible();
+        await expect(llm.getByRole('button', { name: 'Save folder' })).toBeDisabled();
+        await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(name).toHaveCount(0);
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetChatOrganization');
+    }
+    await llm.locator('#llma-group-new').click();
+    await expect(name).toBeVisible();
+    await name.fill('Recovered folder');
+    await llm.getByRole('button', { name: 'Save folder' }).click();
+    await expect(group(llm, 'Recovered folder')).toBeVisible();
+});
+
+test('a draft hidden by search stays recoverable if folders fail to reload', async ({ llm }) => {
+    await createChat(llm, 'Hidden editor recovery chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Hidden name survives');
+    await llm.locator('#llma-thread-search').fill('Hidden editor');
+    await expect(name).toHaveCount(0);
+    await llm.route('**/API/LLMAssistantGetChatOrganization', route => route.fulfill({ json: { success: false, error: 'Temporarily unavailable' } }));
+    try {
+        await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+        await llm.locator('#llma-group-new').click();
+        await expect(llm.locator('#llma-thread-search')).toHaveValue('');
+        await expect(name).toHaveValue('Hidden name survives');
+        await expect(llm.getByText('Folders could not be loaded', { exact: false })).toBeVisible();
+        await expect(llm.getByRole('button', { name: 'Save folder' })).toBeDisabled();
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetChatOrganization');
+    }
+    await llm.getByRole('button', { name: 'Retry loading folders' }).click();
+    await expect(name).toHaveValue('Hidden name survives');
+    await expect(llm.getByRole('button', { name: 'Save folder' })).toBeEnabled();
+    await llm.getByRole('button', { name: 'Save folder' }).click();
+    await expect(group(llm, 'Hidden name survives')).toBeVisible();
 });
 
 test('switching mode clears bulk selection so a hidden chat cannot be deleted', async ({ llm }) => {
@@ -288,16 +496,17 @@ test('a slow earlier save does not discard a group name being edited later', asy
     });
     try {
         await llm.locator('#llma-group-new').click();
-        await llm.getByRole('textbox', { name: 'Group name' }).fill('First group');
-        await llm.getByRole('button', { name: 'Save group' }).click();
+        await llm.getByRole('textbox', { name: 'Folder name' }).fill('First group');
+        await llm.getByRole('button', { name: 'Save folder' }).click();
         await asked;
+        await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
         await llm.locator('#llma-group-new').click();
-        await llm.getByRole('textbox', { name: 'Group name' }).fill('Draft in progress');
+        await llm.getByRole('textbox', { name: 'Folder name' }).fill('Draft in progress');
         let response = llm.waitForResponse('**/API/LLMAssistantOrganizeChats');
         release();
         await response;
         await expect(group(llm, 'First group')).toBeVisible();
-        await expect(llm.getByRole('textbox', { name: 'Group name' })).toHaveValue('Draft in progress');
+        await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveValue('Draft in progress');
         await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
     }
     finally {
@@ -314,22 +523,22 @@ test('an unfinished group name stays in its original mode when switching views',
     await reopen(llm);
     await chooseGroups(llm);
     await llm.locator('#llma-group-new').click();
-    await llm.getByRole('textbox', { name: 'Group name' }).fill('Chat draft shelf');
+    await llm.getByRole('textbox', { name: 'Folder name' }).fill('Chat draft shelf');
 
     await llm.locator('label[for="llma-mode-code"]').click();
-    await expect(llm.getByRole('textbox', { name: 'Group name' })).toHaveCount(0);
+    await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveCount(0);
     await expect(group(llm, 'Chat draft shelf')).toHaveCount(0);
     await llm.locator('#llma-group-new').click();
-    await llm.getByRole('textbox', { name: 'Group name' }).fill('Code draft shelf');
+    await llm.getByRole('textbox', { name: 'Folder name' }).fill('Code draft shelf');
 
     await llm.locator('label[for="llma-mode-chat"]').click();
-    await expect(llm.getByRole('textbox', { name: 'Group name' })).toHaveValue('Chat draft shelf');
-    await llm.getByRole('button', { name: 'Save group' }).click();
+    await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveValue('Chat draft shelf');
+    await llm.getByRole('button', { name: 'Save folder' }).click();
     await expect(group(llm, 'Chat draft shelf')).toBeVisible();
     await llm.locator('label[for="llma-mode-code"]').click();
-    await expect(llm.getByRole('textbox', { name: 'Group name' })).toHaveValue('Code draft shelf');
+    await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveValue('Code draft shelf');
     await expect(group(llm, 'Chat draft shelf')).toHaveCount(0);
-    await llm.getByRole('button', { name: 'Save group' }).click();
+    await llm.getByRole('button', { name: 'Save folder' }).click();
     await expect(group(llm, 'Code draft shelf')).toBeVisible();
     await reopen(llm);
     if (!await llm.locator('#llma-mode-code').isChecked()) {
@@ -394,12 +603,12 @@ test('a failed groups load explains retry, then New group opens the editor after
         await expect(llm.locator('#llma-thread-list')).toContainText('Chat survives a failed groups load');
         await llm.locator('#llma-group-new').click();
         await expect(llm.locator('.llma-toast').last()).toContainText(/Temporary organization failure|Could not load groups/i);
-        await expect(llm.getByRole('textbox', { name: 'Group name' })).toHaveCount(0);
+        await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveCount(0);
         available = true;
         await llm.locator('#llma-group-new').click();
-        await expect(llm.getByRole('textbox', { name: 'Group name' })).toBeVisible();
-        await llm.getByRole('textbox', { name: 'Group name' }).fill('Recovered group');
-        await llm.getByRole('button', { name: 'Save group' }).click();
+        await expect(llm.getByRole('textbox', { name: 'Folder name' })).toBeVisible();
+        await llm.getByRole('textbox', { name: 'Folder name' }).fill('Recovered group');
+        await llm.getByRole('button', { name: 'Save folder' }).click();
         await expect(group(llm, 'Recovered group')).toBeVisible();
     }
     finally {
