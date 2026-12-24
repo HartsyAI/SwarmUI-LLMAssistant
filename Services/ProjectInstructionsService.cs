@@ -111,7 +111,7 @@ public static class ProjectInstructionsService
         {
             return systemPrompt;
         }
-        if (thread?["projectId"] is not null)
+        if (thread?["projectId"] is { Type: not JTokenType.Null })
         {
             string projectInstructions = ReadProject(user, thread, window);
             return projectInstructions is null ? systemPrompt : $"{systemPrompt}\n\n{projectInstructions}";

@@ -576,7 +576,7 @@ public static class ThreadStorageService
             {
                 return null;
             }
-            if (thread["projectId"] is not null && (thread.Value<string>("workspace") ?? "") != (workspaceId ?? ""))
+            if (thread["projectId"] is { Type: not JTokenType.Null } && (thread.Value<string>("workspace") ?? "") != (workspaceId ?? ""))
             {
                 return null;
             }
@@ -945,7 +945,7 @@ public static class ThreadStorageService
         {
             summary["workspace"] = thread["workspace"];
         }
-        if (thread["projectId"] is not null)
+        if (thread["projectId"] is { Type: not JTokenType.Null })
         {
             summary["projectId"] = thread["projectId"];
             summary["projectRevision"] = thread["projectRevision"];

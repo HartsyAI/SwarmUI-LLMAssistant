@@ -50,6 +50,17 @@ public class ProjectMemberInstructionTests
             JObject thread = new() { ["mode"] = "code", ["workspace"] = "user:member00", ["projectId"] = project["id"], ["projectRevision"] = project["revision"] };
             thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
             JObject[] tools = [new JObject { ["handlerId"] = ToolConstants.CodeRead }];
+            // Imported/legacy chats may explicitly carry JSON null rather than omit the project field.
+            JObject legacy = ThreadStorageService.CreateThread(user, "default", "Legacy", "code", "user:member00");
+            legacy = ThreadStorageService.Mutate(user, legacy.Value<string>("id"), current => { current["projectId"] = JValue.CreateNull(); return true; });
+            Assert.NotNull(WorkspaceService.ResolveForThread(user, legacy));
+            Assert.Contains("MEMBER-00-RULE", ProjectInstructionsService.Append("BASE", user, legacy, tools));
+            Assert.Null(ThreadStorageService.GetThreadIndex(user).OfType<JObject>().Single(row => row.Value<string>("id") == legacy.Value<string>("id"))["projectId"]);
+            Assert.NotNull(ThreadStorageService.SetWorkspace(user, legacy.Value<string>("id"), "user:member01"));
+            JObject malformed = (JObject)legacy.DeepClone();
+            malformed["projectId"] = 42;
+            Assert.Null(WorkspaceService.ResolveForThread(user, malformed));
+            Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, malformed, tools));
             string result = ProjectInstructionsService.Append("BASE", user, thread, tools);
             Assert.True(result.Length <= "BASE\n\n".Length + ProjectInstructionsService.MaxProjectChars);
             Assert.Contains("apply only to the workspace ID", result);

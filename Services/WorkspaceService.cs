@@ -116,7 +116,7 @@ public static class WorkspaceService
     /// <summary>The workspace a thread works in: the one saved on it, or the user's default when it has none. Null when it names one the user may no longer use.</summary>
     public static Workspace ResolveForThread(User user, JObject thread)
     {
-        if (thread?["projectId"] is not null)
+        if (thread?["projectId"] is { Type: not JTokenType.Null })
         {
             if (thread["projectId"].Type != JTokenType.String || thread["workspace"]?.Type != JTokenType.String
                 || thread["projectRevision"]?.Type != JTokenType.Integer || !long.TryParse(thread["projectRevision"].ToString(), out long revision) || revision < 1)
