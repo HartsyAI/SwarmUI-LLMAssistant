@@ -42,6 +42,40 @@ public sealed class LocalModelCatalogTests
     }
 
     [Fact]
+    public async Task GenerationFindsALateEntryBeforeTheScanFinishes()
+    {
+        using ManualResetEventSlim publish = new(), resume = new();
+        IEnumerable<Entry> Scan(IEnumerable<string> roots, CancellationToken ct, Action<string> skip)
+        {
+            publish.Wait(ct);
+            yield return new("ready.gguf", "ready.gguf");
+            resume.Wait(ct);
+        }
+        LocalModelCatalog catalog = new(_ => { }, Scan);
+        Task worker = catalog.Open(["root"]).Completion;
+        try
+        {
+            Task<Entry> generation = catalog.FindEntryAsync(["root"], "ready.gguf", CancellationToken.None);
+            Assert.False(generation.IsCompleted);
+            publish.Set();
+            Assert.Equal("ready.gguf", (await generation.WaitAsync(TimeSpan.FromSeconds(5))).Id);
+            Assert.False(worker.IsCompleted);
+            using CancellationTokenSource stop = new();
+            Task<Entry> missing = catalog.FindEntryAsync(["root"], "missing.gguf", stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => missing);
+            Assert.False(worker.IsCompleted);
+        }
+        finally
+        {
+            publish.Set();
+            resume.Set();
+            await worker;
+        }
+        Assert.Null(await catalog.FindEntryAsync(["root"], "missing.gguf", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task PageDeadlineStopsWaitingForBlockedHeaderRead()
     {
         using CancellationTokenSource deadline = new();

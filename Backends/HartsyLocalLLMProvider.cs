@@ -594,19 +594,6 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return await Engine.Decisions.DecideAsync(spec, requestJson, ct);
     }
 
-    /// <summary>Only a miss needs to wait for an in-progress scan. Cancelling one turn leaves discovery running.</summary>
-    private static async Task<LocalModelDiscovery.Entry> FindEntryAsync(string id, CancellationToken ct)
-    {
-        (LocalModelCatalog.Index models, Task completion) = OpenCatalog();
-        LocalModelDiscovery.Entry entry = models.Lookup(id);
-        if (entry is null)
-        {
-            await completion.WaitAsync(ct);
-            entry = OpenCatalog().Models.Lookup(id);
-        }
-        return entry;
-    }
-
     /// <summary>Resolves the GGUF path, applies the low-memory eviction check, and builds the
     /// <see cref="ModelSpec"/>/<see cref="TextRequest"/> pair every entry point into the engine needs
     /// (<see cref="GenerateLive"/> and <see cref="StreamAsync"/>). Throws
@@ -615,7 +602,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     private async Task<(ModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
     {
         string deviceKey = NormalizeDeviceKey(input.Device);
-        string path = string.IsNullOrEmpty(input.Model) ? null : (await FindEntryAsync(input.Model, ct))?.FullPath;
+        string path = string.IsNullOrEmpty(input.Model) ? null : (await Catalog.FindEntryAsync(ModelFolders(), input.Model, ct))?.FullPath;
         if (path is null)
         {
             throw new SwarmReadableErrorException($"LLM model '{input.Model}' not found in the LLM model folder(s). Drop a .gguf file, or a MOSS-VL checkpoint folder, into Models/llm.");

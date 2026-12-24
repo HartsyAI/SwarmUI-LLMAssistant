@@ -158,6 +158,34 @@ internal sealed class LocalModelCatalog
         }
     }
 
+    /// <summary>Generation can use a file as soon as the live scan reaches it, even if the next
+    /// directory stalls. After a refresh, check the replacement index before declaring a miss.</summary>
+    internal async Task<Entry> FindEntryAsync(string[] roots, string id, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Task completion = Open(roots).Completion;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool done = completion.IsCompleted;
+            Index models;
+            lock (Gate)
+            {
+                if (Roots is null || !Roots.SequenceEqual(roots))
+                {
+                    return null;
+                }
+                models = Current;
+            }
+            Entry entry = models.Lookup(id);
+            if (entry is not null || done)
+            {
+                return entry;
+            }
+            await Task.WhenAny(completion, Task.Delay(100, ct));
+        }
+    }
+
     private void Populate(Index next, string[] roots, CancellationToken token)
     {
         void Skipped(string error)
