@@ -1064,7 +1064,9 @@ class LLMACodeMode {
                 if (version != this.changeVersion || threadId != LLMAState.activeThreadId) return;
                 if (legacy?.available && legacy.journal) {
                     this.legacyJournal = legacy.journal;
-                    this.changesError = translate('This older change history needs your confirmation before it can be used.');
+                    this.changesError = translate(legacy.journal.action == 'startFresh'
+                        ? 'This folder registration changed. Review the old history before starting a new one.'
+                        : 'This older change history needs your confirmation before it can be used.');
                 }
             }
             catch { /* An unavailable or damaged journal remains untouched. */ }
@@ -1107,7 +1109,7 @@ class LLMACodeMode {
                 let button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'basic-button llma-review-legacy-journal';
-                button.textContent = translate('Review older change history');
+                button.textContent = translate(this.legacyJournal.action == 'startFresh' ? 'Review and start new history' : 'Review older change history');
                 button.addEventListener('click', () => this.reviewLegacyJournal());
                 body.appendChild(button);
             }
@@ -1164,15 +1166,17 @@ class LLMACodeMode {
         if (!journal || !threadId || !expectedScope) return;
         let dialog = document.createElement('dialog');
         dialog.className = 'llma-folder-dialog llma-legacy-journal-dialog';
-        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Review older change history')}</h5>`
-            + `<p>${translate('Confirm that these saved changes belong to this exact folder. Choosing the wrong folder could make a later Revert replace its files.')}</p>`
+        let fresh = journal.action == 'startFresh';
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate(fresh ? 'Start new change history' : 'Review older change history')}</h5>`
+            + `<p>${translate(fresh ? 'This folder is a different registration from the saved history. Start a separate empty history for it; old changes cannot be reverted into this folder.' : 'Confirm that these saved changes belong to this exact folder. Choosing the wrong folder could make a later Revert replace its files.')}</p>`
             + `<strong>${translate('Current folder')}</strong><code class="text-break">${llmaEscapeHtml(journal.workspacePath)}</code>`
+            + (fresh && journal.previousWorkspacePath ? `<strong>${translate('Previous folder')}</strong><code class="text-break">${llmaEscapeHtml(journal.previousWorkspacePath)}</code>` : '')
             + `<span>${llmaEscapeHtml(journal.workspaceId)}</span><strong>${translate('Files in the saved history')}</strong>`
             + `<pre class="text-break">${llmaEscapeHtml((journal.paths || []).join('\n') || translate('(no files)'))}</pre>`
             + `<p>${translate('The original history is backed up. No files will be restored now; Revert remains a separate action.')}</p>`
-            + `<label><input type="checkbox" required> ${translate('I verified that this exact folder belongs to this saved history.')}</label>`
+            + `<label><input type="checkbox" required> ${translate(fresh ? 'I understand the new history starts empty and preserves the old history separately.' : 'I verified that this exact folder belongs to this saved history.')}</label>`
             + `<div class="d-flex gap-2 justify-content-end"><button type="button" class="basic-button llma-legacy-cancel">${translate('Cancel')}</button>`
-            + `<button type="submit" class="basic-button btn-primary">${translate('Confirm and recover history')}</button></div></form>`;
+            + `<button type="submit" class="basic-button btn-primary">${translate(fresh ? 'Start new history' : 'Confirm and recover history')}</button></div></form>`;
         document.body.appendChild(dialog);
         let form = dialog.querySelector('form');
         form.querySelector('.llma-legacy-cancel').onclick = () => dialog.close();

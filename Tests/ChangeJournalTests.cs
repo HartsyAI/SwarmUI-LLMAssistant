@@ -450,6 +450,60 @@ public sealed class ChangeJournalTests : IDisposable
     }
 
     [Fact]
+    public async Task RecreatedSharedRootAtSamePathCannotUsePreviousIncarnationsJournal()
+    {
+        Workspace original = new("root:repo", "repo", _workspace.Root, false, "generation-one");
+        Workspace replacement = new("root:repo", "repo", _workspace.Root, false, "generation-two");
+        Put("same.txt", "old baseline\n");
+        Assert.True((await CodeWriteTool.Run(original, Args(("path", "same.txt"), ("content", "old change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, original))).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        byte[] bytes = File.ReadAllBytes(path);
+        File.WriteAllText(Full("same.txt"), "replacement checkout\n");
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, replacement, null, true).Reverted);
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, replacement, "current-scope");
+        Assert.Equal("startFresh", candidate.Value<string>("action"));
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, replacement, "current-scope", candidate.Value<string>("candidate")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.List(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, replacement, null, true).Reverted);
+        Assert.True((await CodeWriteTool.Run(replacement, Args(("path", "same.txt"), ("content", "new change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, replacement))).Value<bool>("success"));
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, replacement, null, false).Reverted);
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+    }
+
+    [Fact]
+    public async Task PathOnlySharedRootJournalRequiresExplicitRecoveryAndKeepsExactBackup()
+    {
+        Workspace root = new("root:repo", "repo", _workspace.Root, false, "generation-one");
+        Put("same.txt", "baseline\n");
+        Assert.True((await CodeWriteTool.Run(root, Args(("path", "same.txt"), ("content", "change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, root))).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceIncarnation");
+        File.WriteAllText(path, old.ToString());
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, root));
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, root, "scope-a");
+        Assert.NotNull(candidate);
+        Workspace replacement = root with { Incarnation = "generation-two" };
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, replacement, "scope-a", candidate.Value<string>("candidate")));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, root, "scope-a", candidate.Value<string>("candidate")));
+        Assert.Equal("change\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.Equal("generation-one", JObject.Parse(File.ReadAllText(path)).Value<string>("workspaceIncarnation"));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, root));
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, root, null, false).Reverted);
+        Assert.Equal("baseline\n", File.ReadAllText(Full("same.txt")));
+    }
+
+    [Fact]
     public async Task AFailingJournalNeverStopsTheEdit()
     {
         // A file where the journal's folder should be makes every journal write fail.

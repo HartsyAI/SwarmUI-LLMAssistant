@@ -122,6 +122,10 @@ public static class ChangeJournalService
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    /// <summary>Older allowlist entries have no generation until first edited; that legacy registration still has a distinct binding from a newly registered root.</summary>
+    private static string RootIncarnation(Workspace workspace) => workspace.Id.StartsWith(WorkspaceService.RootPrefix, StringComparison.Ordinal)
+        ? string.IsNullOrEmpty(workspace.Incarnation) ? "legacy" : workspace.Incarnation : null;
+
     /// <summary>Reads a journal for its own workspace. Damaged or foreign data is never deleted or replaced.</summary>
     private static JObject Load(string folder, Workspace workspace)
     {
@@ -156,7 +160,9 @@ public static class ChangeJournalService
                     string actualRoot = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root)));
                     if (savedRoot is not null && savedRoot.Equals(actualRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     {
-                        return journal;
+                        string incarnation = RootIncarnation(workspace);
+                        if (incarnation is null || journal["workspaceIncarnation"]?.Type == JTokenType.String && journal.Value<string>("workspaceIncarnation") == incarnation)
+                            return journal;
                     }
                 }
                 Logs.Warning("[LLMAssistant] Change journal is malformed or belongs to another workspace; it was left untouched.");
@@ -168,7 +174,14 @@ public static class ChangeJournalService
                 return null;
             }
         }
-        return new JObject { ["workspace"] = workspace.Id, ["workspaceRoot"] = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root))), ["total"] = 0L, ["files"] = new JObject() };
+        return EmptyJournal(workspace);
+    }
+
+    private static JObject EmptyJournal(Workspace workspace)
+    {
+        JObject created = new() { ["workspace"] = workspace.Id, ["workspaceRoot"] = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root))), ["total"] = 0L, ["files"] = new JObject() };
+        if (RootIncarnation(workspace) is string generation) created["workspaceIncarnation"] = generation;
+        return created;
     }
 
     /// <summary>Explains why a journal cannot safely track or restore changes, or null when it can.</summary>
@@ -205,9 +218,18 @@ public static class ChangeJournalService
                 string raw = reader.ReadToEnd();
                 JObject journal = JObject.Parse(raw);
                 if (journal["workspace"]?.Type != JTokenType.String || journal.Value<string>("workspace") != workspace.Id
-                    || journal["workspaceRoot"] is not null || journal["total"]?.Type != JTokenType.Integer
+                    || journal["workspaceIncarnation"] is { Type: not JTokenType.String } || journal["total"]?.Type != JTokenType.Integer
                     || !long.TryParse(journal["total"].ToString(), out long total) || total < 0
                     || journal["files"] is not JObject files || files.Count > 10_000) return null;
+                JToken savedRoot = journal["workspaceRoot"];
+                string actualRoot = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root)));
+                if (savedRoot is not null && savedRoot.Type != JTokenType.String) return null;
+                string incarnation = RootIncarnation(workspace);
+                string priorIncarnation = journal.Value<string>("workspaceIncarnation");
+                bool rootMatches = savedRoot is null || string.Equals(savedRoot.Value<string>(), actualRoot,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+                bool startFresh = incarnation is not null && (!rootMatches || priorIncarnation is not null && priorIncarnation != incarnation);
+                if (!startFresh && (priorIncarnation is not null || savedRoot is not null && incarnation is null)) return null;
                 JArray paths = [];
                 foreach (JProperty property in files.Properties())
                 {
@@ -217,13 +239,14 @@ public static class ChangeJournalService
                         || entry["baselineHash"]?.Type is not (JTokenType.String or JTokenType.Null)
                         || entry["lastHash"]?.Type is not (JTokenType.String or JTokenType.Null)
                         || entry["untracked"] is JToken untracked && untracked.Type != JTokenType.Boolean
-                        || !TryRead(folder, workspace, entry, out _, out _)) return null;
+                        || !startFresh && !TryRead(folder, workspace, entry, out _, out _)) return null;
                     paths.Add(entry.Value<string>("path"));
                 }
-                string root = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root)));
-                string material = new JArray(scopeToken, workspace.Id, root, Convert.ToBase64String(bytes)).ToString(Newtonsoft.Json.Formatting.None);
+                string root = actualRoot;
+                string action = startFresh ? "startFresh" : "recover";
+                string material = new JArray(scopeToken, workspace.Id, root, incarnation, action, Convert.ToBase64String(bytes)).ToString(Newtonsoft.Json.Formatting.None);
                 string candidate = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
-                return new JObject { ["workspaceId"] = workspace.Id, ["workspacePath"] = root, ["paths"] = paths, ["candidate"] = candidate };
+                return new JObject { ["workspaceId"] = workspace.Id, ["workspacePath"] = root, ["previousWorkspacePath"] = savedRoot?.Value<string>(), ["action"] = action, ["paths"] = paths, ["candidate"] = candidate };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException or ArgumentException)
             {
@@ -257,7 +280,12 @@ public static class ChangeJournalService
                 JObject current = InspectLegacy(folder, workspace, scopeToken);
                 if (current?.Value<string>("candidate") != candidate || !File.ReadAllBytes(path).SequenceEqual(original))
                     return "The journal changed during verification. Its backup was kept; review it again.";
-                journal["workspaceRoot"] = inspection.Value<string>("workspacePath");
+                if (inspection.Value<string>("action") == "startFresh") journal = EmptyJournal(workspace);
+                else
+                {
+                    journal["workspaceRoot"] = inspection.Value<string>("workspacePath");
+                    if (RootIncarnation(workspace) is string incarnation) journal["workspaceIncarnation"] = incarnation;
+                }
                 File.WriteAllText(temporary, journal.ToString(Newtonsoft.Json.Formatting.None));
                 File.Move(temporary, path, overwrite: true);
                 return null;

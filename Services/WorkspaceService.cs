@@ -11,7 +11,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="Label">What it is shown as.</param>
 /// <param name="Root">The folder's full path.</param>
 /// <param name="UserOwned">Made by the user under their own output folder, as opposed to an admin-allowed folder elsewhere on the host.</param>
-public sealed record Workspace(string Id, string Label, string Root, bool UserOwned);
+/// <param name="Incarnation">The shared-root registration generation, or null for user workspaces and older shared roots.</param>
+public sealed record Workspace(string Id, string Label, string Root, bool UserOwned, string Incarnation = null);
 
 /// <summary>Where a chat's code tools may read and write. Every user has their own workspaces under <c>{output}/llm_assistant/workspaces/</c>, created
 /// on demand and reachable by nobody else. An admin can also allow specific folders elsewhere on the host (a project checkout, for example)
@@ -83,11 +84,14 @@ public static class WorkspaceService
                 }
             }
         }
-        foreach ((string id, string label, string path) in AllowedRoots())
+        JObject settings = SettingsService.GetSettings();
+        JObject roots = settings[RootsKey] as JObject;
+        foreach ((string id, string label, string path) in AllowedRoots(settings))
         {
             if (Directory.Exists(path))
             {
-                result.Add(new Workspace(RootPrefix + id, label, Path.GetFullPath(path), false));
+                string incarnation = (roots?[id] as JObject)?["generation"]?.ToString();
+                result.Add(new Workspace(RootPrefix + id, label, Path.GetFullPath(path), false, incarnation));
             }
         }
         return result;
@@ -129,10 +133,12 @@ public static class WorkspaceService
     }
 
     /// <summary>The folders an admin allowed, as (id, label, path). A stored entry that does not validate is skipped.</summary>
-    public static List<(string Id, string Label, string Path)> AllowedRoots()
+    public static List<(string Id, string Label, string Path)> AllowedRoots() => AllowedRoots(SettingsService.GetSettings());
+
+    private static List<(string Id, string Label, string Path)> AllowedRoots(JObject settings)
     {
         List<(string, string, string)> roots = [];
-        if (SettingsService.GetSettings()[RootsKey] is JObject stored)
+        if (settings[RootsKey] is JObject stored)
         {
             foreach (JProperty property in stored.Properties())
             {
@@ -201,9 +207,11 @@ public static class WorkspaceService
             }
             JObject previous = roots[id] as JObject;
             string oldPath = previous?["path"]?.ToString();
-            string generation = string.Equals(oldPath, full, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-                ? previous?["generation"]?.ToString() : null;
-            roots[id] = new JObject { ["path"] = full, ["label"] = (label ?? "").Trim(), ["generation"] = generation ?? Guid.NewGuid().ToString("N") };
+            bool sameRegistration = previous is not null && string.Equals(oldPath, full, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            JObject next = new() { ["path"] = full, ["label"] = (label ?? "").Trim() };
+            if (!sameRegistration) next["generation"] = Guid.NewGuid().ToString("N");
+            else if (previous["generation"] is JToken generation) next["generation"] = generation.DeepClone();
+            roots[id] = next;
             layer[RootsKey] = roots;
             SettingsService.ReplaceSharedSettings(layer);
             AuditLogService.RecordSharedWrite("update", $"workspace-root:{id}", user, new JObject { ["path"] = full });

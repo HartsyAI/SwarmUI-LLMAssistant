@@ -16,6 +16,40 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class ProjectStoreTests
 {
+    [Fact]
+    public void SharedRootLabelEditPreservesLegacyRegistrationButReadditionGetsNewGeneration()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = MakeUser(handler, "root-generation-" + Guid.NewGuid().ToString("N"));
+        handler.GenericSharedUser = MakeUser(handler, "root-shared-" + Guid.NewGuid().ToString("N"));
+        SessionHandler priorSessions = Program.Sessions;
+        bool priorPersist = Program.NoPersist;
+        string folder = Path.Combine(Path.GetTempPath(), "llma-root-generation-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Program.Sessions = handler;
+            Program.NoPersist = false;
+            SettingsService.ReplaceSharedSettings(new JObject { [WorkspaceService.RootsKey] = new JObject { ["legacy"] = new JObject { ["path"] = folder, ["label"] = "Before" } } });
+            Assert.Null(WorkspaceService.Resolve(user, "root:legacy").Incarnation);
+            Assert.Equal("legacy", WorkspaceService.SaveRoot("legacy", folder, "After", user, out string error));
+            Assert.Null(error);
+            Assert.Null(WorkspaceService.Resolve(user, "root:legacy").Incarnation);
+            Assert.True(WorkspaceService.DeleteRoot("legacy", user));
+            Assert.Equal("legacy", WorkspaceService.SaveRoot("legacy", folder, "Re-added", user, out error));
+            Assert.Null(error);
+            Assert.False(string.IsNullOrEmpty(WorkspaceService.Resolve(user, "root:legacy").Incarnation));
+        }
+        finally
+        {
+            Program.Sessions = priorSessions;
+            Program.NoPersist = priorPersist;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
     private static JObject Empty() => new() { ["version"] = 1, ["projects"] = new JArray() };
     private static JArray Members(params (string Alias, string Id)[] values)
         => new(values.Select(value => new JObject { ["alias"] = value.Alias, ["workspaceId"] = value.Id }));
