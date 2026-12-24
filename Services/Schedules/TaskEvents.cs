@@ -208,7 +208,7 @@ internal static class TaskEvents
     {
         try
         {
-            List<string> changedIds = [];
+            List<JObject> changedSchedules = [];
             int count;
             using (IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead())
             {
@@ -221,7 +221,7 @@ internal static class TaskEvents
                 {
                     string id = item.Value<string>("id");
                     bool changed = false;
-                    ScheduleStore.Mutate(user, id, s =>
+                    JObject saved = ScheduleStore.Mutate(user, id, s =>
                     {
                         if (!s.Value<bool>("enabled") || !JToken.DeepEquals(s["armedAt"], item["armedAt"])
                             || ScheduleWorkspaceScope.Workspace(s) != group.Key.Workspace || s.Value<string>(ScheduleWorkspaceScope.Token) != group.Key.Token
@@ -231,15 +231,12 @@ internal static class TaskEvents
                         s["workspaceStamp"] = stamp;
                         return true;
                     });
-                    if (changed) changedIds.Add(id);
+                    if (changed && saved is not null) changedSchedules.Add(saved);
                 }
             }
-            foreach (string id in changedIds)
+            foreach (JObject observed in changedSchedules)
             {
-                await ScheduleService.StartOccurrence(user, id, DateTime.UtcNow, new JObject
-                    {
-                        ["kind"] = "workspace", ["sourceId"] = group.Key.Workspace, ["count"] = count, ["at"] = DateTime.UtcNow.ToString("o"),
-                    });
+                await StartWatchedOccurrence(user, observed, group.Key.Workspace, count);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -251,4 +248,11 @@ internal static class TaskEvents
             Checking.TryRemove((user.UserID, group.Key.Workspace, group.Key.Token, group.Key.Project, group.Key.Revision), out _);
         }
     }
+
+    /// <summary>Do not deliver an event from one scope to a task edited or rebound after its snapshot.</summary>
+    internal static Task<ScheduleRunResult> StartWatchedOccurrence(User user, JObject observed, string workspaceId, int count)
+        => ScheduleService.StartOccurrence(user, observed.Value<string>("id"), DateTime.UtcNow, new JObject
+        {
+            ["kind"] = "workspace", ["sourceId"] = workspaceId, ["count"] = count, ["at"] = DateTime.UtcNow.ToString("o"),
+        }, observed);
 }

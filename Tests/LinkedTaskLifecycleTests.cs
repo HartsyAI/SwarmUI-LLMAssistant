@@ -85,6 +85,8 @@ public class LinkedTaskLifecycleTests
         handler.DBLock = new();
         handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
         User user = MakeUser(handler, "watch-test-" + Guid.NewGuid().ToString("N"));
+        handler.Users = new();
+        handler.Users[user.UserID] = user;
         handler.GenericSharedUser = MakeUser(handler, "watch-shared-" + Guid.NewGuid().ToString("N"));
         SessionHandler previousSessions = Program.Sessions;
         bool previousNoPersist = Program.NoPersist, append = Program.ServerSettings.Paths.AppendUserNameToOutputPath;
@@ -117,6 +119,13 @@ public class LinkedTaskLifecycleTests
             Assert.True(ScheduleStore.Save(user, schedule));
             await TaskEvents.WatchAsync(user, Group(schedule));
             Assert.NotEqual("old-stamp", ScheduleStore.Get(user, "watch").Value<string>("workspaceStamp"));
+            JObject observed = ScheduleStore.Get(user, "watch");
+            JObject rebound = (JObject)observed.DeepClone();
+            rebound[ScheduleWorkspaceScope.Token] = "a-different-scope";
+            Assert.True(ScheduleStore.Save(user, rebound));
+            ScheduleRunResult staleEvent = await TaskEvents.StartWatchedOccurrence(user, observed, workspace.Id, 1);
+            Assert.False(staleEvent.Started);
+            Assert.Contains("No matching", staleEvent.Reason);
         }
         finally
         {
