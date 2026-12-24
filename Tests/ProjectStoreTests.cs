@@ -219,16 +219,19 @@ public class ProjectStoreTests
             Assert.NotNull(project);
             string projectId = project.Value<string>("id");
             JObject chat = ThreadStorageService.CreateThread(user, "default", "Project", "code", "user:one", projectId, 1);
+            chat["scopeToken"] = WorkspaceScope.Compute(user, chat);
+            ThreadStorageService.SaveThread(user, chat);
+            string scopeToken = chat.Value<string>("scopeToken");
             string threadId = chat.Value<string>("id");
             Workspace firstRoot = WorkspaceService.Resolve(user, "user:one"), secondRoot = WorkspaceService.Resolve(user, "user:two");
             File.WriteAllText(Path.Combine(firstRoot.Root, "same.txt"), "first workspace");
             File.WriteAllText(Path.Combine(secondRoot.Root, "same.txt"), "second workspace");
-            JObject firstFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:one");
-            JObject secondFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:two");
+            JObject firstFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", expectedScope: scopeToken, workspaceId: "user:one");
+            JObject secondFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", expectedScope: scopeToken, workspaceId: "user:two");
             Assert.Contains("first workspace", firstFile.Value<string>("content"));
             Assert.Contains("second workspace", secondFile.Value<string>("content"));
             Assert.Equal("user:two", secondFile.Value<string>("workspaceId"));
-            JObject foreignFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:foreign");
+            JObject foreignFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", expectedScope: scopeToken, workspaceId: "user:foreign");
             Assert.False(foreignFile.Value<bool>("success"));
             ToolExecutionContext tool = new() { Session = session, ThreadId = threadId,
                 Args = new JObject { ["path"] = "created.txt", ["content"] = "second only", ["workspaceId"] = "user:two" } };
@@ -238,7 +241,7 @@ public class ProjectStoreTests
             Assert.Equal("second only", File.ReadAllText(Path.Combine(secondRoot.Root, "created.txt")));
             Assert.Single(ChangeJournalService.List(user, threadId, secondRoot));
             Assert.Empty(ChangeJournalService.List(user, threadId, firstRoot));
-            using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true))
+            using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true, expectedScope: scopeToken))
             {
                 Assert.NotNull(lease);
                 Assert.Null(leaseError);
@@ -247,16 +250,16 @@ public class ProjectStoreTests
             JObject updated = ProjectStore.Change(user, Update(project, 1, Members(("two", "user:two")))).Project;
             Assert.Equal(2, updated.Value<long>("revision"));
             Assert.Null(WorkspaceService.ResolveForThread(user, ThreadStorageService.GetThread(user, threadId)));
-            JObject invalid = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:one", "user:one");
+            JObject invalid = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:one", "user:one", scopeToken);
             Assert.False(invalid.Value<bool>("success"));
-            JObject stale = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 1, "user:two", "user:one");
+            JObject stale = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 1, "user:two", "user:one", scopeToken);
             Assert.False(stale.Value<bool>("success"));
-            JObject refreshed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one");
+            JObject refreshed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken);
             Assert.True(refreshed.Value<bool>("success"), refreshed.ToString());
             Assert.Equal("user:two", refreshed["thread"].Value<string>("workspace"));
             Assert.Equal(2, refreshed["thread"].Value<long>("projectRevision"));
             Assert.NotNull(WorkspaceService.ResolveForThread(user, ThreadStorageService.GetThread(user, threadId)));
-            JObject crossTab = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one");
+            JObject crossTab = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken);
             Assert.False(crossTab.Value<bool>("success"));
         }
         finally
