@@ -302,8 +302,7 @@ public sealed class CodeWriteTool : CodeToolBase
         {
             return Task.FromResult(failure);
         }
-        using (FileMutationLocks.Acquire(full, ct))
-        {
+        using IDisposable fileLock = FileMutationLocks.Acquire(full, ct);
         if (IsProtected(workspace, full))
         {
             return Task.FromResult(Fail("Files inside .git are not changed by this tool."));
@@ -330,7 +329,6 @@ public sealed class CodeWriteTool : CodeToolBase
             ["created"] = !exists,
             ["bytes"] = Encoding.UTF8.GetByteCount(content),
         });
-        }
     }
 
     /// <summary>Writes through a temporary file in the same folder and moves it over the target, so a failure part-way never leaves half a file.</summary>
@@ -426,8 +424,7 @@ public sealed class CodeEditTool : CodeToolBase
         {
             return Task.FromResult(failure);
         }
-        using (FileMutationLocks.Acquire(full, ct))
-        {
+        using IDisposable fileLock = FileMutationLocks.Acquire(full, ct);
         if (IsProtected(workspace, full))
         {
             return Task.FromResult(Fail("Files inside .git are not changed by this tool."));
@@ -499,7 +496,6 @@ public sealed class CodeEditTool : CodeToolBase
             ["replacements"] = replaceAll ? count : 1,
             ["diff"] = SimpleDiff(content, updated),
         });
-        }
     }
 
     /// <summary>The text with every line ending turned into <paramref name="eol"/>.</summary>
