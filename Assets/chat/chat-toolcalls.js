@@ -314,7 +314,7 @@
         }
         const choices = [
             { decision: 'allow', label: 'Allow once', primary: true },
-            { decision: 'allow_chat', label: 'Allow for this chat', primary: false },
+            { decision: 'allow_chat', label: req.workspaceId ? 'Allow in this folder for this chat' : 'Allow for this chat', primary: false },
             { decision: 'deny', label: 'Deny', primary: false },
         ];
         for (const choice of choices) {
