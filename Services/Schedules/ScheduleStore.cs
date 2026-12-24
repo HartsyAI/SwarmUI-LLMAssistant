@@ -59,7 +59,7 @@ public static class ScheduleStore
     }
 
     /// <summary>Commit only if no run, edit or deletion changed the record since validation started.</summary>
-    public static bool TryUpdate(User user, JObject schedule, JObject existing)
+    public static bool TryUpdate(User user, JObject schedule, JObject existing, bool preserveWorkspaceStamp = false)
     {
         lock (WriteLock)
         {
@@ -72,6 +72,7 @@ public static class ScheduleStore
             schedule["armedAt"] = DateTime.UtcNow.ToString("o");
             foreach (string field in new[] { "workspaceStamp", "idleLeaves", "deferUntil", "deferPath", "pendingAction", "completedAt" })
             {
+                if (preserveWorkspaceStamp && field == "workspaceStamp") continue;
                 schedule.Remove(field);
             }
             if (!JToken.DeepEquals(existing["task"], schedule["task"]) || !JToken.DeepEquals(existing["assistantId"], schedule["assistantId"]))

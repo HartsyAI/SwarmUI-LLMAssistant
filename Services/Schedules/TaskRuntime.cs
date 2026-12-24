@@ -24,7 +24,13 @@ public sealed partial class TaskRuntime
     private string _result, _detail;
     private bool _started;
     private int _finished;
+    private IDisposable _sourceLease;
     private readonly TaskBudget _budget;
+
+    /// <summary>Own the linked source conversation until all runtime actions have finished.</summary>
+    internal void AdoptSourceLease(IDisposable lease) => _sourceLease = lease;
+
+    internal void ReleaseSourceLease() => Interlocked.Exchange(ref _sourceLease, null)?.Dispose();
 
     internal TaskRuntime(User user, JObject schedule, JObject signal, JObject settings)
     {
@@ -426,6 +432,7 @@ public sealed partial class TaskRuntime
         finally
         {
             Live.TryRemove(new KeyValuePair<(string, string), TaskRuntime>((_user.UserID, _id), this));
+            ReleaseSourceLease();
         }
     }
 }

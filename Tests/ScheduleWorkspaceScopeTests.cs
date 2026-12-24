@@ -48,7 +48,7 @@ public class ScheduleWorkspaceScopeTests
             Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
             Assert.NotNull(WorkspaceService.Create(user, "task", out _));
             JObject legacyHost = ThreadStorageService.CreateThread(user, "default", "Legacy", "code", "user:task");
-            JObject schedule = new() { ["id"] = "task-one", ["title"] = "Task", ["assistantId"] = "default", ["approvalMode"] = "ask",
+            JObject schedule = new() { ["id"] = "task-one", ["title"] = "Task", ["assistantId"] = "default", ["approvalMode"] = "ask", ["workspaceStamp"] = "previous-snapshot",
                 [ScheduleFields.HostThreadId] = legacyHost["id"], ["task"] = new JObject { ["workspace"] = "user:task", ["mode"] = "independent" } };
             Assert.True(ScheduleStore.Save(user, schedule));
             Assert.Contains("review", ScheduleWorkspaceScope.Error(user, schedule), StringComparison.OrdinalIgnoreCase);
@@ -61,6 +61,7 @@ public class ScheduleWorkspaceScopeTests
             JObject accepted = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "task-one", ["confirmWorkspaceScope"] = token });
             Assert.True(accepted.Value<bool>("success"));
             JObject saved = ScheduleStore.Get(user, "task-one");
+            Assert.Equal("previous-snapshot", saved.Value<string>("workspaceStamp"));
             Assert.Null(ScheduleWorkspaceScope.Error(user, saved));
             (JObject host, string error) = ScheduleService.EnsureHost(user, saved, new JObject());
             Assert.Null(error);

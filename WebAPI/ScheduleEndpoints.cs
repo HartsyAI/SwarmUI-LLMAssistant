@@ -187,7 +187,7 @@ public static class ScheduleEndpoints
             JObject updated = (JObject)schedule.DeepClone();
             if (ScheduleWorkspaceScope.Bind(user, updated, true) is string scopeError) return Fail(scopeError);
             if (updated.Value<string>(ScheduleWorkspaceScope.Token) != confirmed.ToString()) return Fail("The workspace changed. Refresh and review it again.");
-            return ScheduleStore.TryUpdate(user, updated, schedule) ? new JObject { ["success"] = true, ["id"] = id }
+            return ScheduleStore.TryUpdate(user, updated, schedule, preserveWorkspaceStamp: true) ? new JObject { ["success"] = true, ["id"] = id }
                 : Fail("The task changed. Refresh and try again.");
         }
         if (schedule is not null && request["enabled"]?.Type == JTokenType.Boolean)
