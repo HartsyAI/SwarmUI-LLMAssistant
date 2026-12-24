@@ -11,6 +11,8 @@ internal static class ScheduleWorkspaceScope
 {
     internal const string Token = "workspaceScopeToken", Project = "workspaceProjectId", Revision = "workspaceProjectRevision";
     internal const string UnavailableMessage = "The task's workspace or project cannot be safely accessed. Review it in Tasks.";
+    internal const string WorktreeUnsupported = "Tasks cannot yet be created or linked from a chat with worktrees. Start a separate chat without worktrees for this task.";
+    internal static string ThreadError(JObject thread) => thread?[ProjectWorktrees.Field] is not null ? WorktreeUnsupported : null;
     internal static bool IsUnavailable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException
         or NotSupportedException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException;
     internal static string Workspace(JObject schedule) => schedule?["task"]?.Value<string>("workspace");

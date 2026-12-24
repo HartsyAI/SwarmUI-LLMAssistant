@@ -38,6 +38,9 @@ public class ToolExecutionContext
     /// <summary>The effective approval mode of the model turn. Null for a manual call.</summary>
     public string ApprovalMode;
 
+    /// <summary>The workspace scope confirmed for this tool call, when applicable.</summary>
+    public string ExpectedScope;
+
     /// <summary>Cancellation token. Linked to the WebSocket lifecycle by the chat endpoint —
     /// honoring it is required for cancellation to actually work end-to-end.</summary>
     public System.Threading.CancellationToken Ct;

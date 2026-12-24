@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Core;
 
 namespace Hartsy.Extensions.LLMAssistant.Services.Sessions;
 
@@ -20,7 +21,8 @@ public static class SessionManager
     /// <param name="ApprovalMode">How its tool calls are approved; never looser than the parent's.</param>
     /// <param name="ToolIds">The tools it may use, or null for all the parent's.</param>
     /// <param name="SpawnedByCall">The tool call that created it, when applicable.</param>
-    public sealed record SpawnRequest(string Title, string AssistantId, string Model, string ApprovalMode, IReadOnlyList<string> ToolIds, string SpawnedByCall = null);
+    public sealed record SpawnRequest(string Title, string AssistantId, string Model, string ApprovalMode, IReadOnlyList<string> ToolIds, string SpawnedByCall = null,
+        string IsolatedWorkspaceId = null);
 
     /// <summary>Whether a chat was started by another chat.</summary>
     public static bool IsSession(JObject thread) => !string.IsNullOrEmpty(thread?[SessionFields.Parent]?.ToString());
@@ -232,6 +234,13 @@ public static class SessionManager
         if (indexError is not null) return (null, indexError);
         JObject parent = ThreadStorageService.GetThread(user, parentId);
         if (parent is null) return (null, "This chat could not be found.");
+        if (request.IsolatedWorkspaceId is not null && Program.NoPersist) return (null, ProjectWorktrees.NoPersistError);
+        if (request.IsolatedWorkspaceId is not null && (parent.Value<string>("mode") != "code"
+            || string.IsNullOrEmpty(parent.Value<string>("projectId")) || !user.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec)
+            || ProjectWorktrees.ResolveMember(user, parent, request.IsolatedWorkspaceId).Workspace is null
+            || string.IsNullOrEmpty(parent.Value<string>("scopeToken"))
+            || WorkspaceScope.Compute(user, parent) != parent.Value<string>("scopeToken")))
+            return (null, "The selected project workspace cannot be isolated for this session.");
         int depth = DepthOf(parent) + 1;
         if (depth > limits.MaxDepth)
         {
@@ -271,12 +280,19 @@ public static class SessionManager
             {
                 thread["workspace"] = workspace;
             }
-            foreach (string field in new[] { "projectId", "projectRevision", "scopeToken" })
+            foreach (string field in new[] { "projectId", "projectRevision", "scopeToken", ProjectWorktrees.Field })
             {
                 if (parent[field] is { Type: not JTokenType.Null } projectValue)
                 {
                     thread[field] = projectValue.DeepClone();
                 }
+            }
+            // Reserve a counted child before the asynchronous Git operation. A pending child has no
+            // usable workspace scope, even if the server stops before checkout finishes.
+            if (request.IsolatedWorkspaceId is not null)
+            {
+                thread["worktreePending"] = new JObject { ["workspaceId"] = request.IsolatedWorkspaceId, ["nonce"] = Guid.NewGuid().ToString("N") };
+                thread.Remove("scopeToken");
             }
             if (parent["toolsEnabled"]?.Type == JTokenType.Boolean)
             {
@@ -290,6 +306,43 @@ public static class SessionManager
         // SaveGenericData can decline a write if the user was deleted during this operation.
         return ThreadStorageService.GetThread(user, child["id"]?.ToString()) is null
             ? (null, "This user or chat is no longer available.") : (child, null);
+    }
+
+    /// <summary>Publish a reserved child only after its isolated workspace is verified against the still-current parent.</summary>
+    internal static (JObject Child, string Error) CompleteIsolatedChild(User user, string parentId, string childId, string expectedScope,
+        string workspaceId, string nonce, JObject record)
+    {
+        lock (SessionLifecycle.Gate)
+        {
+            if (SessionLifecycle.IsDeleting(user, parentId) || SessionLifecycle.IsDeleting(user, childId)) return (null, "The session is being deleted.");
+            JObject parent = ThreadStorageService.GetThread(user, parentId), child = ThreadStorageService.GetThread(user, childId);
+            if (string.IsNullOrEmpty(expectedScope) || !user.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec)
+                || !user.HasPermission(WebAPI.LLMAssistantAPI.PermToolSessions) || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode)
+                || parent?.Value<string>("scopeToken") != expectedScope || WorkspaceScope.Compute(user, parent) != expectedScope
+                || child?.Value<string>(SessionFields.Parent) != parentId || StatusOf(child) != SessionStatuses.Idle
+                || child.Value<string>("projectId") != parent.Value<string>("projectId")
+                || child.Value<long?>("projectRevision") != parent.Value<long?>("projectRevision") || child["worktreePending"] is not JObject pending
+                || pending.Value<string>("nonce") != nonce || pending.Value<string>("workspaceId") != workspaceId)
+                return (null, "The parent or session changed while the worktree was being created.");
+            JObject target = (JObject)child.DeepClone();
+            target.Remove("worktreePending");
+            target["workspace"] = workspaceId;
+            JObject mappings = target[ProjectWorktrees.Field] as JObject ?? new JObject();
+            mappings[workspaceId] = record.DeepClone();
+            target[ProjectWorktrees.Field] = mappings;
+            string scope = WorkspaceScope.Compute(user, target);
+            if (scope is null) return (null, "The session's worktree could not be verified.");
+            JObject saved = ThreadStorageService.Mutate(user, childId, current =>
+            {
+                if (current["worktreePending"]?["nonce"]?.ToString() != nonce || current.Value<string>(SessionFields.Parent) != parentId) return false;
+                current.Remove("worktreePending");
+                current["workspace"] = workspaceId;
+                current[ProjectWorktrees.Field] = mappings.DeepClone();
+                current["scopeToken"] = scope;
+                return true;
+            });
+            return saved is null ? (null, "The session changed while binding its worktree.") : (saved, null);
+        }
     }
 
     /// <summary>A session title the way the chat list shows it: one line, bounded, never empty.</summary>

@@ -343,6 +343,11 @@ public static class CodeModePromptService
             {
                 string members = string.Join(", ", ((JArray)project["members"]).OfType<JObject>().Select(m => $"{m.Value<string>("alias")}: {m.Value<string>("workspaceId")}"));
                 preamble += "\nProject workspace IDs: " + members + ". For multiple workspaces, pass the exact workspaceId to every file, command, check, map and git tool; paths are relative to that workspace.";
+                if (thread[ProjectWorktrees.Field] is JObject worktrees && worktrees.Count > 0)
+                {
+                    string isolated = string.Join(", ", worktrees.Properties().Select(p => p.Name));
+                    preamble += "\nThis chat uses worktrees for these workspace IDs: " + isolated + ". Other project members remain shared checkouts. Child sessions inherit these worktrees unless started with explicit worktree isolation; coordinate shared edits.";
+                }
             }
             else
             {

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Diagnostics;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
@@ -14,6 +15,15 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class ScheduleWorkspaceScopeTests
 {
+    private static void Git(string cwd, params string[] args)
+    {
+        ProcessStartInfo start = new("git") { WorkingDirectory = cwd, RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (string arg in args) start.ArgumentList.Add(arg);
+        using Process process = Process.Start(start);
+        string stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, stderr);
+    }
     private static User MakeUser(SessionHandler handler, string id)
     {
         User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
@@ -40,12 +50,23 @@ public class ScheduleWorkspaceScopeTests
         string previousPath = Program.ServerSettings.Paths.OutputPath;
         bool append = Program.ServerSettings.Paths.AppendUserNameToOutputPath, previousNoPersist = Program.NoPersist;
         string temp = Path.Combine(Path.GetTempPath(), "llma-task-scope-" + Guid.NewGuid().ToString("N"));
+        List<(string Repo, string Tree)> worktrees = [];
         try
         {
             Program.Sessions = handler;
             Program.NoPersist = false;
             Program.ServerSettings.Paths.OutputPath = temp;
             Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
+            JObject worktreeChat = ThreadStorageService.CreateThread(user, "default", "Worktree task", "chat");
+            ThreadStorageService.Mutate(user, worktreeChat.Value<string>("id"), t => { t[ProjectWorktrees.Field] = new JObject { ["root:repo"] = new JObject() }; return true; });
+            JObject refusedLink = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["schedule"] = new JObject
+            {
+                ["title"] = "Do not bind the original folder", ["task"] = new JObject { ["threadId"] = worktreeChat["id"] }
+            } });
+            Assert.False(refusedLink.Value<bool>("success"));
+            Assert.Equal(ScheduleWorkspaceScope.WorktreeUnsupported, refusedLink.Value<string>("error"));
+            Assert.Null(ScheduleWorkspaceScope.ThreadError(new JObject()));
+            Assert.Equal(ScheduleWorkspaceScope.WorktreeUnsupported, ScheduleWorkspaceScope.ThreadError(new JObject { [ProjectWorktrees.Field] = "invalid" }));
             Assert.NotNull(WorkspaceService.Create(user, "task", out _));
             JObject legacyHost = ThreadStorageService.CreateThread(user, "default", "Legacy", "code", "user:task");
             JObject schedule = new() { ["id"] = "task-one", ["title"] = "Task", ["assistantId"] = "default", ["approvalMode"] = "ask", ["workspaceStamp"] = "previous-snapshot",
@@ -116,6 +137,112 @@ public class ScheduleWorkspaceScopeTests
                 new JObject { ["alias"] = "docs", ["workspaceId"] = "user:docs" });
             (JObject project, string projectError) = ProjectStore.Change(user, new JObject { ["action"] = "create", ["name"] = "Project", ["members"] = members });
             Assert.Null(projectError);
+            Workspace projectWorkspace = WorkspaceService.Resolve(user, "user:task");
+            Git(projectWorkspace.Root, "init");
+            Git(projectWorkspace.Root, "config", "user.name", "Worktree Test");
+            Git(projectWorkspace.Root, "config", "user.email", "worktree@example.invalid");
+            Git(projectWorkspace.Root, "add", "task.txt");
+            Git(projectWorkspace.Root, "commit", "-m", "base");
+            JObject parentBinding = new() { ["mode"] = "code", ["workspace"] = projectWorkspace.Id,
+                ["projectId"] = project["id"], ["projectRevision"] = project["revision"] };
+            string parentScope = WorkspaceScope.Compute(user, parentBinding);
+            JObject parent = ThreadStorageService.CreateThread(user, "default", "Parent", "code", projectWorkspace.Id,
+                project.Value<string>("id"), project.Value<long>("revision"), parentScope);
+            Program.NoPersist = true;
+            Assert.Equal(ProjectWorktrees.NoPersistError, (await ProjectWorktrees.Create(user, projectWorkspace, CancellationToken.None)).Error);
+            Assert.Equal(ProjectWorktrees.NoPersistError, SessionManager.CreateChild(user, parent, "model",
+                new("Blocked", null, null, "ask", null, IsolatedWorkspaceId: projectWorkspace.Id),
+                new() { MaxDepth = 1, MaxChildrenPerParent = 4 }, new JObject()).Error);
+            JObject blockedWorktree = await ProjectWorktreeEndpoints.LLMAssistantCreateProjectWorktree(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, parentScope);
+            Assert.Equal(ProjectWorktrees.NoPersistError, blockedWorktree.Value<string>("error"));
+            Program.NoPersist = false;
+            List<JObject> isolatedChildren = [];
+            for (int i = 0; i < 2; i++)
+            {
+                (JObject pending, string pendingError) = SessionManager.CreateChild(user, parent, "model",
+                    new("Isolated", null, null, "ask", null, IsolatedWorkspaceId: projectWorkspace.Id),
+                    new() { MaxDepth = 1, MaxChildrenPerParent = 4 }, new JObject());
+                Assert.Null(pendingError);
+                Assert.Null(WorkspaceScope.Compute(user, pending));
+                Assert.Null(pending["scopeToken"]);
+                Assert.Null(WorkspaceService.ResolveForThread(user, pending));
+                if (i == 0)
+                {
+                    (JObject overLimit, string limitError) = SessionManager.CreateChild(user, parent, "model",
+                        new("Too many", null, null, "ask", null), new() { MaxDepth = 1, MaxChildrenPerParent = 1 }, new JObject());
+                    Assert.Null(overLimit);
+                    Assert.NotNull(limitError);
+                }
+                (JObject tree, string treeError) = await ProjectWorktrees.Create(user, projectWorkspace, CancellationToken.None);
+                Assert.Null(treeError);
+                JObject candidate = (JObject)pending.DeepClone();
+                candidate[ProjectWorktrees.Field] = new JObject { [projectWorkspace.Id] = tree.DeepClone() };
+                Workspace treeWorkspace = ProjectWorktrees.Resolve(user, candidate, projectWorkspace);
+                Assert.NotNull(treeWorkspace);
+                worktrees.Add((projectWorkspace.Root, treeWorkspace.Root));
+                (JObject stale, string staleError) = SessionManager.CompleteIsolatedChild(user, parent.Value<string>("id"), pending.Value<string>("id"), "stale",
+                    projectWorkspace.Id, pending["worktreePending"].Value<string>("nonce"), tree);
+                Assert.Null(stale);
+                Assert.NotNull(staleError);
+                Assert.NotNull(ThreadStorageService.GetThread(user, pending.Value<string>("id"))["worktreePending"]);
+                user.CalculatedRole.Data.PermissionFlags.Remove("*");
+                try
+                {
+                    Assert.Null(SessionManager.CompleteIsolatedChild(user, parent.Value<string>("id"), pending.Value<string>("id"), parentScope,
+                        projectWorkspace.Id, pending["worktreePending"].Value<string>("nonce"), tree).Child);
+                }
+                finally { user.CalculatedRole.Data.PermissionFlags.Add("*"); }
+                (SessionLifecycle.Deletion deletion, string deletionError) = SessionLifecycle.BeginDeletion(user, pending.Value<string>("id"));
+                Assert.Null(deletionError);
+                using (deletion)
+                {
+                    Assert.Null(SessionManager.CompleteIsolatedChild(user, parent.Value<string>("id"), pending.Value<string>("id"), parentScope,
+                        projectWorkspace.Id, pending["worktreePending"].Value<string>("nonce"), tree).Child);
+                }
+                Assert.True(File.Exists(Path.Combine(treeWorkspace.Root, "task.txt")));
+                (JObject ready, string readyError) = SessionManager.CompleteIsolatedChild(user, parent.Value<string>("id"), pending.Value<string>("id"), parentScope,
+                    projectWorkspace.Id, pending["worktreePending"].Value<string>("nonce"), tree);
+                Assert.Null(readyError);
+                Assert.NotNull(ready["scopeToken"]);
+                Assert.Equal(ready.Value<string>("scopeToken"), WorkspaceScope.Compute(user, ready));
+                Assert.Equal(treeWorkspace.Root, WorkspaceService.ResolveForThread(user, ready).Root);
+                isolatedChildren.Add(ready);
+            }
+            Workspace firstIsolated = WorkspaceService.ResolveForThread(user, isolatedChildren[0]);
+            Workspace secondIsolated = WorkspaceService.ResolveForThread(user, isolatedChildren[1]);
+            Assert.NotEqual(firstIsolated.Root, secondIsolated.Root);
+            File.WriteAllText(Path.Combine(firstIsolated.Root, "task.txt"), "first agent");
+            Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(secondIsolated.Root, "task.txt")));
+            Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(projectWorkspace.Root, "task.txt")));
+            Workspace docsWorkspace = WorkspaceService.Resolve(user, "user:docs");
+            Git(docsWorkspace.Root, "init");
+            Git(docsWorkspace.Root, "config", "user.name", "Worktree Test");
+            Git(docsWorkspace.Root, "config", "user.email", "worktree@example.invalid");
+            File.WriteAllText(Path.Combine(docsWorkspace.Root, "docs.txt"), "docs base");
+            Git(docsWorkspace.Root, "add", "docs.txt");
+            Git(docsWorkspace.Root, "commit", "-m", "base");
+            (string approvedHead, string headError) = await ProjectWorktrees.Head(docsWorkspace, CancellationToken.None);
+            Assert.Null(headError);
+            File.WriteAllText(Path.Combine(docsWorkspace.Root, "docs.txt"), "new head");
+            Git(docsWorkspace.Root, "add", "docs.txt");
+            Git(docsWorkspace.Root, "commit", "-m", "new head");
+            (JObject changedHeadTree, string changedHeadError) = await ProjectWorktrees.Create(user, docsWorkspace, CancellationToken.None, expectedCommit: approvedHead);
+            Assert.Null(changedHeadTree);
+            Assert.Contains("changed after approval", changedHeadError);
+            (JObject docsPending, string docsPendingError) = SessionManager.CreateChild(user, parent, "model",
+                new("Docs", null, null, "ask", null, IsolatedWorkspaceId: docsWorkspace.Id), new() { MaxDepth = 1, MaxChildrenPerParent = 4 }, new JObject());
+            Assert.Null(docsPendingError);
+            (JObject docsTree, string docsTreeError) = await ProjectWorktrees.Create(user, docsWorkspace, CancellationToken.None);
+            Assert.Null(docsTreeError);
+            JObject docsCandidate = (JObject)docsPending.DeepClone();
+            docsCandidate[ProjectWorktrees.Field] = new JObject { [docsWorkspace.Id] = docsTree.DeepClone() };
+            Workspace docsTreeWorkspace = ProjectWorktrees.Resolve(user, docsCandidate, docsWorkspace);
+            worktrees.Add((docsWorkspace.Root, docsTreeWorkspace.Root));
+            (JObject docsReady, string docsReadyError) = SessionManager.CompleteIsolatedChild(user, parent.Value<string>("id"), docsPending.Value<string>("id"), parentScope,
+                docsWorkspace.Id, docsPending["worktreePending"].Value<string>("nonce"), docsTree);
+            Assert.Null(docsReadyError);
+            Assert.Equal(docsWorkspace.Id, docsReady.Value<string>("workspace"));
+            Assert.Equal(docsTreeWorkspace.Root, WorkspaceService.ResolveForThread(user, docsReady).Root);
             saved[ScheduleWorkspaceScope.Project] = project.Value<string>("id");
             saved[ScheduleWorkspaceScope.Revision] = project.Value<long>("revision");
             Assert.Null(ScheduleWorkspaceScope.Bind(user, saved, true));
@@ -145,11 +272,18 @@ public class ScheduleWorkspaceScopeTests
         }
         finally
         {
+            foreach ((string repo, string tree) in worktrees)
+                if (Directory.Exists(repo) && Directory.Exists(tree)) Git(repo, "worktree", "remove", "--force", tree);
             Program.Sessions = previousSessions;
             Program.ServerSettings.Paths.OutputPath = previousPath;
             Program.ServerSettings.Paths.AppendUserNameToOutputPath = append;
             Program.NoPersist = previousNoPersist;
-            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            if (Directory.Exists(temp))
+            {
+                EnumerationOptions options = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (string file in Directory.EnumerateFiles(temp, "*", options)) File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+                Directory.Delete(temp, true);
+            }
         }
     }
 }

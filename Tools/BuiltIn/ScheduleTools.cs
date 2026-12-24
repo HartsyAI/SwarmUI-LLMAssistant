@@ -133,6 +133,7 @@ public sealed class ScheduleCreateTool : ScheduleToolBase
     /// <summary>Validates and saves the legacy schedule as a draft.</summary>
     private static Task<JObject> Save(ToolExecutionContext ctx, User user, JObject chat, JObject trigger)
     {
+        if (ScheduleWorkspaceScope.ThreadError(chat) is string worktreeError) return Task.FromResult(Failed(worktreeError));
         DateTime now = DateTime.UtcNow;
         JObject request = new()
         {

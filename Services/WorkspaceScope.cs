@@ -50,20 +50,30 @@ public static class WorkspaceScope
     /// <summary>Computes the live scope without exposing host paths. Call while a workspace lease or the settings lock protects root changes.</summary>
     public static string Compute(User user, JObject thread)
     {
-        if (user is null || thread is null || thread.Value<string>("mode") != "code") return null;
+        if (user is null || thread is null || thread.Value<string>("mode") != "code" || thread["worktreePending"] is not null) return null;
         string primary = thread.Value<string>("workspace");
         if (string.IsNullOrEmpty(primary)) primary = "user:default";
         JArray identities = [];
         string projectId = thread.Value<string>("projectId");
         long? projectRevision = thread.Value<long?>("projectRevision");
+        JToken worktrees = thread[ProjectWorktrees.Field];
+        if (worktrees is not null && (worktrees is not JObject || string.IsNullOrEmpty(projectId))) return null;
         if (!string.IsNullOrEmpty(projectId))
         {
             (JObject project, string error) = ProjectStore.Get(user, projectId);
             if (error is not null || project.Value<long?>("revision") != projectRevision) return null;
+            HashSet<string> memberIds = ((JArray)project["members"]).OfType<JObject>().Select(m => m.Value<string>("workspaceId")).ToHashSet(StringComparer.Ordinal);
+            if (worktrees is JObject map && map.Properties().Any(p => !memberIds.Contains(p.Name))) return null;
             foreach (JObject member in ((JArray)project["members"]).OfType<JObject>())
             {
                 string id = member.Value<string>("workspaceId");
                 identities.Add(Identity(user, id));
+                if (worktrees is JObject mapped && mapped[id] is not null)
+                {
+                    (Workspace resolved, _) = ProjectWorktrees.ResolveMember(user, thread, id);
+                    if (resolved is null) return null;
+                    identities.Add(new JArray(id, PathSandbox.RealPath(Path.GetFullPath(resolved.Root)), mapped[id].DeepClone()));
+                }
             }
         }
         identities.Add(Identity(user, primary));
@@ -100,18 +110,19 @@ public static class WorkspaceScope
                 if (!string.IsNullOrEmpty(projectId) && ProjectStore.Get(user, projectId).Project is JObject project)
                 {
                     foreach (JObject member in ((JArray)project["members"]).OfType<JObject>())
-                        folders.Add(Describe(user, member.Value<string>("workspaceId")));
+                        folders.Add(Describe(user, member.Value<string>("workspaceId"), thread));
                 }
-                else folders.Add(Describe(user, thread.Value<string>("workspace") ?? "user:default"));
+                else folders.Add(Describe(user, thread.Value<string>("workspace") ?? "user:default", thread));
                 thread["scopeCandidateFolders"] = folders;
             }
         }
         return thread;
     }
 
-    private static JObject Describe(User user, string id)
+    private static JObject Describe(User user, string id, JObject thread)
     {
-        Workspace workspace = WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
+        Workspace workspace = thread.Value<string>("projectId") is not null
+            ? ProjectWorktrees.ResolveMember(user, thread, id).Workspace : WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
         return new JObject { ["workspaceId"] = id, ["path"] = workspace is null ? null : PathSandbox.RealPath(Path.GetFullPath(workspace.Root)) };
     }
 }

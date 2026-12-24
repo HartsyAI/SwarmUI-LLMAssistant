@@ -167,6 +167,7 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
     /// <summary>Use only fields exposed by the chat schema. In particular, the tool cannot nominate an owner, thread, workspace or assistant.</summary>
     private JObject SaveTask(ToolExecutionContext ctx, User user, JObject chat, string assistant, JObject previous, DateTime now)
     {
+        if (ScheduleWorkspaceScope.ThreadError(chat) is string worktreeError) return Failed(worktreeError);
         JObject args = handlerId == ToolConstants.TaskResume ? new JObject { ["activate"] = true } : ctx.Args;
         if (args["activate"] is { Type: not JTokenType.Boolean } || args["tools"] is not (null or JArray) || args["task"] is not (null or JObject))
         {

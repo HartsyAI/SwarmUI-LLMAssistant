@@ -172,7 +172,7 @@ public static class ProjectInstructionsService
         foreach (JObject member in members.OfType<JObject>())
         {
             string id = member.Value<string>("workspaceId"), alias = member.Value<string>("alias");
-            (Workspace workspace, string memberError) = ProjectStore.ResolveMember(user, projectId, id, revision);
+            (Workspace workspace, string memberError) = ProjectWorktrees.ResolveMember(user, thread, id);
             if (workspace is null)
             {
                 result.Append("\nWorkspace ").Append(alias).Append(" (").Append(id).Append("): unavailable; ask the user to repair access before working there.\n");

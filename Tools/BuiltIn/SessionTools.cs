@@ -50,6 +50,17 @@ public abstract class SessionToolBase : ToolHandler
 /// <summary>Starts a session: a chat of its own that works on one job in the background and reports back.</summary>
 public sealed class SessionStartTool : SessionToolBase
 {
+    /// <summary>Advertise isolation even for tool definitions saved before the option existed.</summary>
+    public override JObject EnrichForUser(JObject toolDef, Session session, string assistantId = null)
+    {
+        JObject copy = (JObject)toolDef.DeepClone();
+        if (copy["parameters"]?["properties"] is JObject properties)
+        {
+            properties["isolation"] = new JObject { ["type"] = "string", ["description"] = "Set to worktree only when the user wants an isolated project session. Git checkout can run hooks and filters and requires shell permission. Only committed HEAD is included; other members stay shared." };
+            properties["workspaceId"] = new JObject { ["type"] = "string", ["description"] = "Project repository workspace ID for worktree isolation; required for multi-member projects." };
+        }
+        return copy;
+    }
     /// <inheritdoc/>
     public override string HandlerId => ToolConstants.SessionStart;
 
@@ -80,16 +91,62 @@ public sealed class SessionStartTool : SessionToolBase
             return Failed($"There is no model '{model}'. Leave model out to use this chat's own.");
         }
         List<string> tools = ctx.Args["tools"] is JArray list ? [.. list.Select(t => t.ToString().Trim())] : null;
-        (JObject child, string error) = SessionManager.CreateChild(user, parent, ctx.ModelId, new SessionManager.SpawnRequest(title, Text(ctx, "assistantId"), model, Text(ctx, "approvalMode"), tools, ctx.CallId),
+        if (ctx.Args["isolation"] is JToken isolationValue && isolationValue.Type != JTokenType.String
+            || ctx.Args["workspaceId"] is JToken memberValue && memberValue.Type != JTokenType.String)
+            return Failed("isolation and workspaceId must be strings.");
+        string isolation = Text(ctx, "isolation"), requestedMember = Text(ctx, "workspaceId");
+        if (isolation is not (null or "worktree")) return Failed("isolation must be worktree or omitted.");
+        if (isolation is null && requestedMember is not null) return Failed("workspaceId is only used with worktree isolation.");
+        Workspace source = null, checkout = null;
+        string memberId = null, expectedScope = null;
+        IDisposable scopeLease = null;
+        if (isolation == "worktree")
+        {
+            string approvedCommit = Text(ctx, "baseCommit");
+            if (approvedCommit is null || approvedCommit.Length is not (40 or 64) || !approvedCommit.All(Uri.IsHexDigit))
+                return Failed("The worktree base was not approved. Request interactive approval again.");
+            if (!user.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec)) return Failed("Worktree checkout can run repository hooks or filters and requires LLM Tool Shell Exec permission.");
+            if (parent.Value<string>("mode") != "code" || parent["projectId"]?.Type != JTokenType.String
+                || parent["projectRevision"]?.Type != JTokenType.Integer) return Failed("Worktree isolation needs a confirmed Code project chat.");
+            expectedScope = ctx.ExpectedScope;
+            scopeLease = WorkspaceOperationCoordinator.TryBegin(user, ctx.ThreadId, parent.Value<string>("workspace"), out string scopeError,
+                requireCodeExpectation: true, expectedScope: expectedScope);
+            if (scopeLease is null) return Failed(scopeError);
+            (Workspace selectedSource, string memberError) = ProjectStore.ResolveMember(user, parent.Value<string>("projectId"), requestedMember, parent.Value<long>("projectRevision"));
+            source = selectedSource;
+            if (source is null) { scopeLease.Dispose(); return Failed(memberError); }
+            memberId = source.Id;
+            checkout = ProjectWorktrees.Resolve(user, parent, source);
+            if (checkout is null) { scopeLease.Dispose(); return Failed("The parent workspace is unavailable or changed."); }
+        }
+        using IDisposable isolatedLease = scopeLease;
+        (JObject child, string error) = SessionManager.CreateChild(user, parent, ctx.ModelId, new SessionManager.SpawnRequest(title, Text(ctx, "assistantId"), model, Text(ctx, "approvalMode"), tools, ctx.CallId, memberId),
             limits, SettingsService.GetMergedSettings(user));
         if (child is null)
         {
             return Failed(error);
         }
         string childId = child["id"].ToString();
+        JObject createdTree = null;
+        if (memberId is not null)
+        {
+            string nonce = child["worktreePending"]?.Value<string>("nonce");
+            if (!user.HasPermission(WebAPI.LLMAssistantAPI.PermToolSessions) || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode)
+                || !user.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec))
+                return new JObject { ["success"] = false, ["id"] = childId, ["error"] = "Permission was revoked before checkout. The reserved session was not started." };
+            (JObject record, string createError) = await ProjectWorktrees.Create(user, source, ctx.Ct, checkout, Text(ctx, "baseCommit"));
+            if (record is null)
+                return new JObject { ["success"] = false, ["id"] = childId, ["error"] = createError + " The reserved session was not started; archive it after reviewing any partial Git worktree." };
+            (JObject ready, string bindError) = SessionManager.CompleteIsolatedChild(user, ctx.ThreadId, childId, expectedScope, memberId, nonce, record);
+            if (ready is null)
+                return new JObject { ["success"] = false, ["id"] = childId, ["branch"] = record["branch"], ["error"] = bindError + " The worktree was preserved; inspect git worktree list before cleanup." };
+            child = ready;
+            createdTree = record;
+        }
         string status = BackgroundTurnService.Start(ctx.Session, childId, prompt, limits);
-        if (status is null) return Failed("The session could not start because it is no longer available or is already working.");
-        return new JObject
+        if (status is null) return new JObject { ["success"] = false, ["id"] = childId,
+            ["error"] = "The session could not start because it is no longer available or is already working." + (createdTree is null ? "" : " Its saved worktree was preserved.") };
+        JObject result = new()
         {
             ["success"] = true,
             ["id"] = childId,
@@ -97,6 +154,12 @@ public sealed class SessionStartTool : SessionToolBase
             ["status"] = status,
             ["note"] = "The session is working in the background. Use session_wait to wait for its report, or session_read to look at it.",
         };
+        if (createdTree is not null)
+        {
+            result["worktree"] = new JObject { ["workspaceId"] = memberId, ["branch"] = createdTree["branch"]?.DeepClone(), ["baseCommit"] = createdTree["baseCommit"]?.DeepClone() };
+            result["note"] += " The selected project member is isolated; other members remain shared.";
+        }
+        return result;
     }
 }
 

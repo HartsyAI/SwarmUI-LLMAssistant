@@ -14,7 +14,9 @@ public static class SessionToolDefinitions
             "Start a session: a chat of its own that works on one job in the background, with your tools (or fewer), and reports back when it is done. Use it for a job that can go on beside your own work, or several at once. Give it everything it needs in the prompt, because it cannot see this conversation. Returns its id; use session_wait to get its report.",
             Props(("title", "string", "A short name for the session, shown in the chat list."), ("prompt", "string", "The whole job, written as if to someone who has not seen this conversation."),
                 ("model", "string", "The model to run it on (default: this chat's)."), ("assistantId", "string", "The assistant to run it as (default: this chat's)."),
-                ("approvalMode", "string", "How its tool calls are approved: auto, ask or plan. It is never less careful than this chat.")),
+                ("approvalMode", "string", "How its tool calls are approved: auto, ask or plan. It is never less careful than this chat."),
+                ("isolation", "string", "Optional: 'worktree' to give this session a separate worktree for one project repository. Requires shell permission; checkout can run repository hooks and filters. The committed HEAD is copied, not uncommitted files. Other members remain shared. Omit to inherit the parent's workspace."),
+                ("workspaceId", "string", "For worktree isolation, the project workspace ID. Required when there are multiple members.")),
             ["title", "prompt"],
             ("tools", new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "The tool ids it may use, out of your own. Leave out for all of them." }));
         Add(tools, now, ToolConstants.SessionSend, "Message Session",

@@ -155,6 +155,177 @@ class LLMACodeProjects {
         dialog.showModal();
     }
 
+    /** Choose a project repository to isolate in a worktree for this chat. */
+    worktreeDialog() {
+        let threadId = LLMAState.activeThreadId;
+        let project = this.projects.find(item => item.id == llmaCodeMode.project?.id);
+        if (!threadId || !project || document.querySelector('.llma-worktree-dialog')) return;
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog llma-worktree-dialog';
+        let options = project.members.filter(member => !llmaCodeMode.worktrees?.[member.workspaceId]).map(member => {
+            let workspace = llmaCodeMode.workspaces.find(item => item.id == member.workspaceId);
+            return `<option value="${llmaEscapeHtml(member.workspaceId)}">${llmaEscapeHtml(workspace?.label || member.workspaceId)} (${llmaEscapeHtml(member.alias)})</option>`;
+        }).join('');
+        let existing = Object.entries(llmaCodeMode.worktrees || {}).map(([id, tree]) => `<li>${llmaEscapeHtml(id)}: ${llmaEscapeHtml(tree.branch)} (${llmaEscapeHtml(String(tree.baseCommit || '').slice(0, 12))})</li>`).join('');
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Chat worktrees')}</h5>
+            <p>${translate('Create a separate branch and folder for one Git repository in this chat. It starts from the repository’s committed HEAD; uncommitted and untracked files are not copied.')}</p>
+            <p>${translate('Creating a worktree requires shell execution permission. Git checkout may run code configured by the repository, such as hooks or filters.')}</p>
+            <p>${translate('Other project folders remain shared. Child agents inherit this chat’s worktrees unless separately isolated. Shell commands can still access other locations allowed by the server.')}</p>
+            ${existing ? `<p>${translate('Existing worktrees for this chat and their created branches')}:</p><ul>${existing}</ul>` : ''}
+            ${options ? `<label>${translate('Project repository')}<select class="form-select" name="workspace">${options}</select></label>` : `<p>${translate('Every project folder already has a worktree.')}</p>`}
+            <div role="alert" class="text-danger"></div>
+            <div class="d-flex justify-content-end gap-2"><button class="basic-button" type="button">${translate('Close')}</button>${options ? `<button class="basic-button btn-primary" type="submit">${translate('Create worktree')}</button>` : ''}</div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let submit = form.querySelector('[type=submit]');
+        let error = form.querySelector('[role=alert]');
+        let close = form.querySelector('[type=button]');
+        close.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        dialog.oncancel = event => { if (submit?.disabled) event.preventDefault(); };
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (threadId != LLMAState.activeThreadId || llmaCodeMode.project?.id != project.id) { dialog.close(); return; }
+            if (LLMAState.isGenerating || llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread || llmaCodeMode.workspaceBlocked) {
+                error.textContent = translate('Wait for the current operation to finish before creating a worktree.');
+                return;
+            }
+            if (document.getElementById('llma-input')?.value || llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.hasPending()) {
+                error.textContent = translate('Send or clear the current draft and attachments before changing projects.');
+                return;
+            }
+            let release = llmaLeafCoordinator.acquire(threadId);
+            if (!release) return;
+            let workspaceId = form.elements.namedItem('workspace').value;
+            let expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
+            let expectedScope = llmaCodeMode.scopeToken;
+            let uncertain = false;
+            submit.disabled = true;
+            close.disabled = true;
+            error.textContent = '';
+            llmaCodeMode.workspaceRevisions.set(threadId, llmaCodeMode.workspaceRevision(threadId) + 1);
+            llmaCodeMode.workspaceChangeThread = threadId;
+            let operation = (async () => {
+                uncertain = true;
+                let reply = await llmaRequest('LLMAssistantCreateProjectWorktree', { threadId, workspaceId, expectedWorkspace, expectedScope });
+                if (!reply?.success) { uncertain = false; throw new Error(reply?.error || translate('Could not create worktree')); }
+                let thread = typeof reply.thread == 'string' ? JSON.parse(reply.thread) : reply.thread;
+                if (!thread || thread.id != threadId || thread.projectId != project.id || !thread.scopeToken || !thread.worktrees?.[workspaceId]) throw new Error(translate('Could not confirm the new workspace.'));
+                uncertain = false;
+                if (LLMAState.activeThreadId == threadId) llmaCodeMode.onThreadLoaded(thread);
+                return true;
+            })();
+            llmaCodeMode.workspaceChange = operation;
+            llmaCodeMode.fillPicker();
+            llmaCodeMode.syncWorkspaceControls();
+            try {
+                await operation;
+                dialog.close();
+                llmaShowToast(translate('Worktree created for this chat.'), 'success');
+            }
+            catch (ex) {
+                if (uncertain) {
+                    llmaCodeMode.workspaceUnconfirmed.add(threadId);
+                    llmaLeafCoordinator.unconfirmed.add(threadId);
+                }
+                error.textContent = (llmaShortError(ex) || translate('Could not create worktree')) + (uncertain ? ' ' + translate('Reopen this chat before continuing.') : '');
+            }
+            finally {
+                llmaCodeMode.workspaceChange = null;
+                llmaCodeMode.workspaceChangeThread = null;
+                llmaCodeMode.fillPicker();
+                llmaCodeMode.syncWorkspaceControls();
+                submit.disabled = false;
+                close.disabled = false;
+                release();
+            }
+        };
+        dialog.showModal();
+    }
+
+    /** Preview dependent local branches before opening their GitHub compare pages. */
+    previewStack() {
+        let threadId = LLMAState.activeThreadId;
+        let expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
+        let expectedScope = llmaCodeMode.scopeToken;
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog';
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Preview PR stack')}</h5>
+            <p>${translate('Enter local branches in dependency order, starting with the branch closest to the base. Each branch must include the previous branch’s commits.')}</p>
+            <label>${translate('Base branch')}<input class="form-control" name="base" required autocomplete="off" placeholder="main"></label>
+            <label>${translate('Branches, one per line')}<textarea class="form-control" name="branches" required rows="4" spellcheck="false"></textarea></label>
+            <p class="text-muted">${translate('Preview is local and read-only. Push all branches first, then create pull requests on GitHub from the bottom up. GitHub may offer to link them as a stack. Opening a link does not create a pull request.')}</p>
+            <div class="llma-stack-results" aria-live="polite"></div>
+            <div class="d-flex justify-content-end gap-2"><button class="basic-button" type="button">${translate('Close')}</button><button class="basic-button btn-primary" type="submit">${translate('Preview')}</button></div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let results = form.querySelector('.llma-stack-results');
+        let submit = form.querySelector('[type=submit]');
+        form.addEventListener('input', () => results.replaceChildren());
+        form.querySelector('[type=button]').onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        form.onsubmit = async event => {
+            event.preventDefault();
+            results.replaceChildren();
+            if (LLMAState.activeThreadId != threadId || (llmaCodeMode.workspaceId || 'user:default') != expectedWorkspace || llmaCodeMode.scopeToken != expectedScope) {
+                results.textContent = translate('The chat workspace changed. Close this dialog and open it again.');
+                return;
+            }
+            let branches = form.elements.namedItem('branches').value.split(/\r?\n/).map(branch => branch.trim()).filter(Boolean);
+            let baseBranch = form.elements.namedItem('base').value.trim();
+            if (!branches.length) {
+                results.textContent = translate('Enter at least one branch.');
+                return;
+            }
+            submit.disabled = true;
+            try {
+                let reply = await llmaRequest('LLMAssistantPreviewPullRequestStack', { threadId, expectedWorkspace, expectedScope, baseBranch, branches });
+                if (!reply?.success || !Array.isArray(reply.layers)) throw new Error(reply?.error || translate('Could not preview the stack'));
+                if (!dialog.isConnected) return;
+                if (form.elements.namedItem('base').value.trim() != baseBranch || form.elements.namedItem('branches').value.split(/\r?\n/).map(branch => branch.trim()).filter(Boolean).join('\n') != branches.join('\n')) return;
+                if (LLMAState.activeThreadId != threadId || (llmaCodeMode.workspaceId || 'user:default') != expectedWorkspace || llmaCodeMode.scopeToken != expectedScope) {
+                    results.textContent = translate('The chat workspace changed. Close this dialog and open it again.');
+                    return;
+                }
+                let list = document.createElement('ol');
+                for (let layer of reply.layers) {
+                    let item = document.createElement('li');
+                    let label = document.createElement('span');
+                    label.textContent = `${layer.base} ← ${layer.head} (${String(layer.headCommit || '').slice(0, 12)}) `;
+                    item.appendChild(label);
+                    if (layer.compareUrl) {
+                        try {
+                            let url = new URL(layer.compareUrl);
+                            if (url.protocol == 'https:' && url.hostname == 'github.com') {
+                                let link = document.createElement('a');
+                                link.href = url.href;
+                                link.target = '_blank';
+                                link.rel = 'noopener noreferrer';
+                                link.textContent = translate('Open comparison on GitHub');
+                                item.appendChild(link);
+                            }
+                        }
+                        catch { /* Ignore invalid remote URLs. */ }
+                    }
+                    else {
+                        let hint = document.createElement('span');
+                        hint.textContent = translate('No GitHub comparison link is available for this repository.');
+                        item.appendChild(hint);
+                    }
+                    list.appendChild(item);
+                }
+                results.appendChild(list);
+            }
+            catch (error) {
+                if (dialog.isConnected) results.textContent = llmaShortError(error) || translate('Could not preview the stack');
+            }
+            finally {
+                submit.disabled = false;
+            }
+        };
+        dialog.showModal();
+    }
+
     /** Bind the short-lived sidebar controls after each list render. */
     bind(list) {
         list.querySelector('.llma-project-create')?.addEventListener('click', () => this.edit());
