@@ -138,6 +138,9 @@ public static class ChatOrganization
     private static bool ValidId(string id) => id is { Length: > 0 and <= 64 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
     private static JObject FindGroup(JArray groups, string id) => groups.OfType<JObject>().FirstOrDefault(g => g.Value<string>("id") == id);
 
+    private static string ChatGroup(JArray groups, string threadId)
+        => groups.OfType<JObject>().FirstOrDefault(g => ((JArray)g["threads"]).Values<string>().Contains(threadId))?.Value<string>("id");
+
     /// <summary>Prunes missing, foreign, moved-mode and child-session IDs for display without touching stored chats.</summary>
     internal static JObject Normalize(JObject saved, JArray index)
     {
@@ -224,6 +227,59 @@ public static class ChatOrganization
         JArray groups = (JArray)organization["groups"];
         string action = Text(command, "action"), mode = Text(command, "mode"), groupId = Text(command, "groupId");
         string name = Text(command, "name")?.Trim();
+        if (action == "createGroupFromChats")
+        {
+            string threadId = Text(command, "threadId"), targetId = Text(command, "targetThreadId");
+            if (!ThreadModes.IsValid(mode) || !ValidName(name)) return (null, "Choose a valid mode and group name (1–80 characters).");
+            if (groups.Count >= MaxGroups) return (null, "Too many groups.");
+            if (NameTaken(groups, mode, name)) return (null, "A group with that name already exists in this mode.");
+            if (command is null || !command.ContainsKey("sourceGroupId") || !command.ContainsKey("targetGroupId")
+                || !OptionalText(command, "sourceGroupId") || !OptionalText(command, "targetGroupId")) return (null, "The source or destination is invalid.");
+            string sourceGroupId = Text(command, "sourceGroupId"), targetGroupId = Text(command, "targetGroupId");
+            if (targetGroupId is not null) return (null, "The destination chat is already in a group.");
+            Dictionary<string, string> roots = RootModes(index);
+            if (string.IsNullOrEmpty(threadId) || string.IsNullOrEmpty(targetId) || threadId == targetId
+                || !roots.TryGetValue(threadId, out string threadMode) || threadMode != mode
+                || !roots.TryGetValue(targetId, out string targetMode) || targetMode != mode)
+            {
+                return (null, "Chats must be different root chats in this mode.");
+            }
+            string actualSource = ChatGroup(groups, threadId);
+            string actualTarget = ChatGroup(groups, targetId);
+            if (actualSource != sourceGroupId || actualTarget != targetGroupId)
+            {
+                return (null, "Chat placement changed. Refresh and try again.");
+            }
+            string newId = Guid.NewGuid().ToString("N");
+            RemoveChat(organization, threadId);
+            RemoveChat(organization, targetId);
+            groups.Add(new JObject { ["id"] = newId, ["name"] = name, ["mode"] = mode, ["threads"] = new JArray(targetId, threadId) });
+            return (newId, null);
+        }
+        if (action == "joinChatGroup")
+        {
+            string threadId = Text(command, "threadId"), targetId = Text(command, "targetThreadId");
+            if (command is null || !command.ContainsKey("sourceGroupId") || !command.ContainsKey("targetGroupId")
+                || !OptionalText(command, "sourceGroupId") || !OptionalText(command, "targetGroupId")) return (null, "The source or destination is invalid.");
+            string sourceGroupId = Text(command, "sourceGroupId"), targetGroupId = Text(command, "targetGroupId");
+            Dictionary<string, string> roots = RootModes(index);
+            if (!ThreadModes.IsValid(mode) || string.IsNullOrEmpty(threadId) || string.IsNullOrEmpty(targetId) || threadId == targetId
+                || !roots.TryGetValue(threadId, out string threadMode) || threadMode != mode
+                || !roots.TryGetValue(targetId, out string targetMode) || targetMode != mode)
+            {
+                return (null, "Chats must be different root chats in this mode.");
+            }
+            JObject target = targetGroupId is null ? null : FindGroup(groups, targetGroupId);
+            if (target is null || target.Value<string>("mode") != mode || ChatGroup(groups, targetId) != targetGroupId
+                || ChatGroup(groups, threadId) != sourceGroupId)
+            {
+                return (null, "Chat placement changed. Refresh and try again.");
+            }
+            if (sourceGroupId == targetGroupId) return (null, null);
+            RemoveChat(organization, threadId);
+            ((JArray)target["threads"]).Add(threadId);
+            return (null, null);
+        }
         if (action == "createGroup")
         {
             if (!ThreadModes.IsValid(mode) || !ValidName(name)) return (null, "Choose a valid mode and group name (1–80 characters)." );

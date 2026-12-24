@@ -14,6 +14,44 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ChatOrganizationStoreTests
 {
     [Fact]
+    public void Dropping_two_chats_creates_and_persists_one_group_atomically()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = "chat-pair-" + Guid.NewGuid().ToString("N") };
+        user.SessionHandlerSource = handler;
+        user.MayCreateSessions = true;
+        bool previous = Program.NoPersist;
+        Program.NoPersist = false;
+        try
+        {
+            GenericDataCache.Save(user, ThreadStorageService.DataName, ThreadStorageService.IndexKey,
+                "[{\"id\":\"source\",\"mode\":\"chat\"},{\"id\":\"target\",\"mode\":\"chat\"},{\"id\":\"third\",\"mode\":\"chat\"}]");
+            JObject command = new() { ["action"] = "createGroupFromChats", ["mode"] = "chat", ["name"] = "Pair",
+                ["threadId"] = "source", ["targetThreadId"] = "target", ["sourceGroupId"] = null, ["targetGroupId"] = null };
+            (JObject result, string groupId, string error) = ChatOrganization.Change(user, command);
+            Assert.Null(error);
+            Assert.NotNull(groupId);
+            Assert.Equal(new[] { "target", "source" }, ((JArray)result["groups"][0]["threads"]).Values<string>());
+            Assert.Equal(result.ToString(), ChatOrganization.Get(user).Organization.ToString());
+            string saved = user.GetGenericData(ThreadStorageService.DataName, ChatOrganization.DataKey);
+            Assert.NotNull(ChatOrganization.Change(user, command).Error);
+            Assert.Equal(saved, user.GetGenericData(ThreadStorageService.DataName, ChatOrganization.DataKey));
+            JObject join = new() { ["action"] = "joinChatGroup", ["mode"] = "chat", ["threadId"] = "third", ["targetThreadId"] = "target",
+                ["sourceGroupId"] = null, ["targetGroupId"] = groupId };
+            Assert.Null(ChatOrganization.Change(user, join).Error);
+            Assert.Equal(new[] { "target", "source", "third" }, ((JArray)ChatOrganization.Get(user).Organization["groups"][0]["threads"]).Values<string>());
+            saved = user.GetGenericData(ThreadStorageService.DataName, ChatOrganization.DataKey);
+            Assert.NotNull(ChatOrganization.Change(user, join).Error);
+            Assert.Equal(saved, user.GetGenericData(ThreadStorageService.DataName, ChatOrganization.DataKey));
+        }
+        finally { Program.NoPersist = previous; }
+    }
+
+    [Fact]
     public void Recreated_user_does_not_see_previous_users_cached_index()
     {
         using LiteDatabase db = new(new MemoryStream());

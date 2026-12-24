@@ -176,8 +176,11 @@
 .llma-group-new:hover, .llma-group-new:focus-visible { background: var(--background-soft); color: var(--text); }
 .llma-custom-group { border-radius: 7px; margin: 3px 0; min-height: 32px; }
 .llma-custom-group.drag-over { outline: 2px solid var(--emphasis); background: color-mix(in srgb, var(--emphasis) 10%, transparent); }
+.llma-custom-group:not(.llma-loose-chats) > .llma-thread-item { margin-left: 18px; }
+.llma-custom-group:not(.llma-loose-chats) > .llma-thread-child { margin-left: 32px; }
+.llma-folder-icon { flex: none; width: 15px; height: 15px; }
 .llma-custom-group-header { display: flex; align-items: center; gap: 3px; padding: 4px 4px 2px; }
-.llma-custom-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text-soft); text-align: left; font-size: 11px; font-weight: 600; cursor: pointer; }
+.llma-custom-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text); text-align: left; font-size: 12px; font-weight: 600; cursor: pointer; }
 .llma-custom-group-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .llma-custom-group-toggle small { opacity: .65; font-weight: normal; }
 .llma-group-actions { display: none; align-items: center; flex-shrink: 0; }
@@ -192,7 +195,15 @@
 .llma-chat-drag-handle { flex: none; color: var(--text-soft); opacity: .65; cursor: grab; font-size: 12px; }
 .llma-thread-item.dragging .llma-chat-drag-handle { cursor: grabbing; }
 .llma-thread-item.dragging { opacity: .4; }
+.llma-thread-item.drop-into { outline: 2px solid var(--emphasis); background: color-mix(in srgb, var(--emphasis) 15%, transparent); opacity: 1; }
+.llma-thread-item.drop-into::after { content: attr(data-drop-hint); flex: none; color: var(--text); font-size: 10px; }
+.llma-thread-item.drop-before { box-shadow: inset 0 3px 0 var(--emphasis); opacity: 1; }
+.llma-thread-item.drop-after { box-shadow: inset 0 -3px 0 var(--emphasis); opacity: 1; }
+.llma-loose-drop { display: none; }
+.dragging-chats .llma-loose-drop { display: block; padding: 8px; border: 1px dashed var(--light-border); border-radius: 5px; color: var(--text-soft); font-size: 11px; text-align: center; }
 .llma-group-editor, .llma-group-confirm, .llma-chat-organize { display: flex; align-items: center; gap: 4px; padding: 5px; color: var(--text-soft); font-size: 11px; }
+.llma-group-editor { flex-wrap: wrap; }
+.llma-folder-editor-hint { flex-basis: 100%; }
 .llma-chat-organize { flex-wrap: wrap; }
 .llma-chat-organize .llma-chat-convert { flex-basis: 100%; text-align: left; }
 .llma-group-confirm { flex-wrap: wrap; }
@@ -200,6 +211,7 @@
 .llma-group-editor input { width: 70px; }
 .llma-group-editor button { white-space: nowrap; font-size: 11px; }
 .llma-chat-organize label { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.llma-chat-organize .llma-folder-pair { flex: 1 0 100%; }
 /* Select-mode toggle in the sidebar header — checkbox icon, dims when inactive. */
 .llma-select-toggle {
     height: 22px;
