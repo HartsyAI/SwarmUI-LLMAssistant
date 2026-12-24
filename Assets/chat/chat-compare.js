@@ -153,9 +153,12 @@
         // Lane A is the active model; lane B seeds the comparison pill.
         if (laneA && laneA.meta && laneA.meta.model) { LLMAState.currentModel = laneA.meta.model; }
         if (laneB && laneB.meta && laneB.meta.model) { LLMAState.compareModelB = laneB.meta.model; }
-        // A complete first page says nothing about a different thread’s off-page selections.
-        let restoring = llmaModelPages.paged && [LLMAState.currentModel, LLMAState.compareModelB]
-            .some(id => id && !LLMAState.availableModels.some(m => m.id == id));
+        // Even a listed local model can be a name-only row. Request both selections together
+        // to restore capabilities (including video) and pick up any off-page devices.
+        let restoring = [LLMAState.currentModel, LLMAState.compareModelB].some(id => {
+            let row = LLMAState.availableModels.find(m => m.id == id);
+            return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged);
+        });
         // Restore each lane's device by resolving it against the current model options (backend id isn't
         // persisted in meta, so we look it up from the device the reply actually ran on).
         LLMAState.laneBackends = LLMAState.laneBackends || {};
@@ -176,7 +179,7 @@
         }
         if (restoring) {
             // Reuse the versioned loader so a newer choice or navigation wins over a late response.
-            llmaLoadModels({ poll: true });
+            llmaLoadModels({ restore: true });
         }
     }
 

@@ -18,6 +18,12 @@ test('local model search keeps the picker bounded and restores off-page selectio
                 models.push(row(parseInt(id.slice(6))));
             }
         }
+        // First-page names only gain capabilities when explicitly requested as lane selections.
+        for (let model of models) {
+            if (model.id == args.selected || model.id == args.compare) {
+                Object.assign(model, { metadata: { video: 'true' } });
+            }
+        }
         if (args.localOnly && !args.search) {
             offsets.push(offset);
         }
@@ -35,16 +41,26 @@ test('local model search keeps the picker bounded and restores off-page selectio
     await llm.locator('.llma-select2-dropdown .select2-search__field').fill('999999');
     await results.getByText('local-999999', { exact: true }).click();
     await expect(picker).toHaveValue('local-999999.gguf');
-    // Open a comparison whose two models are absent from both the first page and the session picks.
     let b = llm.locator('#llma-model-select-b');
-    await llm.evaluate(() => {
+    let restore = (first: number) => llm.evaluate(first => {
         let state = (0, eval)('LLMAState');
         state.messages = [{ id: 'question', role: 'user' }];
         state.allNodes = [0, 1].map(lane => ({
-            role: 'assistant', groupId: 'question', lane, meta: { model: 'local-' + (800000 + lane) + '.gguf' }
+            role: 'assistant', groupId: 'question', lane, meta: { model: 'local-' + (first + lane) + '.gguf' }
         }));
         (window as any).llmaRestoreCompareFromThread();
-    });
+    }, first);
+    // Both names are already visible. Their capabilities still need to be fetched.
+    await restore(20);
+    await expect(picker).toHaveValue('local-20.gguf');
+    await expect(b).toHaveValue('local-21.gguf');
+    await expect.poll(() => llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        return [state.currentModel, state.compareModelB].map(id => (window as any).llmaIsVideoModel(
+            state.availableModels.find((m: {id: string}) => m.id == id)));
+    })).toEqual([true, true]);
+    // Now reopen a pair absent from both the first page and the session picks.
+    await restore(800000);
     await expect(picker).toHaveValue('local-800000.gguf');
     await expect(b).toHaveValue('local-800001.gguf');
     await expect(picker.locator('option:checked')).toBeEnabled();

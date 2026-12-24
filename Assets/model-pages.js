@@ -15,18 +15,19 @@ class LLMAModelPages {
         clearTimeout(this.timer);
         let selected = LLMAState.currentModel || LLMAState.settings?.currentModel || '';
         let compare = LLMAState.compareModelB || '';
+        let localOnly = !!(opts.poll || opts.restore);
         let result = await llmaRequest('LLMAssistantGetModels', {
-            localLimit: this.limit, selected, compare, refresh: !!opts.refresh, localOnly: !!opts.poll
+            localLimit: this.limit, selected, compare, refresh: !!opts.refresh, localOnly
         });
         if (version != this.version) {
             return null;
         }
         if (selected != (LLMAState.currentModel || LLMAState.settings?.currentModel || '') || compare != (LLMAState.compareModelB || '')) {
             // A selection made during a slow refresh takes precedence over the old response.
-            return this.load(opts.poll ? { poll: true } : {});
+            return this.load(localOnly ? { restore: true } : {});
         }
         this.scanning = !!result.scanning;
-        if (opts.poll) {
+        if (localOnly) {
             result.models.push(...LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'));
         }
         if (result.scanning) {
