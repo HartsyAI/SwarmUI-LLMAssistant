@@ -97,6 +97,16 @@ test('converted Chat code tools reject a retargeted root and stale direct caller
         let call = await api(llm, 'LLMAssistantExecuteTool', { threadId, toolId: 'code_read', arguments: { path: 'file.txt' }, expectedWorkspace: workspace, expectedScope: old });
         expect(call.result.success, JSON.stringify(call)).toBe(true);
         expect(call.result.content).toContain('first');
+        await setScenarios([
+            turn('headless scoped read', [{ name: 'code_read', arguments: { path: 'file.txt' } }], 'Read scoped.'),
+            turn('headless unscoped read', [{ name: 'code_read', arguments: { path: 'file.txt' } }], 'Read attempted.')
+        ]);
+        const headless = await api(llm, 'LLMAssistantRunTurn', { threadId, model: 'mock-model', message: 'headless scoped read', expectedWorkspace: workspace, expectedScope: old });
+        expect(headless.success, JSON.stringify(headless)).toBe(true);
+        expect(headless.toolCalls[0].result.success, JSON.stringify(headless)).toBe(true);
+        const unscoped = await api(llm, 'LLMAssistantRunTurn', { threadId, model: 'mock-model', message: 'headless unscoped read' });
+        expect(unscoped.success, JSON.stringify(unscoped)).toBe(true);
+        expect(unscoped.toolCalls[0].result.success, JSON.stringify(unscoped)).toBe(false);
         expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: second, label: 'Chat root' })).success).toBe(true);
         call = await api(llm, 'LLMAssistantExecuteTool', { threadId, toolId: 'code_read', arguments: { path: 'file.txt' }, expectedWorkspace: workspace, expectedScope: old });
         expect(call.success === false || call.result?.success === false).toBe(true);
