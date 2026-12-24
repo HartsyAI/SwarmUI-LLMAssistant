@@ -194,7 +194,7 @@ public static class ToolExecutorService
                 {
                     forceAsk |= taskTool.NeedsApproval(session?.User, threadId, args, gate);
                 }
-                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool), grantScope);
+                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool), grantScope, selectedWorkspace?.Id);
                 unapproved = false;
                 if (refusal is not null)
                 {

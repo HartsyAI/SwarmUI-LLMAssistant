@@ -55,7 +55,7 @@ class LLMACodeProjects {
         let newChat = project.available && !llmaThreadSelectMode
             ? `<button type="button" class="llma-project-new" aria-label="${llmaEscapeHtml(translate('New chat in project') + ' ' + project.label)}" title="${llmaEscapeHtml(translate('New chat in project'))}">+</button>` : '';
         let edit = project.project && !llmaThreadSelectMode ? `<button type="button" class="llma-project-edit" aria-label="${llmaEscapeHtml(translate('Edit project') + ' ' + project.label)}" title="${llmaEscapeHtml(translate('Edit project'))}">⋯</button>` : '';
-        let refresh = project.project && LLMAState.activeThreadId && llmaCodeMode.project?.id == project.project.id && llmaCodeMode.project.revision != project.project.revision
+        let refresh = project.project && LLMAState.activeThreadId && llmaCodeMode.project?.id == project.project.id
             ? `<button type="button" class="llma-project-refresh" title="${llmaEscapeHtml(translate('Refresh this chat’s project'))}">↻</button>` : '';
         return `<section class="llma-project-section" data-project-key="${id}" data-workspace-id="${llmaEscapeHtml(project.workspaceId || '')}"><div class="llma-project-header">`
             + `<button type="button" class="llma-project-toggle" aria-expanded="${expanded}" aria-label="${llmaEscapeHtml(translate(expanded ? 'Collapse project' : 'Expand project') + ' ' + project.label)}">`
@@ -82,7 +82,7 @@ class LLMACodeProjects {
             return;
         }
         // A draft saved by another Code navigation must not be silently carried into this project.
-        let previousKey = `draft:code:${llmaCodeMode.pendingProject?.id || 'workspace'}:${llmaCodeMode.pendingWorkspace || llmaCodeMode.workspaceId || 'user:default'}`;
+        let previousKey = `draft:code:${llmaCodeMode.pendingProject?.id || llmaCodeMode.project?.id || 'workspace'}:${llmaCodeMode.pendingWorkspace || llmaCodeMode.workspaceId || 'user:default'}`;
         let previousDraft = llmaCodeMode.drafts.get(previousKey);
         llmaCodeMode.drafts.delete(previousKey);
         let navigation = llmaThreadNavigationVersion;
@@ -166,10 +166,15 @@ class LLMACodeProjects {
             });
             let project = this.projects.find(project => `project:${project.id}` == id);
             section.querySelector('.llma-project-edit')?.addEventListener('click', () => this.edit(project));
-            section.querySelector('.llma-project-refresh')?.addEventListener('click', () => {
-                if (!confirm(translate('Update this chat to the current project folders? Review the project before continuing.'))) return;
+            section.querySelector('.llma-project-refresh')?.addEventListener('click', async () => {
+                await this.load();
+                let currentProject = this.projects.find(item => item.id == project.id);
+                llmaRenderThreadList(LLMAState.threads);
+                if (!this.loaded || !currentProject || llmaCodeMode.project?.id != project.id) return;
+                let labels = currentProject.members.map(member => llmaCodeMode.workspaces.find(item => item.id == member.workspaceId)?.label || member.workspaceId);
+                if (!confirm(`${translate('Update this chat to these project folders?')}\n\n${labels.join('\n')}`)) return;
                 let current = llmaCodeMode.workspaceId || 'user:default';
-                if (!project.members.some(member => member.workspaceId == current)) {
+                if (!currentProject.members.some(member => member.workspaceId == current)) {
                     llmaShowToast(translate('Select an available project folder to refresh this chat.'), 'info');
                     return;
                 }

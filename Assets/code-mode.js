@@ -785,13 +785,15 @@ class LLMACodeMode {
         let actual = null;
         let failure = '';
         let uncertain = false;
+        let project = this.project && llmaProjects.projects.find(item => item.id == this.project.id);
+        let projectConfirmed = !this.project;
+        let actualProject = this.project ? { ...this.project } : null;
         const workspaceValue = value => {
             if (value === null || value === undefined || value === '') return 'user:default';
             if (typeof value != 'string' || !value.trim()) throw new Error('Invalid workspace');
             return value;
         };
         try {
-            let project = this.project && llmaProjects.projects.find(item => item.id == this.project.id);
             if (this.project && !project) throw new Error(translate('This project is unavailable.'));
             let result = project
                 ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default' })
@@ -805,7 +807,10 @@ class LLMACodeMode {
                 if (!project && !Object.prototype.hasOwnProperty.call(result, 'workspace')) throw new Error('Missing workspace confirmation');
                 actual = workspaceValue(project ? updated.workspace : result.workspace);
                 if (actual != requested) { actual = null; uncertain = true; }
-                if (project && actual != null) this.project = { id: updated.projectId, revision: updated.projectRevision };
+                if (project && actual != null) {
+                    actualProject = { id: updated.projectId, revision: updated.projectRevision };
+                    projectConfirmed = true;
+                }
             }
         }
         catch (error) {
@@ -820,9 +825,10 @@ class LLMACodeMode {
                 let thread = typeof reply?.thread == 'string' ? JSON.parse(reply.thread) : reply?.thread;
                 if (!thread || thread.id != threadId) throw new Error('Chat unavailable');
                 actual = workspaceValue(thread.workspace);
-                if (thread.projectId) this.project = { id: thread.projectId, revision: thread.projectRevision };
+                actualProject = thread.projectId ? { id: thread.projectId, revision: thread.projectRevision } : null;
+                if (project) projectConfirmed = thread.projectId == project.id && thread.projectRevision == project.revision;
                 // A transport failure may mean the write is still in flight even if this read is older.
-                if (uncertain && (actual != requested || this.project)) actual = null;
+                if (uncertain && (actual != requested || actualProject)) actual = null;
             }
             catch { actual = null; }
         }
@@ -833,21 +839,23 @@ class LLMACodeMode {
         this.workspaceUnconfirmed.delete(threadId);
         llmaLeafCoordinator.unconfirmed.delete(threadId);
         let actualId = actual == 'user:default' && !id ? '' : actual;
-        if (actual != requested) llmaShowToast(failure || translate('Could not change the workspace.'), 'error');
+        if (actual != requested || !projectConfirmed) llmaShowToast(failure || translate('Could not change the workspace.'), 'error');
         if (threadId != LLMAState.activeThreadId) {
             let meta = LLMAState.threads.find(t => t.id == threadId);
-            if (meta) { meta.workspace = actualId; llmaRenderThreadList(LLMAState.threads); }
-            return actual == requested;
+            if (meta) { meta.workspace = actualId; meta.projectRevision = actualProject?.revision; llmaRenderThreadList(LLMAState.threads); }
+            return actual == requested && projectConfirmed;
         }
         {
             let stale = this.reverted || (this.workspaceId || 'user:default') != actual;
             this.invalidateWorkspace();
             this.reverted = stale;
             this.workspaceId = actualId;
+            this.project = actualProject;
             this.pendingWorkspace = '';
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {
                 meta.workspace = actualId;
+                meta.projectRevision = actualProject?.revision;
                 llmaRenderThreadList(LLMAState.threads);
             }
             this.listings.clear();
@@ -861,7 +869,7 @@ class LLMACodeMode {
             this.refreshChanges();
         }
         this.renderPanel();
-        return actual == requested;
+        return actual == requested && projectConfirmed;
     }
 
     // ---- the panel ----------------------------------------------------------------------------------------

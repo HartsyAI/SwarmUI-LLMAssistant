@@ -266,6 +266,19 @@
         if (status) status.textContent = translate('needs approval');
         callBubble.querySelector('.llma-tool-approval')?.remove();
         callBubble.classList.add('waiting');
+        // Hooks may have changed the call since it was first streamed. Show exactly what
+        // the server is asking the user to approve, including the resolved workspace.
+        let approvedArguments = req.arguments ?? {};
+        let shownArguments = callBubble.querySelector('.llma-tool-call-args');
+        try {
+            let serialized = JSON.stringify(approvedArguments);
+            callBubble.setAttribute('data-tool-args', serialized);
+            if (shownArguments) shownArguments.textContent = JSON.stringify(approvedArguments, null, 2);
+        }
+        catch {
+            callBubble.setAttribute('data-tool-args', '{}');
+            if (shownArguments) shownArguments.textContent = String(approvedArguments);
+        }
         llmaUpdateToolGroup(callBubble.closest('.llma-tool-group'));
 
         const row = document.createElement('div');
@@ -274,11 +287,12 @@
         const question = document.createElement('span');
         question.textContent = `${translate('Allow')} ${llmaFormatToolName(req.name)}?`;
         row.appendChild(question);
-        if (req.name?.startsWith('code_')) {
+        if (req.workspaceId || req.name?.startsWith('code_')) {
             let detail = createDiv('', 'w-100 small text-break');
-            let workspaceId = req.arguments?.workspaceId;
+            let workspaceId = req.workspaceId || req.arguments?.workspaceId;
             let workspace = workspaceId ? (llmaCodeMode.workspaces.find(item => item.id == workspaceId)?.label || workspaceId)
                 : (document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId);
+            if (workspaceId && workspace != workspaceId) workspace += ` (${workspaceId})`;
             detail.textContent = translate('Workspace') + ': ' + workspace + '. ' + translate(
                 ['code_check', 'code_bash'].includes(req.name) ? 'Runs commands on the server. Review the arguments above.' :
                 req.name == 'code_git' ? 'May change repository state. Review the action above.' : 'May change files. Review the path and contents above.');
