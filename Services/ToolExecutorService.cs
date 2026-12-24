@@ -176,10 +176,7 @@ public static class ToolExecutorService
             string selectedRoot = null;
             if (handler is Tools.BuiltIn.CodeToolBase && handler is not Tools.BuiltIn.CodeTodoTool)
             {
-                JObject confirmedThread = string.IsNullOrEmpty(threadId) ? null : ThreadStorageService.GetThread(session?.User, threadId);
-                if (confirmedThread?.Value<string>("mode") == "chat" && (string.IsNullOrEmpty(expectedScope)
-                    || confirmedThread.Value<string>("scopeToken") != expectedScope || !WorkspaceScope.IsChatCodeScopeCurrent(session?.User, confirmedThread)))
-                    return Error("Confirm this chat's current workspace before using Code tools. Reopen and review the chat.");
+                if (ValidateWorkspaceScope(session, threadId, expectedScope) is JObject scopeError) return scopeError;
                 ToolExecutionContext scope = new() { Args = args ?? new JObject(), Session = session, ThreadId = threadId };
                 selectedWorkspace = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
                 if (selectedWorkspace is null) return scopeFailure;
@@ -212,6 +209,7 @@ public static class ToolExecutorService
             }
             if (selectedWorkspace is not null)
             {
+                if (ValidateWorkspaceScope(session, threadId, expectedScope) is JObject scopeError) return scopeError;
                 ToolExecutionContext scope = new() { Args = args, Session = session, ThreadId = threadId };
                 Workspace current = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
                 if (current is null) return scopeFailure;
@@ -304,6 +302,21 @@ public static class ToolExecutorService
     {
         try { return ToolRegistryService.GetTool(toolId, user: session?.User)?["handlerId"]?.ToString() ?? ""; }
         catch { return ""; }
+    }
+
+    /// <summary>Recheck live filesystem identities before resolving a tool and after any approval wait.</summary>
+    private static JObject ValidateWorkspaceScope(Session session, string threadId, string expectedScope)
+    {
+        if (string.IsNullOrEmpty(threadId)) return null;
+        JObject thread = ThreadStorageService.GetThread(session?.User, threadId);
+        if (thread is null) return Error("This chat is no longer available. Reopen it before using Code tools.");
+        string saved = thread.Value<string>("scopeToken");
+        string mode = thread.Value<string>("mode");
+        string current = mode == "code" ? WorkspaceScope.Compute(session?.User, thread) : WorkspaceScope.ComputeForCodeTools(session?.User, thread);
+        if (string.IsNullOrEmpty(saved) || saved != current || mode != "code" && string.IsNullOrEmpty(expectedScope)
+            || !string.IsNullOrEmpty(expectedScope) && expectedScope != saved)
+            return Error("This chat's workspace changed. Reopen and review it before using Code tools.");
+        return null;
     }
 
     private static JObject Error(string message)
