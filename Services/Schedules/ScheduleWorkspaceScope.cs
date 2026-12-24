@@ -1,6 +1,7 @@
 using Newtonsoft.Json.Linq;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
 using SwarmUI.Accounts;
+using System.IO;
 
 namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 
@@ -8,6 +9,9 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 internal static class ScheduleWorkspaceScope
 {
     internal const string Token = "workspaceScopeToken", Project = "workspaceProjectId", Revision = "workspaceProjectRevision";
+    internal const string UnavailableMessage = "The task's workspace or project cannot be safely accessed. Review it in Tasks.";
+    internal static bool IsUnavailable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException
+        or NotSupportedException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException;
     internal static string Workspace(JObject schedule) => schedule?["task"]?.Value<string>("workspace");
 
     internal static JObject Descriptor(JObject schedule) => new()
@@ -29,6 +33,12 @@ internal static class ScheduleWorkspaceScope
     /// <summary>Caller holds a root-read lease while checking or binding.</summary>
     internal static string Error(User user, JObject schedule)
     {
+        try { return Check(user, schedule); }
+        catch (Exception error) when (IsUnavailable(error)) { return UnavailableMessage; }
+    }
+
+    private static string Check(User user, JObject schedule)
+    {
         string workspace = Workspace(schedule);
         if (string.IsNullOrEmpty(workspace)) return null;
         if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || WorkspaceService.Resolve(user, workspace) is null)
@@ -41,6 +51,12 @@ internal static class ScheduleWorkspaceScope
 
     /// <summary>Bind a user-confirmed scope. A project must still contain the selected workspace.</summary>
     internal static string Bind(User user, JObject schedule, bool refreshProject)
+    {
+        try { return BindCurrent(user, schedule, refreshProject); }
+        catch (Exception error) when (IsUnavailable(error)) { return UnavailableMessage; }
+    }
+
+    private static string BindCurrent(User user, JObject schedule, bool refreshProject)
     {
         string workspace = Workspace(schedule);
         if (string.IsNullOrEmpty(workspace) || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || WorkspaceService.Resolve(user, workspace) is null)

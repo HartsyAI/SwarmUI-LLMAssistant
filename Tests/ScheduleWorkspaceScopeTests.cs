@@ -101,6 +101,20 @@ public class ScheduleWorkspaceScopeTests
             Assert.Null(ScheduleWorkspaceScope.Bind(user, saved, true));
             Assert.Equal(changed.Value<long>("revision"), saved.Value<long>(ScheduleWorkspaceScope.Revision));
             Assert.NotEqual(projectToken, saved.Value<string>(ScheduleWorkspaceScope.Token));
+            string testPath = Program.ServerSettings.Paths.OutputPath;
+            Program.ServerSettings.Paths.OutputPath = "\0";
+            Assert.Equal(ScheduleWorkspaceScope.UnavailableMessage, ScheduleWorkspaceScope.Error(user, saved));
+            Program.ServerSettings.Paths.OutputPath = testPath;
+            saved[ScheduleWorkspaceScope.Revision] = "not-a-number";
+            Assert.Equal(ScheduleWorkspaceScope.UnavailableMessage, ScheduleWorkspaceScope.Error(user, saved));
+            Assert.True(ScheduleStore.Save(user, saved));
+            Assert.True(ScheduleStore.Save(user, new JObject { ["id"] = "chat-task", ["title"] = "Chat task", ["prompt"] = "hello",
+                ["trigger"] = new JObject { ["kind"] = "every", ["everyMinutes"] = 60 } }));
+            JObject listed = await ScheduleEndpoints.LLMAssistantGetSchedules(session, new JObject());
+            Assert.True(listed.Value<bool>("success"));
+            Assert.Contains(listed["schedules"].OfType<JObject>(), item => item.Value<string>("id") == "chat-task");
+            JObject unavailable = listed["schedules"].OfType<JObject>().Single(item => item.Value<string>("id") == "task-one");
+            Assert.Equal(ScheduleWorkspaceScope.UnavailableMessage, unavailable.Value<string>("scopeReviewError"));
         }
         finally
         {

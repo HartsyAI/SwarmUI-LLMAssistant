@@ -30,27 +30,36 @@ public static class ScheduleEndpoints
         foreach (JObject schedule in schedules.OfType<JObject>())
         {
             schedule["triggerText"] = TaskRules.Describe(schedule, now);
-            if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
+            try
             {
-                using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
-                if (scopeLease is not null && ScheduleWorkspaceScope.Error(user, schedule) is string scopeError)
+                if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
                 {
-                    schedule["scopeReviewError"] = scopeError;
-                    JObject preview = (JObject)schedule.DeepClone();
-                    if (ScheduleWorkspaceScope.Bind(user, preview, true) is null)
+                    using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+                    if (scopeLease is not null && ScheduleWorkspaceScope.Error(user, schedule) is string scopeError)
                     {
-                        schedule["scopeReviewToken"] = preview[ScheduleWorkspaceScope.Token];
-                        List<string> roots = [];
-                        if (preview.Value<string>(ScheduleWorkspaceScope.Project) is { Length: > 0 } projectId)
+                        schedule["scopeReviewError"] = scopeError;
+                        JObject preview = (JObject)schedule.DeepClone();
+                        if (ScheduleWorkspaceScope.Bind(user, preview, true) is null)
                         {
-                            (JObject project, _) = ProjectStore.Get(user, projectId);
-                            roots.AddRange((project?["members"] as JArray ?? []).OfType<JObject>().Select(m => m.Value<string>("workspaceId")));
+                            List<string> roots = [];
+                            if (preview.Value<string>(ScheduleWorkspaceScope.Project) is { Length: > 0 } projectId)
+                            {
+                                (JObject project, _) = ProjectStore.Get(user, projectId);
+                                roots.AddRange((project?["members"] as JArray ?? []).OfType<JObject>().Select(m => m.Value<string>("workspaceId")));
+                            }
+                            else roots.Add(ScheduleWorkspaceScope.Workspace(preview));
+                            schedule["scopeReviewFolders"] = new JArray(roots.Select(id => WorkspaceService.Resolve(user, id)?.Root)
+                                .Where(path => path is not null).Select(path => PathSandbox.RealPath(Path.GetFullPath(path))));
+                            schedule["scopeReviewToken"] = preview[ScheduleWorkspaceScope.Token];
                         }
-                        else roots.Add(ScheduleWorkspaceScope.Workspace(preview));
-                        schedule["scopeReviewFolders"] = new JArray(roots.Select(id => WorkspaceService.Resolve(user, id)?.Root)
-                            .Where(path => path is not null).Select(path => PathSandbox.RealPath(Path.GetFullPath(path))));
                     }
                 }
+            }
+            catch (Exception failure) when (ScheduleWorkspaceScope.IsUnavailable(failure))
+            {
+                schedule.Remove("scopeReviewToken");
+                schedule.Remove("scopeReviewFolders");
+                schedule["scopeReviewError"] = ScheduleWorkspaceScope.UnavailableMessage;
             }
             string last = schedule[ScheduleFields.LastThreadId]?.ToString();
             JObject lastRow = string.IsNullOrEmpty(last) ? null : index.FirstOrDefault(t => t["id"]?.ToString() == last);
