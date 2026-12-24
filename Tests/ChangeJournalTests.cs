@@ -63,6 +63,17 @@ public sealed class ChangeJournalTests : IDisposable
     private List<ChangeJournalService.FileChange> Changes(bool withDiff = false) => ChangeJournalService.List(_journalFolder, _workspace, withDiff);
 
     [Fact]
+    public void FileMutationLocksUseTheSameStripeForCaseVariantsOnEveryHost()
+    {
+        // macOS often uses a case-insensitive filesystem even though its OS is not Windows.
+        // A collision between distinct paths on a case-sensitive disk is safe and only serializes writes.
+        for (int i = 0; i < 32; i++)
+        {
+            Assert.Same(FileMutationLocks.ForPath(Full($"case-{i}.txt")), FileMutationLocks.ForPath(Full($"CASE-{i}.TXT")));
+        }
+    }
+
+    [Fact]
     public async Task ConcurrentChatsEditTheSameFileWithoutLosingEitherChange()
     {
         for (int i = 0; i < 30; i++)
