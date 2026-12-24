@@ -5,7 +5,7 @@ import path from 'node:path';
 
 test.setTimeout(180_000);
 
-test('a standing code approval does not survive removing and re-adding the same shared root', async ({ llm }) => {
+test('a standing code approval does not survive removing and re-adding the same shared root', async ({ llm }, testInfo) => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'llma-approval-root-'));
     const id = 'approval-' + Date.now().toString(36), workspace = 'root:' + id;
     let project: any;
@@ -53,6 +53,23 @@ test('a standing code approval does not survive removing and re-adding the same 
         await llm.locator('label[for="llma-mode-code"]').click();
         await llm.locator('#llma-thread-group-toggle').selectOption('projects');
         await llm.locator(`.llma-thread-item[data-id="${threadId}"] .llma-thread-name`).click();
+        await llm.locator('[data-code-tab="changes"]').click();
+        const review = llm.locator('.llma-review-legacy-journal');
+        await expect(review).toHaveText('Review and start new history');
+        await review.click();
+        let history = llm.locator('.llma-legacy-journal-dialog');
+        await expect(history).toContainText('different registration');
+        await expect(history).toContainText(path.basename(folder));
+        await llm.screenshot({ path: testInfo.outputPath('new-history-confirmation.png') });
+        await history.locator('.llma-legacy-cancel').click();
+        expect(fs.readFileSync(path.join(folder, 'first.txt'), 'utf8')).toBe('first');
+        await review.click();
+        history = llm.locator('.llma-legacy-journal-dialog');
+        await history.locator('input[type=checkbox]').check();
+        await history.getByRole('button', { name: 'Start new history' }).click();
+        await expect(history).toHaveCount(0);
+        await expect(llm.locator('.llma-change-path')).toHaveCount(0);
+        expect(fs.readFileSync(path.join(folder, 'second.txt'), 'utf8')).toBe('second');
         await setMode(llm, 'ask');
         await send(llm, 'third scoped write');
         const approval = llm.locator('.llma-tool-approval').last();
