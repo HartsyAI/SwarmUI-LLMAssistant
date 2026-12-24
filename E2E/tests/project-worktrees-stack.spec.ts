@@ -85,6 +85,16 @@ async function openChat(page: Page, threadId: string) {
 
 /** Remove only worktrees created inside this freshly initialized test repository. */
 function cleanFixture(fixture: Awaited<ReturnType<typeof createFixture>>) {
+    let folder = path.resolve(fixture.folder);
+    if (path.dirname(folder) != path.resolve(os.tmpdir()) || !path.basename(folder).startsWith('llma-worktree-ui-')
+        || !fs.lstatSync(path.join(folder, '.git')).isDirectory()) throw new Error('Unexpected test repository; refusing cleanup');
+    let canonical = (value: string) => {
+        // The native Windows resolver expands 8.3 aliases from TEMP to the same path Git reports.
+        let resolved = fs.realpathSync.native(value);
+        return process.platform == 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    if (canonical(git(folder, 'rev-parse', '--show-toplevel')) != canonical(folder)) throw new Error('Unexpected Git root; refusing cleanup');
+    let gitDirectory = canonical(path.join(folder, '.git'));
     let entries = git(fixture.folder, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/);
     // Git always lists the main worktree first. Comparing paths is insufficient on Windows,
     // where Git may return a long spelling for an OS-provided short temporary path.
@@ -94,10 +104,14 @@ function cleanFixture(fixture: Awaited<ReturnType<typeof createFixture>>) {
         let branch = lines.find(line => line.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length);
         let match = /^llm\/([0-9a-f]{32})$/.exec(branch || '');
         if (!worktree || !match || path.basename(worktree).toLowerCase() != match[1]
-            || !/^[0-9a-f]{64}$/i.test(path.basename(path.dirname(worktree)))
-            || path.basename(path.dirname(path.dirname(worktree))) != 'project-worktrees') {
+            || !/^[0-9a-f]{32}$/i.test(path.basename(path.dirname(worktree)))
+            || path.basename(path.dirname(path.dirname(worktree))) != 'project-worktrees'
+            || path.basename(path.dirname(path.dirname(path.dirname(worktree)))) != 'LLMAssistant'
+            || !fs.lstatSync(worktree).isDirectory()) {
             throw new Error('Unexpected worktree in test repository; refusing cleanup');
         }
+        let common = git(folder, '-C', worktree, 'rev-parse', '--git-common-dir');
+        if (canonical(path.resolve(worktree, common)) != gitDirectory) throw new Error('Worktree belongs to another repository; refusing cleanup');
         git(fixture.folder, 'worktree', 'remove', '--force', worktree);
     }
     removeFixtureDirectory(fixture.folder);
