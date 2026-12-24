@@ -30,7 +30,8 @@ class LLMACodeProjects {
             let id = thread.projectId ? `project:${thread.projectId}` : `workspace:${thread.workspace || 'user:default'}`;
             let project = byId.get(id);
             if (!project) {
-                project = { id, label: `${translate('Unavailable workspace')}: ${id}`, available: false, threads: [] };
+                let unavailable = thread.projectId || thread.workspace || 'user:default';
+                project = { id, workspaceId: thread.projectId ? '' : unavailable, label: `${translate(thread.projectId ? 'Unavailable project' : 'Unavailable workspace')}: ${unavailable}`, available: false, threads: [] };
                 projects.push(project);
                 byId.set(id, project);
             }
