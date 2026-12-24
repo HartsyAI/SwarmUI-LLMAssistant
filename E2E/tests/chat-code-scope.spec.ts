@@ -102,7 +102,8 @@ test('converted Chat code tools reject a retargeted root and stale direct caller
         expect(call.success === false || call.result?.success === false).toBe(true);
         const preview = await api(llm, 'LLMAssistantPreviewChatCodeScope', { threadId, expectedWorkspace: workspace, expectedScope: old });
         expect(preview.needsConfirmation, JSON.stringify(preview)).toBe(true);
-        expect(fs.realpathSync(preview.folders[0].path).toLowerCase()).toBe(fs.realpathSync(second).toLowerCase());
+        expect(path.basename(preview.folders[0].path).toLowerCase()).toBe(path.basename(second).toLowerCase());
+        expect(fs.readFileSync(path.join(preview.folders[0].path, 'file.txt'), 'utf8')).toBe('second');
         const rebound = await api(llm, 'LLMAssistantBindChatCodeScope', { threadId, expectedWorkspace: workspace, expectedScope: old, expectedCandidateScope: preview.scopeCandidate });
         expect(rebound.success, JSON.stringify(rebound)).toBe(true);
         call = await api(llm, 'LLMAssistantExecuteTool', { threadId, toolId: 'code_read', arguments: { path: 'file.txt' }, expectedWorkspace: workspace, expectedScope: old });
