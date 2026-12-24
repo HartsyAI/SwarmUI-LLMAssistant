@@ -90,6 +90,10 @@ test('a project can inspect two existing GitHub checkouts independently', async 
         await llm.locator(`.llma-project-section[data-project-key="project:${project.id}"] .llma-project-new`).click();
         await setMode(llm, 'ask');
         await setScenarios([turn('inspect both repositories', ids.map(id => ({ name: 'code_git', arguments: { workspaceId: `root:${id}`, action: 'status' } })), 'Repositories inspected.')]);
+        llm.once('dialog', async confirmation => {
+            expect(confirmation.message()).toContain('Authorized folders');
+            await confirmation.accept();
+        });
         await send(llm, 'inspect both repositories');
         await expect(lastAssistant(llm)).toContainText('Repositories inspected.');
         let results = await toolResults();

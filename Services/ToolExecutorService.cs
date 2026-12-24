@@ -181,7 +181,7 @@ public static class ToolExecutorService
                 selectedRoot = PathSandbox.RealPath(Path.GetFullPath(selectedWorkspace.Root));
                 JObject scopedThread = string.IsNullOrEmpty(threadId) ? null : ThreadStorageService.GetThread(session.User, threadId);
                 grantScope = new JArray(selectedWorkspace.Id, selectedRoot,
-                    scopedThread?["projectId"]?.DeepClone(), scopedThread?["projectRevision"]?.DeepClone()).ToString(Newtonsoft.Json.Formatting.None);
+                    scopedThread?["projectId"]?.DeepClone(), scopedThread?["projectRevision"]?.DeepClone(), scopedThread?["scopeToken"]?.DeepClone()).ToString(Newtonsoft.Json.Formatting.None);
             }
             // Approval: ask the user (or refuse, in plan mode) before anything that changes something. Placed after permissions, so a user who may
             // not run the tool is never asked, and before the rate limit, so a refused call does not use up the budget. Waiting here is not
