@@ -2,7 +2,7 @@ import { test, expect, api, reopen, openTab, send, lastAssistant, setScenarios, 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-test('two chats approve concurrent creates in one workspace', async ({ llm }) => {
+test('two chats approve concurrent creates in one workspace', async ({ llm }, testInfo) => {
     test.setTimeout(180_000);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'llma-chat-race-'));
     const rootId = 'race-' + Date.now().toString(36), workspace = 'root:' + rootId;
@@ -28,6 +28,8 @@ test('two chats approve concurrent creates in one workspace', async ({ llm }) =>
         ] })));
         await Promise.all([send(llm, 'race first'), send(other, 'race second')]);
         await Promise.all([expect(llm.locator('.llma-tool-approval').last()).toBeVisible(), expect(other.locator('.llma-tool-approval').last()).toBeVisible()]);
+        await llm.screenshot({ path: testInfo.outputPath('first-chat-approval.png') });
+        await other.screenshot({ path: testInfo.outputPath('second-chat-approval.png') });
         await Promise.all([llm.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click(), other.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click()]);
         await Promise.all([expect(lastAssistant(llm)).toContainText('Completed first.'), expect(lastAssistant(other)).toContainText('Completed second.')]);
         const results = (await mockRequests()).flatMap((r: any) => (r.messages ?? []).filter((m: any) => m.role === 'tool').map((m: any) => JSON.parse(m.content))).filter((r: any) => r.path === 'same.txt' || /already exists/i.test(r.error || ''));
