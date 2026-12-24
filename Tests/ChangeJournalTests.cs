@@ -159,18 +159,27 @@ public sealed class ChangeJournalTests : IDisposable
     [Fact]
     public async Task CancelledRevertLockWaitReleasesAllAcquiredStripes()
     {
-        using ManualResetEventSlim started = new(false);
+        string[] paths = Enumerable.Range(0, 5000).Select(i => Full($"stripe-{i}.txt")).ToArray();
+        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        int Stripe(string path) => (int)((uint)comparer.GetHashCode(PathSandbox.RealPath(Path.GetFullPath(path))) % 128);
+        string early = paths.First(p => Stripe(p) == 0);
+        string busy = paths.First(p => Stripe(p) == 127);
         using CancellationTokenSource cancel = new();
-        IDisposable held = FileMutationLocks.Acquire(Full("busy.txt"), CancellationToken.None);
-        Task waiter = Task.Run(() =>
+        IDisposable held = FileMutationLocks.Acquire(busy, CancellationToken.None);
+        Task waiter = Task.Run(() => { using IDisposable all = FileMutationLocks.AcquireAll(cancel.Token); });
+        try
         {
-            started.Set();
-            using IDisposable all = FileMutationLocks.AcquireAll(cancel.Token);
-        });
-        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
-        cancel.Cancel();
-        try { await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiter); }
-        finally { held.Dispose(); }
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                SemaphoreSlim stripe = FileMutationLocks.ForPath(early);
+                if (!stripe.Wait(0)) return true;
+                stripe.Release();
+                return false;
+            }, TimeSpan.FromSeconds(5)), "Waiter did not acquire the first stripe.");
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiter);
+        }
+        finally { cancel.Cancel(); held.Dispose(); }
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
         using IDisposable acquired = FileMutationLocks.AcquireAll(timeout.Token);
     }
