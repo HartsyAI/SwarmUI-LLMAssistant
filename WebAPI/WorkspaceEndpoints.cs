@@ -1,4 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -179,9 +180,14 @@ public static class WorkspaceEndpoints
         string scopeToken = WorkspaceScope.Compute(session.User, binding);
         if (binding.Value<string>("mode") == "code" && (stale || WorkspaceScope.NeedsRootConfirmation(session.User, binding)) && (scopeToken is null || scopeToken != expectedTargetScope))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the target workspace folders before changing this chat." });
-        JObject thread = ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId, scopeToken);
+        string targetId = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
+        JObject current = ThreadStorageService.GetThread(session.User, threadId);
+        if ((current?.Value<string>("workspace") ?? "user:default") == targetId && current?.Value<string>("scopeToken") == scopeToken)
+            return Task.FromResult(new JObject { ["success"] = true, ["workspace"] = current["workspace"], ["scopeToken"] = current["scopeToken"] });
+        (JObject thread, string changeError) = SessionManager.ChangeScope(session.User, threadId,
+            _ => ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId, scopeToken));
         return Task.FromResult(thread is null
-            ? new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." }
+            ? new JObject { ["success"] = false, ["error"] = changeError }
             : new JObject { ["success"] = true, ["workspace"] = thread["workspace"], ["scopeToken"] = thread["scopeToken"] });
     }
 

@@ -122,6 +122,46 @@ public static class SessionManager
 
     // ---- Making and finding sessions ----
 
+    /// <summary>Change a chat's workspace binding only while its sessions and source tasks cannot be created or changed.</summary>
+    internal static (JObject Thread, string Error) ChangeScope(User user, string threadId, Func<JObject, JObject> change)
+    {
+        if (user is null || string.IsNullOrWhiteSpace(threadId) || change is null) return (null, "Chat not found.");
+        lock (SessionLifecycle.Gate)
+        {
+            if (SessionLifecycle.IsDeleting(user, threadId)) return (null, "This chat is being deleted.");
+            try
+            {
+                // Same order as ChangeMode: lifecycle -> task store -> thread index.
+                return Schedules.ScheduleStore.WithListLock<(JObject Thread, string Error)>(user, schedules =>
+                {
+                    foreach (JToken item in schedules)
+                    {
+                        if (item is not JObject schedule || schedule["task"] is { Type: not (JTokenType.Object or JTokenType.Null) })
+                            return (null, "The task list could not be checked; the workspace was not changed.");
+                        JToken linked = (schedule["task"] as JObject)?["threadId"], createdBy = schedule[Schedules.ScheduleFields.CreatedBy];
+                        if (linked is { Type: not (JTokenType.String or JTokenType.Null) } || createdBy is { Type: not (JTokenType.String or JTokenType.Null) })
+                            return (null, "The task list could not be checked; the workspace was not changed.");
+                        if (linked?.Type == JTokenType.String && linked.ToString() == threadId
+                            || createdBy?.Type == JTokenType.String && createdBy.ToString() == threadId)
+                            return (null, "This chat has a linked or chat-created task. Remove or unlink the task before changing its workspace.");
+                    }
+                    return ThreadStorageService.WithIndexLock<(JObject Thread, string Error)>(user, (index, error) =>
+                    {
+                        if (error is not null) return (null, error);
+                        JObject thread = ThreadStorageService.GetThread(user, threadId);
+                        if (thread is null) return (null, "Chat not found.");
+                        if (IsSession(thread) || thread[Schedules.ScheduleFields.HostMarker] is not null || thread["taskRunId"] is not null
+                            || index.OfType<JObject>().Any(row => row.Value<string>(SessionFields.Parent) == threadId))
+                            return (null, "This chat has sessions or is a scheduled run. Remove the sessions or start a new chat before changing its workspace.");
+                        JObject changed = change(thread);
+                        return changed is null ? (null, "The chat or its workspace changed. Reopen it and try again.") : (changed, null);
+                    });
+                });
+            }
+            catch (Schedules.ScheduleStoreException) { return (null, "The task list could not be checked; restore it before changing this workspace."); }
+        }
+    }
+
     /// <summary>Change a standalone chat's mode while session creation and linked-task edits are excluded.</summary>
     internal static (JObject Thread, string Error) ChangeMode(User user, string threadId, string mode, string expectedMode)
     {
@@ -138,11 +178,12 @@ public static class SessionManager
                     {
                         if (item is not JObject schedule || schedule["task"] is { Type: not (JTokenType.Object or JTokenType.Null) })
                             return (null, "The task list could not be checked; the chat mode was not changed.");
-                        JToken linked = (schedule["task"] as JObject)?["threadId"];
-                        if (linked is { Type: not (JTokenType.String or JTokenType.Null) })
+                        JToken linked = (schedule["task"] as JObject)?["threadId"], createdBy = schedule[Schedules.ScheduleFields.CreatedBy];
+                        if (linked is { Type: not (JTokenType.String or JTokenType.Null) } || createdBy is { Type: not (JTokenType.String or JTokenType.Null) })
                             return (null, "The task list could not be checked; the chat mode was not changed.");
-                        if (linked?.Type == JTokenType.String && linked.ToString() == threadId)
-                            return (null, "A chat linked to a task cannot be moved between modes. Unlink the task first.");
+                        if (linked?.Type == JTokenType.String && linked.ToString() == threadId
+                            || createdBy?.Type == JTokenType.String && createdBy.ToString() == threadId)
+                            return (null, "A chat linked to a task or managing a chat-created task cannot be moved between modes. Remove or unlink the task first.");
                     }
                     return ThreadStorageService.WithIndexLock<(JObject Thread, string Error)>(user, (index, error) =>
                     {
