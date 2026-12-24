@@ -1,0 +1,112 @@
+/** Local model names are paged. Keep the first page, the two selections and the remote providers in memory. */
+class LLMAModelPages {
+    /** Each lane owns a separate Select2 cursor. The roster and scan polling are shared. */
+    constructor() {
+        this.limit = 100;
+        this.paged = false;
+        this.timer = null;
+        this.version = 0;
+    }
+
+    /** A scan can outlast startup polling. Continue until it finishes, without polling remote servers. */
+    async load(opts) {
+        let version = ++this.version;
+        clearTimeout(this.timer);
+        let selected = LLMAState.currentModel || LLMAState.settings?.currentModel || '';
+        let compare = LLMAState.compareModelB || '';
+        let result = await llmaRequest('LLMAssistantGetModels', {
+            localLimit: this.limit, selected, compare, refresh: !!opts.refresh, localOnly: !!opts.poll
+        });
+        if (version != this.version) {
+            return null;
+        }
+        if (opts.poll) {
+            result.models.push(...LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'));
+        }
+        if (result.scanning) {
+            this.timer = setTimeout(() => llmaLoadModels({ poll: true }), 2000);
+            // Don't tear down an open picker every two seconds. Search already sees newly discovered rows.
+            if (opts.poll && LLMAState.availableModels.some(m => m.provider == 'hartsy-local')) {
+                return null;
+            }
+        }
+        this.paged = result.nextLocalOffset >= 0 || result.scanning;
+        return result;
+    }
+
+    /** Select2 asks for one page per scroll. Use server cursors so sparse searches don't rescan earlier pages. */
+    searchOptions() {
+        let offset = 0;
+        return {
+            delay: 180,
+            data: params => ({ search: params.term || '', first: !params.page || params.page == 1 }),
+            transport: (params, success, failure) => {
+                let { search, first } = params.data;
+                let cancelled = false;
+                llmaRequest('LLMAssistantGetModels', {
+                    localOnly: true, localLimit: this.limit, localOffset: first ? 0 : offset, search
+                }).then(reply => {
+                    if (cancelled) {
+                        return;
+                    }
+                    offset = reply.nextLocalOffset;
+                    let rows = reply.models;
+                    if (first) {
+                        let term = search.toLowerCase();
+                        rows = LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'
+                            && (m.name || m.id).toLowerCase().includes(term)).concat(rows);
+                    }
+                    let choices = new Map();
+                    for (let model of rows) {
+                        if (!choices.has(model.id)) {
+                            let placement = model.metadata?.placement;
+                            let text = (model.name || model.id) + (placement ? ' · ' + llmaDeviceLabel(placement) : '');
+                            choices.set(model.id, { id: model.id, text, records: [] });
+                        }
+                        choices.get(model.id).records.push(model);
+                    }
+                    success({ results: [...choices.values()], pagination: { more: offset >= 0 } });
+                }).catch(error => {
+                    if (!cancelled) {
+                        failure(error);
+                    }
+                });
+                return { abort: () => { cancelled = true; } };
+            }
+        };
+    }
+
+    /** Save off-page device choices before the native change handler runs. */
+    remember(records) {
+        for (let model of records || []) {
+            if (!LLMAState.availableModels.some(m => m.id == model.id && m.backend_id == model.backend_id)) {
+                LLMAState.availableModels.push(model);
+            }
+        }
+    }
+
+    /** Read header and input capabilities only for the newly selected local model. */
+    async details(id) {
+        if (!LLMAState.availableModels.some(m => m.id == id && m.provider == 'hartsy-local')) {
+            return;
+        }
+        try {
+            let result = await llmaRequest('LLMAssistantGetModels', { localOnly: true, localLimit: 1, search: id, selected: id });
+            if (id != LLMAState.currentModel && id != LLMAState.compareModelB) {
+                return;
+            }
+            for (let item of result.models) {
+                let row = LLMAState.availableModels.find(m => m.id == id && item.id == id && m.backend_id == item.backend_id);
+                if (row) {
+                    Object.assign(row, item);
+                }
+            }
+            llmaUpdateModelStatus();
+        }
+        catch (error) {
+            console.warn('Could not refresh model details', error);
+        }
+    }
+}
+
+let llmaModelPages = new LLMAModelPages();

@@ -237,7 +237,7 @@ class LLMAOnboarding {
         try {
             this.result = '';
             this.hold('llma-onboarding-recheck');
-            await llmaLoadModels();
+            await llmaLoadModels({ refresh: true });
             await this.load(true);
             // A failure was already said.
             if (!this.result) {

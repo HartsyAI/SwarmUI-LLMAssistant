@@ -1213,7 +1213,7 @@ they were sent with.
 | `LLMAssistantResetSettings` | `scope?` | `{success, settings, scope}`. A reset keeps what is about memory: your own `memoryExtraction`, `memoryPause` and `memoryRetention` (personal reset), and an admin's `memoryAdmin` switch (shared reset), so it never starts saving again or switches the extractor back on for everyone. A shared reset also keeps the allowed workspace folders |
 | `LLMAssistantGetAuditLog` | `max?` (default 200, cap 5000) | `{success, enabled, entries[]}`, admin only |
 | `LLMAssistantSetAuditLogEnabled` | `enabled` | `{success, enabled}`, admin only |
-| `LLMAssistantGetModels` | none | `{success, models[], warnings[]}`; providers are queried in parallel under a timeout; a slow backend degrades into a warning instead of hanging the call |
+| `LLMAssistantGetModels` | optional `localLimit` (1–250), `localOffset`, `search`, `selected`, `compare`, `localOnly`, `refresh` | `{success, models[], warnings[], scanning, nextLocalOffset}`. For large libraries set `localLimit`, pass back the next offset until -1 and poll while scanning. Selected ids include details even outside the page. Omitting the limit requests the full detailed list. |
 | `LLMAssistantUnloadModels` | none | `{success, freed, providers}`; `freed` counts providers that actually released something |
 | `LLMAssistantDownloadModel` | WebSocket; `model` (`moss-vl-realtime`), `variant?` (`gguf-q4k` default, `bf16`, `nf4`, `fp8`) | frames `{progress:{file, fraction}}`, then `{success, path, model}` (`model` is the id to chat with, as the model list shows it); admin only; closing the socket cancels it |
 | `LLMAssistantGetSessionState` | none | `{success, state}` |
@@ -1368,7 +1368,9 @@ Build the engine first (`HartsyInference.{LLM,Cpu,Cuda,Vulkan}` at `net8.0`), an
 Add one under `Server > Backends`. The quickest path is *LLM: Remote (OpenAI-Compatible)* pointed at a local Ollama (`http://localhost:11434`).
 
 **The model list is empty, or shows a warning.**
-Each provider is queried in parallel under a bounded timeout, and anything that times out is reported in `warnings` rather than hanging the request. Check the backend's status in `Server > Backends` and its logs.
+Check **Server > Server Configuration > Paths > Model Root**. For example, if your files are in `G:\Shared\models\llm`, the model root is `G:\Shared\models`. Each root gets its own `llm` subfolder. The local backend card configures the engine. Select a model in the chat toolbar.
+
+The chat picker scans subfolders and linked directories in the background. Search by filename or scroll for more results. Each page contains up to 100 local files per device, plus saved picks. The refresh button scans the local library again without refreshing image models. The previous list stays available during refresh. Check the server log for skipped paths if a drive or junction is unavailable. Remote servers have an eight-second listing timeout.
 
 **"No Anthropic API key set" / OpenAI 401.**
 Keys are per-user. Set yours in the `User` tab; the backend config does not carry one. If Claude's model list stays empty after you set a key, Anthropic refused that key: the SwarmUI log shows `Failed to list models from https://api.anthropic.com: HTTP Unauthorized`. Paste the key again, whole, and save.

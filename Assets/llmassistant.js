@@ -52,10 +52,9 @@ async function llmaInit() {
         llmaLoadSettings(),
     ]);
 
-    const [, , , , sessionStateResult, ] = await Promise.allSettled([
+    const [, , , sessionStateResult, ] = await Promise.allSettled([
         llmaLoadAssistants(),
         llmaLoadThreads(),
-        llmaLoadModels(),
         llmaLoadTools(),
         llmaGetSessionState(),
         llmaLoadUserProfile(),
@@ -72,9 +71,8 @@ async function llmaInit() {
     LLMAState.compareMode     = sessionState.compareMode === true;
     LLMAState.compareModelB   = sessionState.compareModelB || null;
     LLMAState.laneBackends     = (sessionState.laneBackends && typeof sessionState.laneBackends === 'object') ? sessionState.laneBackends : {};
-    // llmaLoadModels() ran in parallel with the session-state load above, so the dropdown may have
-    // been populated before LLMAState.currentModel was known. Re-apply the remembered model now.
-    llmaApplyModelSelection();
+    // A saved pick can be anywhere in the library. Include both lane ids with the first page.
+    await llmaLoadModels();
 
     // Settings and parameter forms come from core's input helpers; build them before anything reads or fills them.
     llmaSettingsForms.build();
@@ -239,19 +237,22 @@ async function llmaLoadAssistants() {
 // retry tick itself, which manages its own loop).
 async function llmaLoadModels(opts = {}) {
     try {
-        const result = await llmaRequest('LLMAssistantGetModels', {});
+        let result = await llmaModelPages.load(opts);
+        if (!result) {
+            return;
+        }
         const models = Array.isArray(result?.models) ? result.models : [];
         LLMAState.availableModels = models;
         LLMAState.loadErrors.models = null;
         // Empty model list with no API error = no backends running. Distinguish from a load failure
         // so the welcome banner can show the right copy (and link to Server > Backends).
-        LLMAState.noBackendsRunning = models.length === 0;
+        LLMAState.noBackendsRunning = models.length == 0 && !result.scanning;
         // Some backends may have timed out / errored while others returned models — surface a
         // non-blocking notice rather than silently dropping them from the list.
         const modelWarnings = Array.isArray(result?.warnings) ? result.warnings : [];
         LLMAState.loadErrors.modelWarnings = modelWarnings;
         if (modelWarnings.length > 0 && typeof llmaShowToast === 'function') {
-            llmaShowToast(`${translate('Some LLM backends did not respond:')} ${modelWarnings.join('; ')}`, 'warning');
+            llmaShowToast(`${translate('Model discovery warning')} ${modelWarnings.join('; ')}`, 'warning');
         }
 
         const sel = document.getElementById('llma-model-select');
@@ -289,7 +290,9 @@ async function llmaLoadModels(opts = {}) {
         } else {
             llmaSetModelSelectError(true);
             // Empty list usually means the backend is still loading — keep polling until it shows up.
-            if (!opts.noRetry) llmaScheduleModelRetry();
+            if (!opts.noRetry && !result.scanning) {
+                llmaScheduleModelRetry();
+            }
         }
     } catch (e) {
         llmaSetModelSelectError(true);
@@ -323,8 +326,15 @@ function llmaInitModelSelect2(sel) {
     }
     // dropdownCssClass tags the body-appended panel so our theme CSS can reach it (the panel lives
     // outside .llma-topbar, so scoped selectors miss it — this is why the list looked unstyled).
-    $sel.select2({ theme: 'bootstrap-5', width: '240px', dropdownCssClass: 'llma-select2-dropdown' });
-    $sel.off('select2:select.llma').on('select2:select.llma', () => sel.dispatchEvent(new Event('change', { bubbles: true })));
+    let options = { theme: 'bootstrap-5', width: '240px', dropdownCssClass: 'llma-select2-dropdown' };
+    if (llmaModelPages.paged) {
+        options.ajax = llmaModelPages.searchOptions();
+    }
+    $sel.select2(options);
+    $sel.off('select2:select.llma').on('select2:select.llma', e => {
+        llmaModelPages.remember(e.params?.data?.records);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
 }
 
 function llmaApplyModelSelection() {
@@ -489,13 +499,12 @@ function llmaSetupModelSelect() {
         if (!model) return;
         LLMAState.currentModel = model;
         LLMAState.settings.currentModel = model;
+        llmaModelPages.details(model);
         await llmaSaveSettings();
         llmaSetSessionState({ currentModel: model });
         llmaUpdateModelStatus();
     });
-    // Refresh button — calls core's TriggerRefresh (re-scans every model handler including the
-    // LLM one the extension registered), then re-fetches our model list. Lets the user drop a
-    // new GGUF into Models/llm/ and see it show up without restarting SwarmUI.
+    // Refresh the local catalog directly. A global refresh would scan every image model and block on metadata.
     const refreshBtn = document.getElementById('llma-model-refresh');
     if (refreshBtn) {
         refreshBtn.addEventListener('click', async () => {
@@ -503,10 +512,8 @@ function llmaSetupModelSelect() {
             refreshBtn.dataset.llmaBusy = '1';
             refreshBtn.classList.add('spinning');
             try {
-                // strong=true triggers a full RefreshAllModelSets server-side.
-                llmaStopModelRetry();  // reset the give-up counter so polling can restart if still empty
-                await llmaRequest('TriggerRefresh', { strong: true });
-                await llmaLoadModels();
+                llmaStopModelRetry();
+                await llmaLoadModels({ refresh: true });
                 llmaShowToast('Model list refreshed.', 'info');
             } catch (e) {
                 llmaShowToast(llmaShortError(e) || 'Refresh failed', 'error');

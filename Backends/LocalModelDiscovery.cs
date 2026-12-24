@@ -31,73 +31,122 @@ internal static class LocalModelDiscovery
     /// implementation detail (a text-only conversion, no tokenizer), never chat models.</summary>
     internal const string QuantCacheFolder = "_gguf-cache";
 
-    /// <summary>Every GGUF file under <paramref name="folder"/> except the engine's own converted-weight caches (<see cref="QuantCacheFolder"/>).</summary>
-    internal static IEnumerable<string> EnumerateGgufFiles(string folder) =>
-        Directory.EnumerateFiles(folder, "*.gguf", SearchOption.AllDirectories)
-            .Where(file => !Path.GetRelativePath(folder, file).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Any(part => part.Equals(QuantCacheFolder, StringComparison.OrdinalIgnoreCase)));
+    /// <summary>A selectable file or checkpoint. GGUF headers are opened only when details are requested.</summary>
+    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null);
 
-    /// <summary>Every MOSS-VL checkpoint folder under <paramref name="folders"/>. A folder that is a checkpoint is not searched further
-    /// (its shards are not models). A folder that holds both a GGUF and the checkpoint is ambiguous to the engine, so it is skipped and logged.</summary>
-    internal static IEnumerable<CheckpointModel> EnumerateCheckpointModels(IEnumerable<string> folders)
+    internal static IEnumerable<string> EnumerateGgufFiles(string folder) =>
+        Scan([folder]).Where(e => e.Checkpoint is null).Select(e => e.FullPath);
+
+    internal static IEnumerable<CheckpointModel> EnumerateCheckpointModels(IEnumerable<string> folders) =>
+        Scan(folders).Where(e => e.Checkpoint is not null).Select(e => e.Checkpoint);
+
+    /// <summary>Walk each target once. Keep the user's logical path for model ids, but descend from the resolved
+    /// directory so a junction to an ancestor cannot grow the path forever. Never buffer a directory's files.</summary>
+    internal static IEnumerable<Entry> Scan(IEnumerable<string> folders, CancellationToken ct = default, Action<string> skipped = null)
     {
+        HashSet<string> visited = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (string root in folders)
         {
-            foreach (CheckpointModel model in Walk(root, root, 0))
+            Queue<(DirectoryInfo Directory, string Logical, int Depth)> pending = new();
+            pending.Enqueue((new DirectoryInfo(root), root, 0));
+            while (pending.TryDequeue(out (DirectoryInfo Directory, string Logical, int Depth) next))
             {
-                yield return model;
+                ct.ThrowIfCancellationRequested();
+                DirectoryInfo dir = next.Directory;
+                string path = next.Logical;
+                IEnumerator<FileSystemInfo> children;
+                try
+                {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        dir = dir.ResolveLinkTarget(true) as DirectoryInfo ?? dir;
+                    }
+                    if (!visited.Add(Path.TrimEndingDirectorySeparator(dir.FullName)))
+                    {
+                        continue;
+                    }
+                    children = dir.EnumerateFileSystemInfos().GetEnumerator();
+                }
+                catch (Exception ex) when (IsFileError(ex))
+                {
+                    skipped?.Invoke($"{path}: {ex.Message}");
+                    continue;
+                }
+                bool config = false, gguf = false;
+                using (children)
+                {
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        FileSystemInfo item;
+                        try
+                        {
+                            if (!children.MoveNext())
+                            {
+                                break;
+                            }
+                            item = children.Current;
+                        }
+                        catch (Exception ex) when (IsFileError(ex))
+                        {
+                            skipped?.Invoke($"{path}: {ex.Message}");
+                            break;
+                        }
+                        if (item is DirectoryInfo sub)
+                        {
+                            if (!sub.Name.Equals(QuantCacheFolder, StringComparison.OrdinalIgnoreCase))
+                            {
+                                int depth = sub.Name.StartsWith('.') || sub.Name.StartsWith('_') ? MaxDepth + 1 : next.Depth + 1;
+                                pending.Enqueue((sub, Path.Combine(path, sub.Name), depth));
+                            }
+                        }
+                        else if (item.Name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                        {
+                            gguf = true;
+                            if (!item.Name.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
+                            {
+                                yield return new(item.Name, Path.Combine(path, item.Name));
+                            }
+                        }
+                        else if (item.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase))
+                        {
+                            config = true;
+                        }
+                    }
+                }
+                // The depth limit applies to checkpoint probes only, never to GGUF discovery.
+                if (config && next.Depth <= MaxDepth)
+                {
+                    CheckpointModel checkpoint = null;
+                    try
+                    {
+                        HfCheckpointInfo info = HfCheckpointDirectory.TryProbe(path);
+                        if (info?.ModelType == MossVlConfig.ModelType)
+                        {
+                            if (!gguf)
+                            {
+                                checkpoint = Describe(root, info);
+                            }
+                            else if (WarnedAmbiguousFolders.TryAdd(path, 0))
+                            {
+                                Logs.Warning($"[LLMAssistant] '{path}' holds both a GGUF and a checkpoint. Keep them in separate folders. Only the GGUF is listed.");
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (IsFileError(ex) || ex is JsonException or InvalidDataException)
+                    {
+                        skipped?.Invoke($"{path}: {ex.Message}");
+                    }
+                    if (checkpoint is not null)
+                    {
+                        yield return new(checkpoint.Id, checkpoint.FullPath, checkpoint);
+                    }
+                }
             }
         }
     }
 
-    private static IEnumerable<CheckpointModel> Walk(string root, string directory, int depth)
-    {
-        HfCheckpointInfo info = HfCheckpointDirectory.TryProbe(directory);
-        if (info is not null)
-        {
-            if (!string.Equals(info.ModelType, MossVlConfig.ModelType, StringComparison.Ordinal))
-            {
-                yield break;
-            }
-            if (Directory.EnumerateFiles(directory, "*.gguf").Any())
-            {
-                // A listing runs often; say it once per folder.
-                if (WarnedAmbiguousFolders.TryAdd(directory, 0))
-                {
-                    Logs.Warning($"[LLMAssistant] '{directory}' holds both a GGUF and a checkpoint, which the engine cannot tell apart. Keep them in separate folders; this one is not listed.");
-                }
-                yield break;
-            }
-            yield return Describe(root, info);
-            yield break;
-        }
-        if (depth >= MaxDepth)
-        {
-            yield break;
-        }
-        IEnumerable<string> children;
-        try
-        {
-            children = Directory.EnumerateDirectories(directory).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Logs.Debug($"[LocalModelDiscovery] Could not list '{directory}': {ex.Message}");
-            yield break;
-        }
-        foreach (string child in children)
-        {
-            string name = Path.GetFileName(child);
-            if (name.StartsWith('.') || name.StartsWith('_'))
-            {
-                continue;
-            }
-            foreach (CheckpointModel model in Walk(root, child, depth + 1))
-            {
-                yield return model;
-            }
-        }
-    }
+    private static bool IsFileError(Exception ex) => ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException;
 
     private static CheckpointModel Describe(string root, HfCheckpointInfo info)
     {
@@ -186,27 +235,14 @@ internal static class LocalModelDiscovery
         return null;
     }
 
-    /// <summary>Resolves a model id to the path the engine loads: a GGUF whose file name (or full path) matches, else a checkpoint folder
-    /// whose id, or full path, matches (either slash style, any case). Null when nothing matches.</summary>
+    /// <summary>Resolve a model without a live provider, using the same index and path rules as the chat.</summary>
     internal static string ResolveModelPath(string modelId, IReadOnlyCollection<string> folders)
     {
-        if (string.IsNullOrEmpty(modelId))
+        LocalModelCatalog.Index index = new();
+        foreach (Entry entry in Scan(folders))
         {
-            return null;
+            index.Add(entry);
         }
-        foreach (string folder in folders)
-        {
-            foreach (string file in LocalModelDiscovery.EnumerateGgufFiles(folder))
-            {
-                if (Path.GetFileName(file).Equals(modelId, StringComparison.OrdinalIgnoreCase) || file.Equals(modelId, StringComparison.OrdinalIgnoreCase))
-                {
-                    return file;
-                }
-            }
-        }
-        string wanted = modelId.Replace('\\', '/').Trim('/');
-        string wantedPath = Path.IsPathRooted(modelId) ? Path.GetFullPath(modelId).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : null;
-        return EnumerateCheckpointModels(folders).FirstOrDefault(m => m.Id.Equals(wanted, StringComparison.OrdinalIgnoreCase)
-            || (wantedPath is not null && m.FullPath.Equals(wantedPath, StringComparison.OrdinalIgnoreCase)))?.FullPath;
+        return index.Find(modelId)?.FullPath;
     }
 }

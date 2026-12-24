@@ -82,6 +82,7 @@ public class LLMAssistantExtension : Extension
         ScriptFiles.Add("Assets/chat/chat-attachments.js");
         ScriptFiles.Add("Assets/chat/chat-composer.js");
         ScriptFiles.Add("Assets/chat/chat-pipeline.js");
+        ScriptFiles.Add("Assets/model-pages.js");
         ScriptFiles.Add("Assets/chat/chat-compare.js");
         // Sessions the assistant started: nested rows in the chat list, the banner on an open session, the cards in the chat that started them.
         ScriptFiles.Add("Assets/sessions.js");
@@ -159,6 +160,7 @@ public class LLMAssistantExtension : Extension
         // Removable backend pack: supplies the actual LLM providers behind ILLMProvider.
         // Delete this line + the Backends/ folder to fall back to a native Swarm LLM API.
         Backends.LLMBackendPack.Register();
+        Program.ModelRefreshEvent += Backends.HartsyLocalLLMProvider.Catalog.Invalidate;
         // Skills, commands and prompt styles that ship with the extension (so far only styles; the folder is looked at for the others if they appear).
         PromptAssetService.BundledRoot = Path.Combine(FilePath, "Assets", "prompt-assets");
         RegisterBuiltInTools();
@@ -251,6 +253,8 @@ public class LLMAssistantExtension : Extension
     {
         T2IEngine.PostBatchEvent -= Services.Schedules.TaskEvents.AfterBatch;
         McpServerManager.Instance.DisposeAll();
+        Program.ModelRefreshEvent -= Backends.HartsyLocalLLMProvider.Catalog.Invalidate;
+        Backends.HartsyLocalLLMProvider.Catalog.Stop();
         CoreBridge.Shutdown();
     }
 }

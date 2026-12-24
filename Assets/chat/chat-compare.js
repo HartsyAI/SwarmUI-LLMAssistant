@@ -186,6 +186,7 @@
             selB.dataset.llmaBound = '1';
             selB.addEventListener('change', () => {
                 LLMAState.compareModelB = selB.value || null;
+                llmaModelPages.details(LLMAState.compareModelB);
                 llmaSetSessionState({ compareModelB: LLMAState.compareModelB });
                 if (typeof llmaUpdateModelChip == 'function') llmaUpdateModelChip();
             });

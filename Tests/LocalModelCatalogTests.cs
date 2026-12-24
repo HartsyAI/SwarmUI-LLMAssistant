@@ -1,0 +1,116 @@
+using Hartsy.Extensions.LLMAssistant.Backends;
+using Xunit;
+using Entry = Hartsy.Extensions.LLMAssistant.Backends.LocalModelDiscovery.Entry;
+
+namespace Hartsy.Extensions.LLMAssistant.Tests;
+
+public sealed class LocalModelCatalogTests
+{
+    [Fact]
+    public async Task ASlowScanPublishesItsPrefixAndSurvivesACancelledReader()
+    {
+        using ManualResetEventSlim resume = new();
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IEnumerable<Entry> Slow(IEnumerable<string> roots, CancellationToken ct, Action<string> skip)
+        {
+            yield return new("first.gguf", "first.gguf");
+            started.SetResult();
+            resume.Wait(ct);
+            skip("inaccessible directory");
+            yield return new("last.gguf", "last.gguf");
+        }
+        LocalModelCatalog catalog = new(_ => { }, Slow);
+        (LocalModelCatalog.Index index, Task worker) = catalog.Open(["root"]);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("first.gguf", Assert.Single(index.Page("", 0, 100).Rows).Id);
+            Assert.Same(worker, catalog.Open(["root"], true).Completion);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.WaitAsync(new CancellationToken(true)));
+        }
+        finally
+        {
+            resume.Set();
+        }
+        await worker;
+        Assert.Equal(2, index.Count);
+        Assert.Equal(1, index.Skipped);
+    }
+
+    [Fact]
+    public async Task RefreshKeepsThePreviousListOnFailureAndReplacesItOnSuccess()
+    {
+        int calls = 0;
+        IEnumerable<Entry> Scan(IEnumerable<string> roots, CancellationToken ct, Action<string> skip)
+        {
+            if (++calls == 2)
+            {
+                throw new IOException("offline share");
+            }
+            yield return new($"model-{calls}.gguf", "model.gguf");
+        }
+        LocalModelCatalog catalog = new(_ => { }, Scan);
+        await catalog.Open(["root"]).Completion;
+        await catalog.Open(["root"], true).Completion;
+        Assert.NotNull(catalog.Open(["root"]).Models.Find("model-1.gguf"));
+        catalog.Invalidate();
+        await catalog.Open(["root"]).Completion;
+        Assert.Null(catalog.Open(["root"]).Models.Find("model-1.gguf"));
+        Assert.NotNull(catalog.Open(["root"]).Models.Find("model-3.gguf"));
+        await catalog.Open(["other"]).Completion;
+        Assert.NotNull(catalog.Open(["other"]).Models.Find("model-4.gguf"));
+    }
+
+    [Fact]
+    public void LargeCatalogSearchResumesWithoutDroppingOrRepeatingRows()
+    {
+        LocalModelCatalog.Index index = new();
+        for (int i = 0; i < 100_000; i++)
+        {
+            string id = $"model-{i:D5}.gguf";
+            index.Add(new(id, Path.Combine("folder", id)));
+        }
+        Assert.Equal("model-99999.gguf", index.Find("MODEL-99999.GGUF").Id);
+        Assert.Null(index.Find(Path.GetFullPath("outside.gguf")));
+        (List<Entry> first, int offset) = index.Page("99.GGUF", 0, 100);
+        Assert.Equal(100, first.Count);
+        Assert.Equal("model-09999.gguf", first[^1].Id);
+        Assert.Equal("model-10099.gguf", index.Page("99.GGUF", offset, 100).Rows[0].Id);
+        Assert.Equal(-1, index.Page("", 99_900, 100).Next);
+    }
+
+    [Fact]
+    public void DirectoryLinksAreFollowedOnceAndLoopsAndBrokenRootsDoNotHideModels()
+    {
+        string temp = Directory.CreateTempSubdirectory().FullName;
+        string root = Directory.CreateDirectory(Path.Combine(temp, "llm")).FullName;
+        string external = Directory.CreateDirectory(Path.Combine(temp, "shared")).FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "first.gguf"), "");
+            File.WriteAllText(Path.Combine(external, "linked.GGUF"), "");
+            File.WriteAllText(Path.Combine(root, "mmproj-vision.gguf"), "");
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root, "one"), external);
+                Directory.CreateSymbolicLink(Path.Combine(root, "two"), external);
+                Directory.CreateSymbolicLink(Path.Combine(external, "loop"), root);
+                Directory.CreateSymbolicLink(Path.Combine(root, "broken"), Path.Combine(temp, "missing"));
+            }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+            {
+                // Creating symlinks on Windows may require Developer Mode. Linux CI exercises all links.
+                return;
+            }
+            List<string> errors = [];
+            Entry[] models = LocalModelDiscovery.Scan([Path.Combine(temp, "offline"), root], default, errors.Add).Take(5).ToArray();
+            Assert.NotEmpty(errors);
+            Assert.Equal(["first.gguf", "linked.GGUF"], models.Select(m => m.Id));
+            Assert.True(File.Exists(models[1].FullPath));
+        }
+        finally
+        {
+            Directory.Delete(temp, true);
+        }
+    }
+}

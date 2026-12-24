@@ -31,7 +31,7 @@ namespace Hartsy.Extensions.LLMAssistant.Backends;
 /// <see cref="ITextService"/> contract (<see cref="TextRequest"/>/<see cref="TextChunk"/>) and lets the engine
 /// own model loading, device slots, sampling, chat templating, and the vision path. No GGUF/tokenizer/pipeline
 /// code lives here; see HartsyInference's <c>TextService</c> for that orchestration.</summary>
-public class HartsyLocalLLMProvider : LLMProviderBackend
+public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 {
     /// <summary>Settings saved to Data/Backends.fds by field name, so renaming or retyping a field breaks every saved backend.</summary>
     /// <remarks>Assets/llm-backend-cards.js groups these fields into the card's sections.</remarks>
@@ -384,6 +384,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         }
         Engine = new InferenceEngine(DeviceKind, options);
         Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} on '{DeviceKind}'.");
+        OpenCatalog();
         Status = BackendStatus.RUNNING; // Lazy: load on first request.
         return Task.CompletedTask;
     }
@@ -480,18 +481,13 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         return key == "cuda" ? PrimaryDeviceKey() : key;
     }
 
-    /// <summary>The configured LLM model folders (mirrors LLMAssistantExtension.RegisterLLMModelType).</summary>
-    private static IEnumerable<string> ModelFolders()
-    {
-        foreach (string root in Program.ServerSettings.Paths.ActualModelRoots)
-        {
-            string path = Path.Combine(root, "llm");
-            if (Directory.Exists(path))
-            {
-                yield return path;
-            }
-        }
-    }
+    /// <summary>All local devices share SwarmUI's model roots and one directory scan.</summary>
+    internal static readonly LocalModelCatalog Catalog = new(message => Logs.Warning(message));
+
+    private static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
+
+    private static (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
+        => Catalog.Open(ModelFolders(), refresh);
 
     /// <summary>Finds a Clef release directory (the one holding <c>joint_head.safetensors</c>) named <paramref name="model"/>
     /// under any of <paramref name="folders"/>, searching one level deep; null when there is none.</summary>
@@ -583,6 +579,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         {
             throw new SwarmReadableErrorException($"Downloading '{entry.Id}' ({variant}) failed: {ex.Message}");
         }
+        Catalog.Invalidate();
         return ModelDownloader.VariantFolder(entry, variant) ?? ModelDownloader.PrimaryLocalPath(entry);
     }
 
@@ -597,9 +594,19 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         return await Engine.Decisions.DecideAsync(spec, requestJson, ct);
     }
 
-    /// <summary>Resolves a model id to the path the engine loads: a GGUF by file name, or a checkpoint folder (MOSS-VL BF16, NF4, FP8)
-    /// by its path under the model folder. Null if not found. See <see cref="LocalModelDiscovery.ResolveModelPath"/>.</summary>
-    private static string ResolvePath(string modelId) => LocalModelDiscovery.ResolveModelPath(modelId, [.. ModelFolders()]);
+    /// <summary>Only a miss needs to wait for an in-progress scan. Cancelling one turn leaves discovery running.</summary>
+    private static async Task<LocalModelDiscovery.Entry> FindEntryAsync(string id, CancellationToken ct)
+    {
+        (LocalModelCatalog.Index models, Task completion) = OpenCatalog();
+        LocalModelDiscovery.Entry entry = id is null ? models.Page("", 0, 1).Rows.FirstOrDefault() : models.Find(id);
+        if (entry is null)
+        {
+            await completion.WaitAsync(ct);
+            models = OpenCatalog().Models;
+            entry = id is null ? models.Page("", 0, 1).Rows.FirstOrDefault() : models.Find(id);
+        }
+        return entry;
+    }
 
     /// <summary>Resolves the GGUF path, applies the low-memory eviction check, and builds the
     /// <see cref="ModelSpec"/>/<see cref="TextRequest"/> pair every entry point into the engine needs
@@ -609,7 +616,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
     private async Task<(ModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
     {
         string deviceKey = NormalizeDeviceKey(input.Device);
-        string path = ResolvePath(input.Model);
+        string path = string.IsNullOrEmpty(input.Model) ? null : (await FindEntryAsync(input.Model, ct))?.FullPath;
         if (path is null)
         {
             throw new SwarmReadableErrorException($"LLM model '{input.Model}' not found in the LLM model folder(s). Drop a .gguf file, or a MOSS-VL checkpoint folder, into Models/llm.");
@@ -1161,75 +1168,110 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
         return Engine.Text.CountTokens(new ModelSpec { Requested = "", Modality = Modality.Text }, text ?? "");
     }
 
-    /// <inheritdoc/>
-    public override Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default)
+    (int Count, bool Found) IIndexedModelProvider.Summary(string id)
     {
-        List<LLMModelInfo> models = [];
+        LocalModelCatalog.Index index = OpenCatalog().Models;
+        return (index.Count, index.Find(id) is not null);
+    }
+
+    async Task<LLMModelInfo> IIndexedModelProvider.FindAsync(string id, bool details)
+    {
+        LocalModelDiscovery.Entry entry = await FindEntryAsync(id, CancellationToken.None);
+        if (entry is null)
+        {
+            return null;
+        }
+        return details ? DescribeModels([entry], _ => true, CancellationToken.None)[0]
+            : new LLMModelInfo { Id = entry.Id, BackendId = AbstractBackendData?.ID ?? -1 };
+    }
+
+    /// <summary>Compatibility for callers explicitly requesting the entire detailed list.</summary>
+    public override async Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default)
+    {
+        await OpenCatalog().Completion.WaitAsync(ct);
+        return DescribeModels(OpenCatalog().Models.Page("", 0, int.MaxValue).Rows, _ => true, ct);
+    }
+
+    /// <summary>Both model pickers page through filenames. Only the selected models need header and capability probes.</summary>
+    internal async Task<(List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped)> ModelPageAsync(
+        string search, int offset, int limit, string selected, string compare, bool refresh)
+    {
+        (LocalModelCatalog.Index index, Task scan) = OpenCatalog(refresh);
+        if (!scan.IsCompleted)
+        {
+            await Task.WhenAny(scan, Task.Delay(150));
+        }
+        bool scanning = !scan.IsCompleted;
+        if (!scanning)
+        {
+            index = OpenCatalog().Models;
+        }
+        (List<LocalModelDiscovery.Entry> rows, int next) = index.Page(search, offset, limit);
+        foreach (string id in new[] { selected, compare })
+        {
+            if (index.Find(id) is { } entry && !rows.Contains(entry))
+            {
+                rows.Add(entry);
+            }
+        }
+        bool Details(LocalModelDiscovery.Entry e) => e.Id.Equals(selected, StringComparison.OrdinalIgnoreCase) || e.Id.Equals(compare, StringComparison.OrdinalIgnoreCase)
+            || (string.IsNullOrEmpty(selected) && offset == 0 && string.IsNullOrEmpty(search) && e == rows[0]);
+        return (DescribeModels(rows, Details, CancellationToken.None), next, scanning, index.Skipped);
+    }
+
+    private List<LLMModelInfo> DescribeModels(List<LocalModelDiscovery.Entry> entries, Func<LocalModelDiscovery.Entry, bool> details, CancellationToken ct)
+    {
+        List<LLMModelInfo> models = new(entries.Count);
         string deviceLabel = PrimaryDeviceKey();
         string devices = string.Join(",", SupportedDevices());
-        // The engine reports each model it placed: the authoritative answer to "loaded, and where", not a shadow of it.
         Dictionary<string, LoadedModelPlacement> placed = new(StringComparer.Ordinal);
         foreach (LoadedModelPlacement loaded in Engine?.Text.LoadedPlacements ?? [])
         {
             placed[FullPath(loaded.ModelPath)] = loaded;
         }
-        foreach (string folder in ModelFolders())
+        foreach (LocalModelDiscovery.Entry entry in entries)
         {
-            foreach (string file in LocalModelDiscovery.EnumerateGgufFiles(folder))
+            ct.ThrowIfCancellationRequested();
+            string path = entry.FullPath;
+            LocalModelDiscovery.CheckpointModel checkpoint = entry.Checkpoint;
+            LLMModelInfo info = new()
             {
-                ct.ThrowIfCancellationRequested();
-                string id = Path.GetFileName(file);
-                // mmproj projectors are companions to a text model, not selectable chat models, so hide them.
-                if (id.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                long size = -1;
-                try { size = (new FileInfo(file).ResolveLinkTarget(true) as FileInfo)?.Length ?? new FileInfo(file).Length; }
-                catch (Exception ex) { Logs.Debug($"[HartsyLocalLLMProvider] Could not stat '{file}': {ex.Message}"); }
-                LLMModelInfo info = new()
-                {
-                    Id = id,
-                    Name = Path.GetFileNameWithoutExtension(file),
-                    Provider = "hartsy-local",
-                    BackendId = AbstractBackendData?.ID ?? -1,
-                    SizeBytes = size,
-                    // Known only for a model the engine's placement planner loaded (a GGUF on CUDA); anything else reports
-                    // not loaded rather than a badge that could silently lie after an out-of-band free.
-                    IsLoaded = placed.ContainsKey(FullPath(file)),
-                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
-                };
-                // Header-only and cached per file (see ReadGgufModelFacts), so a listing does not reread every GGUF on each call.
-                GgufModelFacts facts = ReadGgufModelFacts(file);
-                info.ContextLength = facts.ContextLength;
-                info.Family = facts.Family;
-                info.Quantization = facts.Quantization;
-                info.SupportsTools = facts.TemplateTakesTools;
-                AddPlacementAndCapabilities(info, file, placed);
-                models.Add(info);
+                Id = entry.Id,
+                Name = checkpoint?.Name ?? Path.GetFileNameWithoutExtension(path),
+                Provider = "hartsy-local",
+                BackendId = AbstractBackendData?.ID ?? -1,
+                SizeBytes = checkpoint?.SizeBytes ?? -1,
+                ContextLength = checkpoint?.ContextLength ?? -1,
+                Family = checkpoint is null ? null : MossVlConfig.ModelType,
+                Quantization = checkpoint?.Quantization,
+                IsLoaded = placed.ContainsKey(FullPath(path)),
+                Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
+            };
+            models.Add(info);
+            if (!details(entry) && !info.IsLoaded)
+            {
+                continue;
             }
-            // Checkpoint folders (MOSS-VL BF16, NF4, FP8) are models too; they are not single files, so the GGUF scan never sees them.
-            foreach (LocalModelDiscovery.CheckpointModel folderModel in LocalModelDiscovery.EnumerateCheckpointModels([folder]))
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                LLMModelInfo info = new()
+                if (checkpoint is null)
                 {
-                    Id = folderModel.Id,
-                    Name = folderModel.Name,
-                    Provider = "hartsy-local",
-                    BackendId = AbstractBackendData?.ID ?? -1,
-                    SizeBytes = folderModel.SizeBytes,
-                    ContextLength = folderModel.ContextLength,
-                    Family = MossVlConfig.ModelType,
-                    Quantization = folderModel.Quantization,
-                    IsLoaded = placed.ContainsKey(FullPath(folderModel.FullPath)),
-                    Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
-                };
-                AddPlacementAndCapabilities(info, folderModel.FullPath, placed);
-                models.Add(info);
+                    FileInfo file = new(path);
+                    info.SizeBytes = (file.ResolveLinkTarget(true) as FileInfo)?.Length ?? file.Length;
+                    GgufModelFacts facts = ReadGgufModelFacts(path);
+                    info.ContextLength = facts.ContextLength;
+                    info.Family = facts.Family;
+                    info.Quantization = facts.Quantization;
+                    info.SupportsTools = facts.TemplateTakesTools;
+                }
+                AddPlacementAndCapabilities(info, path, placed);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logs.Debug($"[HartsyLocalLLMProvider] Could not read model details for '{path}': {ex.Message}");
             }
         }
-        return Task.FromResult(models);
+        return models;
     }
 
     /// <summary>Adds the engine's placement (when it holds the model) and the input capabilities (<see cref="CapabilityMetadata"/>) to

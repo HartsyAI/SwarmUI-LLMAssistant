@@ -90,6 +90,11 @@ public static class CoreBridge
         }
     }
 
+    /// <summary>Use the same trimmed model roots as SwarmUI's built-in model sets, including spaces after separators.</summary>
+    internal static string[] ModelFolders(string subfolder) => Program.ServerSettings.Paths.ModelRoot
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(root => Path.GetFullPath(Path.Combine(root, subfolder))).ToArray();
+
     /// <summary>Creates the model set for a type if core does not currently have one.</summary>
     private static void EnsureModelType(string modelType, string subfolder)
     {
@@ -99,11 +104,17 @@ public static class CoreBridge
         }
         T2IModelHandler handler = new() { ModelType = modelType };
         List<string> paths = [];
-        foreach (string root in Program.ServerSettings.Paths.ActualModelRoots)
+        foreach (string path in ModelFolders(subfolder))
         {
-            string path = Path.Combine(root, subfolder);
-            Directory.CreateDirectory(path);
-            paths.Add(path);
+            try
+            {
+                Directory.CreateDirectory(path);
+                paths.Add(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logs.Warning($"[LLMAssistant] Cannot open model folder '{path}': {ex.Message}");
+            }
         }
         if (paths.Count > 0)
         {

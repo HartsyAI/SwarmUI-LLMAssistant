@@ -17,38 +17,69 @@ public static class ModelEndpoints
     /// shouldn't hold up the whole model list (which it would under its full connection timeout).</summary>
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(8);
 
-    /// <summary>Returns the LLM models <paramref name="session"/>'s user can use, from all registered LLM providers (a provider
-    /// that takes each user's own key lists with theirs). Each provider is queried in parallel under a bounded timeout; whatever
-    /// resolves is returned, and any provider that timed out or errored is reported in <c>warnings</c> so the UI can degrade
-    /// gracefully instead of hanging.</summary>
-    public static async Task<JObject> LLMAssistantGetModels(Session session)
+    /// <summary>Remote providers retain their individual deadlines. Local discovery outlives any one request.
+    /// Omitting localLimit preserves the detailed response for existing API consumers.</summary>
+    public static async Task<JObject> LLMAssistantGetModels(Session session, int localLimit = 0, int localOffset = 0,
+        string search = "", string selected = "", string compare = "", bool localOnly = false, bool refresh = false)
     {
         List<ILLMProvider> providers = LLMProviderRegistry.All.ToList();
-        (ILLMProvider Provider, List<LLMModelInfo> Models, string Error)[] results =
-            await Task.WhenAll(providers.Select(provider => ListWithTimeout(provider, session)));
-        JArray models = [];
-        JArray warnings = [];
-        foreach ((ILLMProvider provider, List<LLMModelInfo> providerModels, string error) in results)
+        JArray models = [], warnings = [];
+        int next = -1;
+        bool scanning = false;
+        Task<(ILLMProvider Provider, List<LLMModelInfo> Models, string Error)[]> remote = Task.WhenAll(providers
+            .Where(p => !localOnly && p is not HartsyLocalLLMProvider).Select(p => ListWithTimeout(p, session)));
+        foreach (HartsyLocalLLMProvider local in providers.OfType<HartsyLocalLLMProvider>())
+        {
+            try
+            {
+                if (localLimit <= 0)
+                {
+                    Append(await local.ListModels(Program.GlobalProgramCancel));
+                    continue;
+                }
+                (List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped) page = await local.ModelPageAsync(search, localOffset, Math.Min(localLimit, 250), selected, compare,
+                    refresh && session.User.HasPermission(Permissions.ControlModelRefresh));
+                Append(page.Models);
+                next = page.Next;
+                scanning |= page.Scanning;
+                if (page.Skipped > 0)
+                {
+                    warnings.Add($"Skipped {page.Skipped} inaccessible model locations. See the server log.");
+                }
+                refresh = false;
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"{local.DisplayName}: {ex.Message}");
+            }
+        }
+        foreach ((ILLMProvider provider, List<LLMModelInfo> providerModels, string error) in await remote)
         {
             if (error is not null)
             {
                 warnings.Add($"{provider.DisplayName}: {error}");
                 continue;
             }
-            foreach (LLMModelInfo model in providerModels)
-            {
-                JObject entry = model.ToJson();
-                // Extension compat: add "title" as alias for "name" for the UI dropdown
-                entry["title"] = entry["name"];
-                models.Add(entry);
-            }
+            Append(providerModels);
         }
         return new JObject
         {
             ["success"] = true,
             ["models"] = models,
-            ["warnings"] = warnings
+            ["warnings"] = warnings,
+            ["nextLocalOffset"] = next,
+            ["scanning"] = scanning
         };
+
+        void Append(List<LLMModelInfo> items)
+        {
+            foreach (LLMModelInfo model in items)
+            {
+                JObject entry = model.ToJson();
+                entry["title"] = entry["name"];
+                models.Add(entry);
+            }
+        }
     }
 
     /// <summary>Answers a typed-decision request (state plus choice / score / true-false questions) with Cloudflare Clef
