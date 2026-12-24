@@ -1,4 +1,4 @@
-import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn } from './fixtures';
+import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn, setMode, enableCodeToolsGlobally, resetCodeTools } from './fixtures';
 
 test.setTimeout(180_000);
 
@@ -8,6 +8,7 @@ test('a project links two existing folders and creates a chat with its selected 
     let two = await api(llm, 'LLMAssistantCreateWorkspace', { name: `docs-${suffix}` });
     expect(one.success).toBe(true);
     expect(two.success).toBe(true);
+    await enableCodeToolsGlobally(llm);
     await reopen(llm);
     await llm.locator('label[for="llma-mode-code"]').click();
     await llm.locator('#llma-thread-group-toggle').selectOption('projects');
@@ -36,4 +37,18 @@ test('a project links two existing folders and creates a chat with its selected 
     expect(created.projectRevision).toBe(project.revision);
     await expect(section.locator(`.llma-thread-item[data-id="${created.id}"]`)).toBeVisible();
     await llm.screenshot({ path: testInfo.outputPath('multi-root-sidebar.png') });
+    await setMode(llm, 'ask');
+    await setScenarios([turn('write to both folders', [
+        { name: 'code_write', arguments: { workspaceId: one.id, path: 'source.txt', content: 'source content' } },
+        { name: 'code_write', arguments: { workspaceId: two.id, path: 'docs.txt', content: 'docs content' } }
+    ], 'Both folders updated.')]);
+    await send(llm, 'write to both folders');
+    let approval = llm.locator('.llma-tool-approval');
+    await expect(approval.last()).toContainText(`source-${suffix}`);
+    await llm.screenshot({ path: testInfo.outputPath('first-folder-approval.png') });
+    await approval.last().locator('button[data-decision="allow"]').click();
+    await expect(approval.last()).toContainText(`docs-${suffix}`);
+    await approval.last().locator('button[data-decision="allow"]').click();
+    await expect(lastAssistant(llm)).toContainText('Both folders updated.');
+    await resetCodeTools(llm);
 });

@@ -122,6 +122,7 @@ class LLMACodeProjects {
         dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate(project ? 'Edit project' : 'New project')}</h5>
             <label>${translate('Project name')}<input class="form-control" name="name" maxlength="80" required autocomplete="off" value="${llmaEscapeHtml(project?.name || '')}"></label>
             <p>${translate('Choose existing workspaces or local Git checkouts. Shared folders are accessible to other users with Code permission.')}</p>
+            <p class="text-muted">${translate('Folder aliases give the assistant a short name for each folder. Use letters, numbers, dashes or underscores.')}</p>
             <div class="llma-project-members">${available.map((workspace, index) => `<div class="d-flex gap-2 align-items-center">
                 <label><input type="checkbox" data-index="${index}" ${workspace.member ? 'checked' : ''}> ${llmaEscapeHtml(workspace.label)}${workspace.userOwned === false ? ` (${translate('shared folder')})` : ''}</label>
                 <input class="form-control" data-alias="${index}" aria-label="${llmaEscapeHtml(translate('Workspace alias') + ' ' + workspace.label)}" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value="${llmaEscapeHtml(workspace.member?.alias || `folder${index + 1}`)}"></div>`).join('')}</div>
