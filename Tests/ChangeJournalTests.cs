@@ -358,7 +358,7 @@ public sealed class ChangeJournalTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyJournalRemainsUsableWhenAnotherWorkspaceIsAdded()
+    public async Task LegacyJournalIsPreservedButCannotRestoreIntoAnUnverifiedWorkspace()
     {
         Put("a.txt", "before\n");
         Assert.True((await Write("a.txt", "after\n", overwrite: true)).Value<bool>("success"));
@@ -375,9 +375,13 @@ public sealed class ChangeJournalTests : IDisposable
         Assert.NotEqual(_journalFolder, other);
         Assert.True((await CodeWriteTool.Run(second, Args(("path", "x.txt"), ("content", "x")), CancellationToken.None, new ChangeRecorder(other, second))).Value<bool>("success"));
         Assert.Equal(original, File.ReadAllText(legacy));
-        Assert.Single(Changes());
-        Assert.Single(ChangeJournalService.Revert(_journalFolder, _workspace, null, false).Reverted);
-        Assert.Equal("before\n", File.ReadAllText(Full("a.txt")));
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, _workspace));
+        Assert.Empty(Changes());
+        ChangeJournalService.RevertResult result = ChangeJournalService.Revert(_journalFolder, _workspace, null, true);
+        Assert.Empty(result.Reverted);
+        Assert.Single(result.Failed);
+        Assert.Equal("after\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllText(legacy));
         Assert.Single(ChangeJournalService.List(other, second));
     }
 

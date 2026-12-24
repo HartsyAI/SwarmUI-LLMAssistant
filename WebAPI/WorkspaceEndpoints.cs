@@ -222,6 +222,11 @@ public static class WorkspaceEndpoints
             }
             return new JObject { ["success"] = true, ["changes"] = new JArray(head.Changes.Select(c => ChangeJson(c, includeDiff: false))), ["truncated"] = head.Truncated };
         }
+        string journalError = ChangeJournalService.Availability(session.User, threadId, workspace);
+        if (journalError is not null)
+        {
+            return new JObject { ["success"] = false, ["error"] = journalError };
+        }
         List<ChangeJournalService.FileChange> changes = ChangeJournalService.List(session.User, threadId, workspace);
         return new JObject { ["success"] = true, ["changes"] = new JArray(changes.Select(ChangeJson)) };
     }
@@ -246,6 +251,11 @@ public static class WorkspaceEndpoints
             return change is null
                 ? new JObject { ["success"] = false, ["error"] = "That file has no change to show." }
                 : new JObject { ["success"] = true, ["change"] = ChangeJson(change, includeDiff: true) };
+        }
+        string journalError = ChangeJournalService.Availability(session.User, threadId, workspace);
+        if (journalError is not null)
+        {
+            return new JObject { ["success"] = false, ["error"] = journalError };
         }
         ChangeJournalService.FileChange journal = ChangeJournalService.List(session.User, threadId, workspace, withDiff: true, onlyPath: path ?? "").FirstOrDefault();
         return journal is null
