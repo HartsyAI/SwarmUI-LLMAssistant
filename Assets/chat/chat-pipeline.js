@@ -199,6 +199,11 @@
             else llmaPutBackText(typed);
             return;
         }
+        if (!await llmaCodeMode.ensureChatCodeScope(threadId) || threadId != LLMAState.activeThreadId) {
+            if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed);
+            else llmaPutBackText(typed);
+            return;
+        }
 
         // Hide welcome, show chat. Sending always means "take me to the latest"; re-arm auto-follow
         // so the user's new message and the incoming reply track the bottom even if they'd scrolled up.
@@ -330,6 +335,7 @@
     function llmaBuildPayload(message, instructionId, options = {}) {
         const payload = { message, instructionId };
         if (LLMAState.activeThreadId) payload.threadId = LLMAState.activeThreadId;
+        if (LLMAState.activeThreadId && (llmaCodeMode.isCode || llmaCodeMode.chatCodeScopeForSend)) { payload.expectedWorkspace = llmaCodeMode.workspaceId || 'user:default'; payload.expectedScope = llmaCodeMode.scopeToken; }
         if (LLMAState.currentModel) payload.model = LLMAState.currentModel;
 
         // Thread params

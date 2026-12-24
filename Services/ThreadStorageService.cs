@@ -100,7 +100,15 @@ public static class ThreadStorageService
     /// carries <c>parentId</c> and the thread carries <c>activeLeafId</c>) via lazy migration.</summary>
     public static JObject GetThread(User user, string threadId)
     {
-        string raw = user.GetGenericData(DataName, ThreadPrefix + threadId);
+        if (user is null || string.IsNullOrEmpty(threadId)) return null;
+        string raw;
+        // GenericData is keyed by user ID. A request holding a deleted User object must not
+        // read a different account recreated with the same ID while that request was in flight.
+        lock (user.SessionHandlerSource.DBLock)
+        {
+            if (!user.MayCreateSessions) return null;
+            raw = user.GetGenericData(DataName, ThreadPrefix + threadId);
+        }
         if (string.IsNullOrEmpty(raw))
         {
             return null;
@@ -312,7 +320,19 @@ public static class ThreadStorageService
     /// <summary>Creates a new empty thread for the given assistant and saves it. Used by the
     /// chat endpoint when the user sends a first message without an existing thread.
     /// Returns the freshly-created thread blob (caller can read the assigned <c>id</c>).</summary>
-    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null)
+    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null, string scopeToken = null)
+        => CreateInitializedThread(user, assistantId, title, mode, workspace, thread =>
+        {
+            if (!string.IsNullOrEmpty(projectId) && projectRevision is > 0)
+            {
+                thread["projectId"] = projectId;
+                thread["projectRevision"] = projectRevision.Value;
+            }
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
+        });
+
+    /// <summary>Initializes a new thread completely before its first save makes it visible to other requests.</summary>
+    internal static JObject CreateInitializedThread(User user, string assistantId, string title, string mode, string workspace, Action<JObject> initialize)
     {
         string threadId = GenerateThreadId();
         string now = DateTime.UtcNow.ToString("o");
@@ -333,6 +353,7 @@ public static class ThreadStorageService
         {
             thread["workspace"] = workspace;
         }
+        initialize?.Invoke(thread);
         SaveThread(user, thread);
         return thread;
     }
@@ -524,7 +545,7 @@ public static class ThreadStorageService
     }
 
     /// <summary>Saves whether the chat is an ordinary chat or a coding session (<see cref="ThreadModes"/>). Returns the updated thread, or null if not found or the mode is unknown.</summary>
-    public static JObject SetMode(User user, string threadId, string mode)
+    internal static JObject SetModeUnderIndexLock(User user, string threadId, string mode)
     {
         if (!ThreadModes.IsValid(mode))
         {
@@ -537,6 +558,7 @@ public static class ThreadStorageService
             {
                 return null;
             }
+            if (thread.Value<string>("mode") != mode) thread.Remove("scopeToken");
             thread["mode"] = mode;
             SaveThread(user, thread);
             return thread;
@@ -545,12 +567,16 @@ public static class ThreadStorageService
 
     /// <summary>Saves which workspace the chat's code tools work in (a <see cref="Workspace"/> id; null or empty clears it back to the user's default).
     /// Returns the updated thread, or null if not found.</summary>
-    public static JObject SetWorkspace(User user, string threadId, string workspaceId)
+    public static JObject SetWorkspace(User user, string threadId, string workspaceId, string scopeToken = null)
     {
         lock (ThreadWriteLock)
         {
             JObject thread = GetThread(user, threadId);
             if (thread is null || thread["taskRunId"] is not null)
+            {
+                return null;
+            }
+            if (thread["projectId"] is { Type: not JTokenType.Null } && (thread.Value<string>("workspace") ?? "") != (workspaceId ?? ""))
             {
                 return null;
             }
@@ -566,6 +592,42 @@ public static class ThreadStorageService
             {
                 thread["workspace"] = workspaceId;
             }
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
+            SaveThread(user, thread);
+            return thread;
+        }
+    }
+
+    /// <summary>Atomically refreshes an existing project chat after its requested project revision and member were validated.</summary>
+    internal static JObject RefreshProject(User user, string threadId, string projectId, long projectRevision, string expectedWorkspace, string workspaceId, string scopeToken = null)
+    {
+        lock (ThreadWriteLock)
+        {
+            JObject thread = GetThread(user, threadId);
+            if (thread is null || thread["taskRunId"] is not null || thread.Value<string>("projectId") != projectId
+                || (thread.Value<string>("workspace") ?? "") != (expectedWorkspace ?? "")) return null;
+            if (thread.Value<string>("workspace") != workspaceId || thread.Value<long?>("projectRevision") != projectRevision) InvalidateChecks(thread);
+            thread["workspace"] = workspaceId;
+            thread["projectRevision"] = projectRevision;
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
+            SaveThread(user, thread);
+            return thread;
+        }
+    }
+
+    /// <summary>Detach a chat from its project without changing its messages or workspace files.</summary>
+    internal static JObject DetachProject(User user, string threadId, string expectedProject, string expectedScope, string workspaceId, string scopeToken)
+    {
+        lock (ThreadWriteLock)
+        {
+            JObject thread = GetThread(user, threadId);
+            if (thread is null || thread["taskRunId"] is not null || thread.Value<string>("projectId") != expectedProject
+                || thread.Value<string>("scopeToken") != expectedScope) return null;
+            thread.Remove("projectId");
+            thread.Remove("projectRevision");
+            thread["workspace"] = workspaceId;
+            thread["scopeToken"] = scopeToken;
+            InvalidateChecks(thread);
             SaveThread(user, thread);
             return thread;
         }
@@ -810,16 +872,27 @@ public static class ThreadStorageService
     /// satisfied either way. Reporting 404 here just traps them with a phantom entry they can never clear.</summary>
     public static bool DeleteThread(User user, string threadId)
     {
+        if (user is null || string.IsNullOrEmpty(threadId)) return false;
         // Read before it goes: its attached documents are removed with it.
         JObject deleted;
         bool existed;
         lock (ThreadWriteLock)
         {
-            deleted = GetThread(user, threadId);
-            bool blobDeleted = user.DeleteGenericData(DataName, ThreadPrefix + threadId);
+            bool blobDeleted;
+            // Core DeleteGenericData does not check account lifetime. Keep the check and delete
+            // under its own store lock so an old request cannot delete a recreated account's chat.
+            lock (user.SessionHandlerSource.DBLock)
+            {
+                if (!user.MayCreateSessions) return false;
+                deleted = GetThread(user, threadId);
+                blobDeleted = user.DeleteGenericData(DataName, ThreadPrefix + threadId);
+            }
             bool indexHadEntry = RemoveFromIndex(user, threadId);
             // What the chat's file tools changed (the saved earlier versions) goes with it.
-            ChangeJournalService.DeleteForThread(user, threadId);
+            lock (user.SessionHandlerSource.DBLock)
+            {
+                if (user.MayCreateSessions) ChangeJournalService.DeleteForThread(user, threadId);
+            }
             existed = blobDeleted || indexHadEntry;
         }
         // Outside the lock: this reads the user's other chats, to keep a document one of them still refers to.
@@ -889,6 +962,11 @@ public static class ThreadStorageService
         if (thread["workspace"] is not null)
         {
             summary["workspace"] = thread["workspace"];
+        }
+        if (thread["projectId"] is { Type: not JTokenType.Null })
+        {
+            summary["projectId"] = thread["projectId"];
+            summary["projectRevision"] = thread["projectRevision"];
         }
         if (ChatLibrary.ThreadOrdering.IsPinned(thread))
         {

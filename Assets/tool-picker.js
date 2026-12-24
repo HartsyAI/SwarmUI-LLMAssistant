@@ -30,6 +30,11 @@ function llmaPickerTools() {
     return (LLMAState.tools || []).filter(t => enabledIds.includes(t.id) && t.enabled !== false);
 }
 
+/** The server classifies the registered handler; the fallback supports a page loaded from an older server. */
+function llmaToolNeedsWorkspaceScope(tool) {
+    return tool?.workspaceScopeRequired === true || (tool?.workspaceScopeRequired == null && tool?.handlerId?.startsWith('code_') && tool.handlerId != 'code_todo');
+}
+
 // Everything the "/" picker lists: the user's own commands and skills first (there are few, and they would sit below a dozen tools), then the assistant's tools.
 // Commands and skills do not depend on tool calling being on: a command is only text put into the message.
 // Each item is { kind: 'tool' | 'command' | 'skill', id, name, description, tool? }.
@@ -438,6 +443,8 @@ async function llmaRunToolDirect(tool, args) {
     // No chat could be made (it said why): the call would have nowhere to be saved.
     if (!threadId) return;
     if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) return;
+    if (llmaToolNeedsWorkspaceScope(tool)
+        && (!await llmaCodeMode.ensureChatCodeScope(threadId, tool.id) || threadId != LLMAState.activeThreadId)) return;
     llmaShowChatPanel();
     llmaOnboarding.onSend();
     const assistantId = llmaChatAssistantId();
@@ -459,6 +466,7 @@ async function llmaRunToolDirect(tool, args) {
             callId,
             assistantId,
             threadId,
+            ...(threadId && (llmaCodeMode.isCode || llmaToolNeedsWorkspaceScope(tool)) ? { expectedWorkspace: llmaCodeMode.workspaceId || 'user:default', expectedScope: llmaCodeMode.scopeToken } : {}),
             messageId: msgId,
         });
         ran = res?.success !== false;

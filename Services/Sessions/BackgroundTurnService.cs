@@ -77,16 +77,21 @@ public static class BackgroundTurnService
     }
 
     /// <summary>Hands a message to a session that is working, to go in when its turn ends. False when nothing is running for it (start one with <see cref="Start"/>).</summary>
-    public static bool TryEnqueue(string userId, string threadId, string message)
+    public static bool TryEnqueue(User user, string threadId, string message)
     {
-        lock (Gate)
+        if (user is null) return false;
+        lock (SessionLifecycle.Gate)
         {
-            if (!Live.TryGetValue(Key(userId, threadId), out Entry entry))
+            if (SessionLifecycle.IsDeleting(user, threadId) || ThreadStorageService.GetThread(user, threadId) is null) return false;
+            lock (Gate)
             {
-                return false;
+                if (!Live.TryGetValue(Key(user.UserID, threadId), out Entry entry) || entry.StopRequested || !ReferenceEquals(entry.Session?.User, user))
+                {
+                    return false;
+                }
+                entry.Inbox.Enqueue(message);
+                return true;
             }
-            entry.Inbox.Enqueue(message);
-            return true;
         }
     }
 
@@ -98,26 +103,31 @@ public static class BackgroundTurnService
         Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits, Invocation = invocation };
         entry.Inbox.Enqueue(message);
         bool queued;
-        lock (Gate)
+        lock (SessionLifecycle.Gate)
         {
-            if (Live.ContainsKey(Key(userId, threadId)))
+            // A child may have been deleted after it was created but before the worker started.
+            if (SessionLifecycle.IsDeleting(session.User, threadId) || ThreadStorageService.GetThread(session.User, threadId) is null) return null;
+            lock (Gate)
             {
-                return null;
-            }
-            Live[Key(userId, threadId)] = entry;
-            queued = RunningCount(userId) >= limits.MaxRunningPerUser;
-            SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
-            if (queued)
-            {
-                if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
+                if (Live.ContainsKey(Key(userId, threadId)))
                 {
-                    Queues[userId] = queue = new();
+                    return null;
                 }
-                queue.Enqueue(entry);
-            }
-            else
-            {
-                Launch(entry);
+                Live[Key(userId, threadId)] = entry;
+                queued = RunningCount(userId) >= limits.MaxRunningPerUser;
+                SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
+                if (queued)
+                {
+                    if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
+                    {
+                        Queues[userId] = queue = new();
+                    }
+                    queue.Enqueue(entry);
+                }
+                else
+                {
+                    Launch(entry);
+                }
             }
         }
         if (queued && invocation is not null)
@@ -184,6 +194,15 @@ public static class BackgroundTurnService
         return true;
     }
 
+    /// <summary>Stop a session and report whether its worker actually ended before deletion removes its chat.</summary>
+    internal static async Task<bool> StopForDeletionAsync(User user, string threadId, int waitMs = 10_000)
+    {
+        Entry entry = RequestStop(user, threadId, null);
+        if (entry is null || !entry.Started) return true;
+        GenerationCancellationRegistry.Cancel(threadId);
+        return await Task.WhenAny(entry.Completion, Task.Delay(waitMs)) == entry.Completion;
+    }
+
     /// <summary>A schedule cancellation only removes its own queued entry. Once launched, that turn observes its own token.
     /// A late callback must never stop a later turn on the same persistent chat.</summary>
     private static Entry RequestStop(User user, string threadId, Entry queuedOnly)
@@ -191,7 +210,8 @@ public static class BackgroundTurnService
         Entry entry;
         lock (Gate)
         {
-            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry) || queuedOnly is not null && (entry != queuedOnly || entry.Started))
+            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry) || !ReferenceEquals(entry.Session?.User, user)
+                || queuedOnly is not null && (entry != queuedOnly || entry.Started))
             {
                 return null;
             }
@@ -229,25 +249,58 @@ public static class BackgroundTurnService
                 }
                 if (batch.Count > 0)
                 {
-                    if (entry.Invocation is null)
+                    // Do not discard an inbox batch while a brief workspace update is committing.
+                    IDisposable workspaceLease = null;
+                    while (!entry.StopRequested && workspaceLease is null)
                     {
-                        foreach (string message in batch)
+                        workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, entry.ThreadId, null, out string scopeError);
+                        if (workspaceLease is null && scopeError != WorkspaceOperationCoordinator.ChangeInProgress)
                         {
-                            ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                            throw new InvalidOperationException(scopeError);
+                        }
+                        if (workspaceLease is null) await Task.Delay(25, Program.GlobalProgramCancel);
+                    }
+                    if (workspaceLease is null)
+                    {
+                        SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                        break;
+                    }
+                    using (workspaceLease)
+                    {
+                        IDisposable executionLease = null;
+                        while (!entry.StopRequested && executionLease is null)
+                        {
+                            executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, entry.ThreadId);
+                            if (executionLease is null) await Task.Delay(25, Program.GlobalProgramCancel);
+                        }
+                        if (executionLease is null)
+                        {
+                            SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                            break;
+                        }
+                        using (executionLease)
+                        {
+                            if (entry.Invocation is null)
+                            {
+                                foreach (string message in batch)
+                                {
+                                    ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                                }
+                            }
+                            SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
+                            (string status, string error) = await RunTurnAsync(entry);
+                            entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
+                            entry.Invocation = null;
+                            SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                         }
                     }
-                    SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
-                    (string status, string error) = await RunTurnAsync(entry);
-                    entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
-                    entry.Invocation = null;
-                    SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                 }
                 lock (Gate)
                 {
                     // Nothing came in while the turn ended: this is the last look, and leaving the table is in the same step, so a message cannot slip in between.
                     if (entry.Inbox.IsEmpty || entry.StopRequested)
                     {
-                        Live.Remove(Key(entry.UserId, entry.ThreadId));
+                        entry.StopRequested = true;
                         break;
                     }
                 }
@@ -255,24 +308,31 @@ public static class BackgroundTurnService
         }
         catch (Exception ex)
         {
+            lock (Gate) { entry.StopRequested = true; }
             Logs.Error($"[LLMAssistant] Session {entry.ThreadId} stopped on an error: {ex.Message}");
             entry.Invocation?.Finish("failed", ex.Message);
             entry.Invocation = null;
             SessionManager.FinishTurn(user, entry.ThreadId, SessionStatuses.Failed, ex.Message);
-            lock (Gate)
-            {
-                Live.Remove(Key(entry.UserId, entry.ThreadId));
-            }
         }
         finally
         {
-            // A Stop can drain the initial inbox between launch and the first dequeue.
-            if (entry.Invocation is not null)
+            try
             {
-                entry.Invocation.Finish("cancelled", "Stopped before the first action.");
-                SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                // A Stop can drain the initial inbox between launch and the first dequeue.
+                if (entry.Invocation is not null)
+                {
+                    entry.Invocation.Finish("cancelled", "Stopped before the first action.");
+                    SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                }
             }
-            Pump(entry.UserId);
+            finally
+            {
+                lock (Gate)
+                {
+                    Live.Remove(Key(entry.UserId, entry.ThreadId));
+                }
+                Pump(entry.UserId);
+            }
         }
     }
 
@@ -298,7 +358,7 @@ public static class BackgroundTurnService
                 await entry.Invocation.ExecuteAsync(session, entry.Limits, cts.Token);
                 return (SessionStatuses.Done, null);
             }
-            JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString() };
+            JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString(), ["expectedScope"] = thread["scopeToken"]?.DeepClone() };
             PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token, approvalMode: ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()));
             if (prepared is null || entry.StopRequested)
             {
@@ -308,6 +368,7 @@ public static class BackgroundTurnService
             {
                 Session = session,
                 ThreadId = entry.ThreadId,
+                ExpectedScope = thread.Value<string>("scopeToken"),
                 AssistantId = prepared.AssistantId,
                 ApprovalMode = prepared.ApprovalMode,
                 MessageLimitOmitted = prepared.MessageLimitOmitted,

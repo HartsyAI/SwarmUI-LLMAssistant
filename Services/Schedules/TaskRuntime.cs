@@ -24,7 +24,13 @@ public sealed partial class TaskRuntime
     private string _result, _detail;
     private bool _started;
     private int _finished;
+    private IDisposable _sourceLease;
     private readonly TaskBudget _budget;
+
+    /// <summary>Own the linked source conversation until all runtime actions have finished.</summary>
+    internal void AdoptSourceLease(IDisposable lease) => _sourceLease = lease;
+
+    internal void ReleaseSourceLease() => Interlocked.Exchange(ref _sourceLease, null)?.Dispose();
 
     internal TaskRuntime(User user, JObject schedule, JObject signal, JObject settings)
     {
@@ -242,12 +248,15 @@ public sealed partial class TaskRuntime
 
     internal ScheduleRunResult StartSession(Session session, string threadId, SessionLimits limits, List<string> tools, string model)
     {
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(_user, threadId, null, out string leaseError, requireCodeExpectation: false, allowStaleScope: true);
+        if (lease is null) return new(false, null, null, leaseError);
         _threadId = threadId;
         _model = model;
         ThreadStorageService.Mutate(_user, threadId, thread =>
         {
             thread["workspace"] = _task["workspace"];
             thread["mode"] = string.IsNullOrEmpty(_task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
+            ScheduleWorkspaceScope.ApplyToThread(_schedule, thread);
             HashSet<string> current = SessionManager.EffectiveToolIds(_user, thread);
             thread[SessionFields.ToolIds] = new JArray(tools.Where(current.Contains));
             thread[SessionFields.Model] = model;
@@ -282,7 +291,12 @@ public sealed partial class TaskRuntime
 
     internal ScheduleRunResult StartLocal()
     {
-        Begin();
+        IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(_user, _schedule))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(_user, _schedule)) && scopeLease is null)
+            return new(false, null, null, "Workspace settings are changing. Try again.");
+        try { Begin(); }
+        catch { scopeLease?.Dispose(); throw; }
         Utilities.RunCheckedTask(async () =>
         {
             try
@@ -298,6 +312,7 @@ public sealed partial class TaskRuntime
             {
                 Finish("failed", ex.Message);
             }
+            finally { scopeLease?.Dispose(); }
         }, "LLMAssistant.TaskActions");
         return new(true, null, "running", null);
     }
@@ -417,6 +432,7 @@ public sealed partial class TaskRuntime
         finally
         {
             Live.TryRemove(new KeyValuePair<(string, string), TaskRuntime>((_user.UserID, _id), this));
+            ReleaseSourceLease();
         }
     }
 }

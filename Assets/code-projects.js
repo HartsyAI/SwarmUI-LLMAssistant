@@ -2,30 +2,51 @@
 class LLMACodeProjects {
     constructor() {
         this.collapsed = new Set();
+        this.projects = [];
+        this.loaded = false;
+    }
+
+    /** Load personal projects independently of the available workspace list. */
+    async load() {
+        if (!llmaCodeMode.canUse) { this.projects = []; this.loaded = false; return; }
+        try {
+            let result = await llmaRequest('LLMAssistantGetProjects', {});
+            if (!result?.success || !Array.isArray(result.projects)) throw new Error(result?.error || translate('Could not load projects'));
+            this.projects = result.projects;
+            this.loaded = true;
+        }
+        catch (error) {
+            this.loaded = false;
+            llmaShowToast(llmaShortError(error) || translate('Could not load projects'), 'error');
+        }
     }
 
     /** Include empty authorized workspaces and keep chats with unavailable roots visible. */
     entries(roots) {
-        let projects = llmaCodeMode.workspaces.map(workspace => ({ id: workspace.id, label: workspace.label, available: true, threads: [] }));
+        let projects = this.projects.map(project => ({ id: `project:${project.id}`, project, label: project.name, available: project.members.some(member => llmaCodeMode.workspaces.some(workspace => workspace.id == member.workspaceId)), threads: [] }));
+        projects.push(...llmaCodeMode.workspaces.map(workspace => ({ id: `workspace:${workspace.id}`, workspaceId: workspace.id, label: workspace.label, available: true, threads: [] })));
         let byId = new Map(projects.map(project => [project.id, project]));
         for (let thread of roots) {
-            let id = thread.workspace || 'user:default';
+            let id = thread.projectId ? `project:${thread.projectId}` : `workspace:${thread.workspace || 'user:default'}`;
             let project = byId.get(id);
             if (!project) {
-                project = { id, label: `${translate('Unavailable workspace')}: ${id}`, available: false, threads: [] };
+                let unavailable = thread.projectId || thread.workspace || 'user:default';
+                project = { id, workspaceId: thread.projectId ? '' : unavailable, label: `${translate(thread.projectId ? 'Unavailable project' : 'Unavailable workspace')}: ${unavailable}`, available: false, threads: [] };
                 projects.push(project);
                 byId.set(id, project);
             }
             project.threads.push(thread);
         }
-        return projects;
+        return projects.filter(project => project.project || project.threads.length || !this.projects.some(saved => saved.members.some(member => member.workspaceId == project.workspaceId)));
     }
 
     /** Show creation actions only where Code mode has been granted. */
     actionsHtml() {
         if (!llmaCodeMode.canUse) return '';
-        return `<div class="llma-project-actions"><button type="button" class="llma-project-create">+ ${translate('New project')}</button>`
-            + (llmaCodeMode.canManageRoots ? `<button type="button" class="llma-project-open">${translate('Open existing folder')}</button>` : '') + '</div>';
+        return `<div class="llma-project-actions"><button type="button" class="llma-project-create" ${this.loaded ? '' : 'disabled'}>+ ${translate('New project')}</button>`
+            + (!this.loaded ? `<button type="button" class="llma-project-retry">${translate('Retry loading projects')}</button>` : '')
+            + (llmaCodeMode.canManageRoots ? `<button type="button" class="llma-project-open">${translate('Open existing folder')}</button>` : '') + '</div>'
+            + (llmaCodeMode.sharedOutputWorkspaces ? `<p class="llma-shared-output-warning small" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</p>` : '');
     }
 
     /** A project is a single workspace; selecting it never grants additional folder access. */
@@ -35,13 +56,16 @@ class LLMACodeProjects {
         let expanded = !this.collapsed.has(project.id);
         let newChat = project.available && !llmaThreadSelectMode
             ? `<button type="button" class="llma-project-new" aria-label="${llmaEscapeHtml(translate('New chat in project') + ' ' + project.label)}" title="${llmaEscapeHtml(translate('New chat in project'))}">+</button>` : '';
-        return `<section class="llma-project-section" data-workspace-id="${id}"><div class="llma-project-header">`
+        let edit = project.project && !llmaThreadSelectMode ? `<button type="button" class="llma-project-edit" aria-label="${llmaEscapeHtml(translate('Edit project') + ' ' + project.label)}" title="${llmaEscapeHtml(translate('Edit project'))}">⋯</button>` : '';
+        let refresh = project.project && LLMAState.activeThreadId && llmaCodeMode.project?.id == project.project.id
+            ? `<button type="button" class="llma-project-refresh" title="${llmaEscapeHtml(translate('Refresh this chat’s project'))}">↻</button>` : '';
+        return `<section class="llma-project-section" data-project-key="${id}" data-workspace-id="${llmaEscapeHtml(project.workspaceId || '')}"><div class="llma-project-header">`
             + `<button type="button" class="llma-project-toggle" aria-expanded="${expanded}" aria-label="${llmaEscapeHtml(translate(expanded ? 'Collapse project' : 'Expand project') + ' ' + project.label)}">`
-            + `${expanded ? '▾' : '▸'} <svg class="llma-folder-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="llma-project-name">${label}</span> <small>${project.threads.length}</small></button>${newChat}</div>`;
+            + `${expanded ? '▾' : '▸'} <svg class="llma-folder-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="llma-project-name">${label}</span> <small>${project.threads.length}</small></button>${refresh}${edit}${newChat}</div>`;
     }
 
     /** Start a project draft only after the existing navigation safeguards succeed. */
-    async start(workspaceId) {
+    async start(workspaceId, project = null) {
         if (!llmaCodeMode.isCode || !llmaCodeMode.canUse || !llmaCodeMode.workspaces.some(workspace => workspace.id == workspaceId)) {
             llmaShowToast(translate('This project workspace is no longer available.'), 'error');
             return;
@@ -60,7 +84,7 @@ class LLMACodeProjects {
             return;
         }
         // A draft saved by another Code navigation must not be silently carried into this project.
-        let previousKey = `draft:code:${llmaCodeMode.pendingWorkspace || llmaCodeMode.workspaceId || 'user:default'}`;
+        let previousKey = `draft:code:${llmaCodeMode.pendingProject?.id || llmaCodeMode.project?.id || 'workspace'}:${llmaCodeMode.pendingWorkspace || llmaCodeMode.workspaceId || 'user:default'}`;
         let previousDraft = llmaCodeMode.drafts.get(previousKey);
         llmaCodeMode.drafts.delete(previousKey);
         let navigation = llmaThreadNavigationVersion;
@@ -81,34 +105,86 @@ class LLMACodeProjects {
         if (!await llmaCodeMode.setWorkspace(workspaceId, { restoreDraft: false })) return;
         if (llmaThreadNavigationVersion != draftNavigation || LLMAState.activeThreadId || !llmaCodeMode.isCode
             || (llmaCodeMode.pendingWorkspace || 'user:default') != workspaceId) return;
+        llmaCodeMode.pendingProject = project ? { id: project.id, revision: project.revision } : null;
+        llmaCodeMode.fillPicker();
         llmaCodeMode.restoreDraft();
-        this.collapsed.delete(workspaceId);
+        this.collapsed.delete(project ? `project:${project.id}` : `workspace:${workspaceId}`);
         llmaRenderThreadList(LLMAState.threads);
     }
 
-    /** New personal workspaces use the same creation endpoint as the composer. */
-    async create() {
-        let selection = await llmaCodeMode.newWorkspaceDialog();
-        if (!selection) return;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantCreateWorkspace', selection), translate('Could not make the project'));
-        if (!reply) return;
-        if (reply.warning) llmaShowToast(reply.warning, 'error');
-        await llmaCodeMode.loadWorkspaces();
-        llmaRenderThreadList(LLMAState.threads);
+    /** Edit only references to workspaces the user can already access. */
+    async edit(project = null) {
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog';
+        let members = project?.members || [];
+        let available = llmaCodeMode.workspaces.map(workspace => ({ ...workspace, member: members.find(member => member.workspaceId == workspace.id) }));
+        for (let member of members) {
+            if (!available.some(workspace => workspace.id == member.workspaceId)) available.push({ id: member.workspaceId, label: `${translate('Unavailable workspace')}: ${member.workspaceId}`, member });
+        }
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate(project ? 'Edit project' : 'New project')}</h5>
+            <label>${translate('Project name')}<input class="form-control" name="name" maxlength="80" required autocomplete="off" value="${llmaEscapeHtml(project?.name || '')}"></label>
+            <p>${translate('Choose existing workspaces or local Git checkouts. Shared folders are accessible to other users with Code permission.')}</p>
+            ${llmaCodeMode.sharedOutputWorkspaces ? `<p class="llma-shared-output-warning" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</p>` : ''}
+            <p class="text-muted">${translate('Folder aliases give the assistant a short name for each folder. Use letters, numbers, dashes or underscores.')}</p>
+            <div class="llma-project-members">${available.map((workspace, index) => `<div class="d-flex gap-2 align-items-center">
+                <label><input type="checkbox" data-index="${index}" ${workspace.member ? 'checked' : ''}> ${llmaEscapeHtml(workspace.label)}${workspace.userOwned === false ? ` (${translate('shared folder')})` : ''}</label>
+                <input class="form-control" data-alias="${index}" aria-label="${llmaEscapeHtml(translate('Workspace alias') + ' ' + workspace.label)}" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value="${llmaEscapeHtml(workspace.member?.alias || `folder${index + 1}`)}"></div>`).join('')}</div>
+            <p class="text-muted">${translate('Removing a folder from a project does not delete its files. Existing chats must be explicitly refreshed after membership changes.')}</p>
+            <div class="d-flex justify-content-end gap-2">${project ? `<button class="basic-button llma-project-delete" type="button">${translate('Remove project')}</button>` : ''}<button class="basic-button llma-project-cancel" type="button">${translate('Cancel')}</button><button class="basic-button btn-primary" type="submit">${translate('Save project')}</button></div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        form.querySelector('.llma-project-cancel').onclick = () => dialog.close();
+        form.querySelector('.llma-project-delete')?.addEventListener('click', async () => {
+            if (!confirm(translate('Remove this project? Its folders and files will not be deleted. Chats linked to it will need attention.'))) return;
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantChangeProject', { command: { action: 'delete', projectId: project.id, expectedRevision: project.revision } }), translate('Could not remove project'));
+            if (reply?.success) { dialog.close(); await this.load(); llmaRenderThreadList(LLMAState.threads); }
+        });
+        form.onsubmit = async event => {
+            event.preventDefault();
+            let selected = [];
+            for (let checkbox of form.querySelectorAll('[data-index]:checked')) {
+                let index = Number(checkbox.dataset.index);
+                selected.push({ workspaceId: available[index].id, alias: form.querySelector(`[data-alias="${index}"]`).value.trim() });
+            }
+            let command = { action: project ? 'update' : 'create', name: form.elements.namedItem('name').value.trim(), members: selected };
+            if (project) Object.assign(command, { projectId: project.id, expectedRevision: project.revision });
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantChangeProject', { command }), translate('Could not save project'));
+            if (reply?.success) { dialog.close(); await this.load(); llmaRenderThreadList(LLMAState.threads); }
+        };
+        dialog.onclose = () => dialog.remove();
+        dialog.showModal();
     }
 
     /** Bind the short-lived sidebar controls after each list render. */
     bind(list) {
-        list.querySelector('.llma-project-create')?.addEventListener('click', () => this.create());
+        list.querySelector('.llma-project-create')?.addEventListener('click', () => this.edit());
+        list.querySelector('.llma-project-retry')?.addEventListener('click', async () => { await this.load(); llmaRenderThreadList(LLMAState.threads); });
         list.querySelector('.llma-project-open')?.addEventListener('click', () => llmaCodeMode.openExistingFolder({ assign: false }));
         for (let section of list.querySelectorAll('.llma-project-section')) {
-            let id = section.dataset.workspaceId;
+            let id = section.dataset.projectKey;
             section.querySelector('.llma-project-toggle')?.addEventListener('click', () => {
                 if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
                 llmaRenderThreadList(LLMAState.threads);
-                Array.from(list.querySelectorAll('.llma-project-section')).find(item => item.dataset.workspaceId == id)?.querySelector('.llma-project-toggle')?.focus({ preventScroll: true });
+                Array.from(list.querySelectorAll('.llma-project-section')).find(item => item.dataset.projectKey == id)?.querySelector('.llma-project-toggle')?.focus({ preventScroll: true });
             });
-            section.querySelector('.llma-project-new')?.addEventListener('click', () => this.start(id));
+            let project = this.projects.find(project => `project:${project.id}` == id);
+            section.querySelector('.llma-project-edit')?.addEventListener('click', () => this.edit(project));
+            section.querySelector('.llma-project-refresh')?.addEventListener('click', async () => {
+                await this.load();
+                let currentProject = this.projects.find(item => item.id == project.id);
+                llmaRenderThreadList(LLMAState.threads);
+                if (!this.loaded || !currentProject || llmaCodeMode.project?.id != project.id) return;
+                let current = llmaCodeMode.workspaceId || 'user:default';
+                if (!currentProject.members.some(member => member.workspaceId == current)) {
+                    llmaShowToast(translate('Select an available project folder to refresh this chat.'), 'info');
+                    return;
+                }
+                llmaCodeMode.setWorkspace(current, { confirmProject: true });
+            });
+            section.querySelector('.llma-project-new')?.addEventListener('click', () => {
+                let workspace = project ? project.members.find(member => llmaCodeMode.workspaces.some(item => item.id == member.workspaceId))?.workspaceId : id.slice('workspace:'.length);
+                this.start(workspace, project);
+            });
         }
     }
 }

@@ -235,81 +235,131 @@ public static class ScheduleService
         {
             return Skipped(user, scheduleId, "The user no longer has permission to run schedules.", nowUtc);
         }
-        // What the server forgot at a restart is marked first, so a run that died with it does not look like one that is still working.
-        string userId = user.UserID;
-        SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
-        string last = schedule[ScheduleFields.LastThreadId]?.ToString();
-        if (TaskRuntime.IsLive(user, scheduleId) || !string.IsNullOrEmpty(last) && (BackgroundTurnService.IsLive(userId, last) || GenerationCancellationRegistry.IsActive(last)))
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
         {
-            return Skipped(user, scheduleId, "The previous run is still working.", nowUtc);
+            if (scopeLease is null) return Skipped(user, scheduleId, "Workspace settings are changing. Try again.", nowUtc);
+            if (ScheduleWorkspaceScope.Error(user, schedule) is string scopeError) return Skipped(user, scheduleId, scopeError, nowUtc);
         }
-        JObject settings = SettingsService.GetMergedSettings(user);
+        IDisposable sourceLease = null;
+        if (schedule["task"]?.Value<string>("mode") == "linked")
+        {
+            sourceLease = ReserveLinkedSource(user, schedule, out string sourceError);
+            if (sourceLease is null) return Skipped(user, scheduleId, sourceError ?? "The linked conversation is unavailable.", nowUtc);
+        }
+        return await RunClaimed(user, scheduleId, nowUtc, schedule, signal, sourceLease);
+    }
+
+    /// <summary>Reserve the source before reading its history, then reject a claim invalidated while the lease was acquired.</summary>
+    internal static IDisposable ReserveLinkedSource(User user, JObject schedule, out string error)
+    {
+        string sourceId = schedule["task"]?.Value<string>("threadId");
+        IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, sourceId, null, out error);
+        if (lease is null) return null;
+        try
+        {
+            if (JToken.DeepEquals(ScheduleStore.Get(user, schedule.Value<string>("id")), schedule)) return lease;
+            error = "The task changed before it started. Try again.";
+            lease.Dispose();
+            return null;
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    private static async Task<ScheduleRunResult> RunClaimed(User user, string scheduleId, DateTime nowUtc, JObject schedule, JObject signal, IDisposable sourceLease)
+    {
         TaskRuntime invocation = null;
-        if (schedule["task"] is JObject)
+        try
         {
-            invocation = new TaskRuntime(user, schedule, signal, settings);
-            if (invocation.Check(nowUtc) is string reason)
+            // What the server forgot at a restart is marked first, so a run that died with it does not look like one that is still working.
+            string userId = user.UserID;
+            SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
+            string last = schedule[ScheduleFields.LastThreadId]?.ToString();
+            if (TaskRuntime.IsLive(user, scheduleId) || !string.IsNullOrEmpty(last) && (BackgroundTurnService.IsLive(userId, last) || GenerationCancellationRegistry.IsActive(last)))
             {
-                return Skipped(user, scheduleId, reason, nowUtc);
+                return Skipped(user, scheduleId, "The previous run is still working.", nowUtc);
             }
-            if (invocation.CanRunWithoutSession())
+            JObject settings = SettingsService.GetMergedSettings(user);
+            if (schedule["task"] is JObject)
             {
-                return invocation.StartLocal();
+                invocation = new TaskRuntime(user, schedule, signal, settings);
+                invocation.AdoptSourceLease(sourceLease);
+                sourceLease = null;
+                if (invocation.Check(nowUtc) is string reason)
+                {
+                    return Skipped(user, scheduleId, reason, nowUtc);
+                }
+                if (invocation.CanRunWithoutSession())
+                {
+                    ScheduleRunResult local = invocation.StartLocal();
+                    if (local.Started) invocation = null;
+                    return local;
+                }
             }
-        }
-        string model = schedule[ScheduleFields.Model]?.ToString();
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            model = settings["preferredModel"]?.ToString();
-        }
-        Session session = user.GetGenericSession();
-        model = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
-        if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null))
-        {
-            return Skipped(user, scheduleId, string.IsNullOrWhiteSpace(model) ? "No model is set for this schedule." : $"The model '{model}' is not available.", nowUtc);
-        }
-        SessionLimits limits = SessionLimits.From(settings);
-        JObject host = EnsureHost(user, schedule, settings);
-        string hostId = host["id"].ToString();
-        int keep = Math.Min(ScheduleLimits.KeepRuns, limits.MaxChildrenPerParent);
-        JObject run = invocation?.PersistentChild(hostId);
-        if (run is null && !MakeRoom(user, hostId, keep))
-        {
-            return Skipped(user, scheduleId, "Too many of its runs are still working.", nowUtc);
-        }
-        // The saved list is a ceiling, and the host chat's assistant is another: a run gets what is in both.
-        List<string> tools = [.. schedule[ScheduleFields.ToolIds] is JArray saved ? saved.Select(t => t.ToString()) : []];
-        tools.RemoveAll(t => ScheduleRules.BarredFromTasks.Contains(t) || ScheduleRules.BarredFromTasks.Contains(ToolRegistryService.GetTool(t, settings, user)?.Value<string>("handlerId")));
-        if (invocation is not null)
-        {
-            invocation.RestrictTools(tools);
-        }
-        if (run is null)
-        {
-            (JObject child, string error) = SessionManager.CreateChild(user, host, model, new SessionManager.SpawnRequest(ScheduleRules.RunTitle(schedule[ScheduleFields.Title].ToString(), nowUtc), null, model,
-                schedule[ScheduleFields.ApprovalMode]?.ToString(), tools), limits, settings);
-            if (child is null)
+            string model = schedule[ScheduleFields.Model]?.ToString();
+            if (string.IsNullOrWhiteSpace(model))
             {
-                return Skipped(user, scheduleId, error, nowUtc);
+                model = settings["preferredModel"]?.ToString();
             }
-            run = child;
+            Session session = user.GetGenericSession();
+            model = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
+            if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null))
+            {
+                return Skipped(user, scheduleId, string.IsNullOrWhiteSpace(model) ? "No model is set for this schedule." : $"The model '{model}' is not available.", nowUtc);
+            }
+            SessionLimits limits = SessionLimits.From(settings);
+            (JObject host, string hostError) = EnsureHost(user, schedule, settings);
+            if (host is null) return Skipped(user, scheduleId, hostError, nowUtc);
+            string hostId = host["id"].ToString();
+            int keep = Math.Min(ScheduleLimits.KeepRuns, limits.MaxChildrenPerParent);
+            JObject run = invocation?.PersistentChild(hostId);
+            if (run is null && !MakeRoom(user, hostId, keep))
+            {
+                return Skipped(user, scheduleId, "Too many of its runs are still working.", nowUtc);
+            }
+            // The saved list is a ceiling, and the host chat's assistant is another: a run gets what is in both.
+            List<string> tools = [.. schedule[ScheduleFields.ToolIds] is JArray saved ? saved.Select(t => t.ToString()) : []];
+            tools.RemoveAll(t => ScheduleRules.BarredFromTasks.Contains(t) || ScheduleRules.BarredFromTasks.Contains(ToolRegistryService.GetTool(t, settings, user)?.Value<string>("handlerId")));
+            if (invocation is not null)
+            {
+                invocation.RestrictTools(tools);
+            }
+            if (run is null)
+            {
+                (JObject child, string error) = SessionManager.CreateChild(user, host, model, new SessionManager.SpawnRequest(ScheduleRules.RunTitle(schedule[ScheduleFields.Title].ToString(), nowUtc), null, model,
+                    schedule[ScheduleFields.ApprovalMode]?.ToString(), tools), limits, settings);
+                if (child is null)
+                {
+                    return Skipped(user, scheduleId, error, nowUtc);
+                }
+                run = child;
+            }
+            string runId = run["id"].ToString();
+            if (invocation is not null)
+            {
+                ScheduleRunResult started = invocation.StartSession(session, runId, limits, tools, model);
+                if (started.Started) invocation = null;
+                return started;
+            }
+            string status = BackgroundTurnService.Start(session, runId, schedule[ScheduleFields.Prompt].ToString(), limits);
+            if (status is null) return Skipped(user, scheduleId, "The session is no longer available or is already working.", nowUtc);
+            ScheduleStore.Mutate(user, scheduleId, s =>
+            {
+                s[ScheduleFields.LastRunAt] = nowUtc.ToString("o");
+                s[ScheduleFields.LastThreadId] = runId;
+                s[ScheduleFields.RunCount] = (s[ScheduleFields.RunCount]?.Value<int>() ?? 0) + 1;
+                s.Remove(ScheduleFields.LastSkipped);
+                s.Remove(ScheduleFields.LastSkippedAt);
+                return true;
+            });
+            return new ScheduleRunResult(true, runId, status, null);
         }
-        string runId = run["id"].ToString();
-        if (invocation is not null)
+        finally
         {
-            return invocation.StartSession(session, runId, limits, tools, model);
+            sourceLease?.Dispose();
+            invocation?.ReleaseSourceLease();
         }
-        string status = BackgroundTurnService.Start(session, runId, schedule[ScheduleFields.Prompt].ToString(), limits) ?? SessionStatuses.Running;
-        ScheduleStore.Mutate(user, scheduleId, s =>
-        {
-            s[ScheduleFields.LastRunAt] = nowUtc.ToString("o");
-            s[ScheduleFields.LastThreadId] = runId;
-            s[ScheduleFields.RunCount] = (s[ScheduleFields.RunCount]?.Value<int>() ?? 0) + 1;
-            s.Remove(ScheduleFields.LastSkipped);
-            s.Remove(ScheduleFields.LastSkippedAt);
-            return true;
-        });
-        return new ScheduleRunResult(true, runId, status, null);
     }
 
     /// <summary>Marks a schedule the assistant made that has no <see cref="ScheduleFields.FromDocuments"/> yet, when the chat that made it has a document within reach now: one saved before the
@@ -332,7 +382,7 @@ public static class ScheduleService
 
     /// <summary>The chat a schedule's runs are listed under, made the first time it is needed (and again if the user deleted it). Its approval mode follows the schedule's, and a new one takes the prompt rewrite switch of
     /// the chat that made the schedule, which its runs then inherit.</summary>
-    private static JObject EnsureHost(User user, JObject schedule, JObject settings)
+    internal static (JObject Host, string Error) EnsureHost(User user, JObject schedule, JObject settings)
     {
         string scheduleId = schedule[ScheduleFields.Id].ToString();
         JObject host = ThreadStorageService.GetThread(user, schedule[ScheduleFields.HostThreadId]?.ToString());
@@ -347,38 +397,45 @@ public static class ScheduleService
             {
                 assistant = AssistantService.GetActiveAssistantId(settings, user);
             }
-            host = ThreadStorageService.CreateThread(user, assistant, $"Schedule: {schedule[ScheduleFields.Title]}");
+            host = ThreadStorageService.CreateInitializedThread(user, assistant, $"Schedule: {schedule[ScheduleFields.Title]}", null, null,
+                thread => InitializeHost(user, schedule, settings, mode, creator, thread));
             string hostId = host["id"].ToString();
             ScheduleStore.Mutate(user, scheduleId, s =>
             {
                 s[ScheduleFields.HostThreadId] = hostId;
                 return true;
             });
+            return (host, null);
         }
-        // Everything the host is lives on the chat itself; the title is the schedule's, so a generated one would not replace it.
-        return ThreadStorageService.Mutate(user, host["id"].ToString(), thread =>
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(user, host.Value<string>("id"), null, out string leaseError, requireCodeExpectation: false, allowStaleScope: true);
+        if (lease is null) return (null, leaseError);
+        JObject updated = ThreadStorageService.Mutate(user, host["id"].ToString(), thread =>
         {
-            thread[ScheduleFields.HostMarker] = scheduleId;
-            thread["approvalMode"] = mode;
-            if (schedule["task"] is JObject task)
-            {
-                thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
-                thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
-                thread["workspace"] = task["workspace"];
-            }
-            PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
-            // Set every time, from the schedule: the chat that made it may be gone. Runs are sessions under this chat, so the memory guard finds the mark.
-            if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
-            {
-                thread[Documents.ChatDocuments.ThreadFlag] = true;
-            }
-            ThreadStorageService.MarkTitleClaimed(thread);
+            InitializeHost(user, schedule, settings, mode, null, thread);
             return true;
         });
+        return updated is null ? (null, "The task's chat is unavailable.") : (updated, null);
+    }
+
+    private static void InitializeHost(User user, JObject schedule, JObject settings, string mode, JObject creator, JObject thread)
+    {
+        thread[ScheduleFields.HostMarker] = schedule[ScheduleFields.Id];
+        thread["approvalMode"] = mode;
+        ScheduleWorkspaceScope.ApplyToThread(schedule, thread);
+        if (schedule["task"] is JObject task)
+        {
+            thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
+            thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
+            thread["workspace"] = task["workspace"];
+        }
+        PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
+        if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
+            thread[Documents.ChatDocuments.ThreadFlag] = true;
+        ThreadStorageService.MarkTitleClaimed(thread);
     }
 
     /// <summary>Deletes the oldest finished runs so that fewer than <paramref name="keep"/> remain, ready for another. False when that many are still working.</summary>
-    private static bool MakeRoom(User user, string hostId, int keep)
+    internal static bool MakeRoom(User user, string hostId, int keep)
     {
         List<JObject> runs = [.. ThreadStorageService.GetThreadIndex(user).OfType<JObject>()
             .Where(t => t[SessionFields.Parent]?.ToString() == hostId)
@@ -388,14 +445,31 @@ public static class ScheduleService
         {
             return false;
         }
-        for (int i = 0; runs.Count - i >= keep && i < finished.Count; i++)
+        int remaining = runs.Count;
+        foreach (JObject finishedRun in finished)
         {
-            string id = finished[i]["id"].ToString();
-            ToolApprovals.Pending.CancelScope(user.UserID, id);
-            ToolApprovals.Grants.Clear(user.UserID, id);
-            ThreadStorageService.DeleteThread(user, id);
+            if (remaining < keep) break;
+            string id = finishedRun["id"].ToString();
+            (SessionLifecycle.Deletion reservation, _) = SessionLifecycle.BeginDeletion(user, id);
+            if (reservation is null) continue;
+            using (reservation)
+            {
+                // Do not remove a run that restarted, gained children, or is in use by an interactive operation.
+                JObject current = ThreadStorageService.GetThread(user, id);
+                if (reservation.Descendants.Count != 0 || BackgroundTurnService.IsLive(user.UserID, id)
+                    || (current is not null && SessionStatuses.IsActive(current[SessionFields.Status]?.ToString()))) continue;
+                using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(user, id, null, out _,
+                    requireCodeExpectation: false, allowMissing: true);
+                if (lease is null) continue;
+                current = ThreadStorageService.GetThread(user, id);
+                if (current is not null && (current[SessionFields.Parent]?.ToString() != hostId
+                    || SessionStatuses.IsActive(current[SessionFields.Status]?.ToString()))) continue;
+                ToolApprovals.Pending.CancelScope(user.UserID, id);
+                ToolApprovals.Grants.Clear(user.UserID, id);
+                if (ThreadStorageService.DeleteThread(user, id)) remaining--;
+            }
         }
-        return true;
+        return remaining < keep;
     }
 
     /// <summary>Records that a due time did not start a run, and why.</summary>
