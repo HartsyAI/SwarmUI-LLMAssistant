@@ -156,9 +156,13 @@ public sealed class ScheduleCreateTool : ScheduleToolBase
         {
             using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
             if (scopeLease is null) return Task.FromResult(Failed("Workspace settings are changing. Try again."));
-            string token = chat.Value<string>("scopeToken");
-            string expected = WorkspaceScope.Compute(user, ScheduleWorkspaceScope.Descriptor(user, schedule));
-            if (!string.IsNullOrEmpty(token) && token == expected) schedule[ScheduleWorkspaceScope.Token] = token;
+            try
+            {
+                string token = chat.Value<string>("scopeToken");
+                string expected = WorkspaceScope.Compute(user, ScheduleWorkspaceScope.Descriptor(user, schedule));
+                if (!string.IsNullOrEmpty(token) && token == expected) schedule[ScheduleWorkspaceScope.Token] = token;
+            }
+            catch (Exception failure) when (ScheduleWorkspaceScope.IsUnavailable(failure)) { /* The draft remains unbound for user review. */ }
         }
         // The prompt is the model's: written with a document in reach, its runs may save to memory no more freely than this chat.
         if (ChatDocuments.ReachedByDocuments(user, chat))
