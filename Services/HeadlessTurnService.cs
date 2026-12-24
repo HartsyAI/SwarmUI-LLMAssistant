@@ -52,11 +52,14 @@ public static class HeadlessTurnService
         JObject thread = null;
         bool created = false;
         string model = null;
+        IDisposable workspaceLease = null;
         try
         {
             // The chat: the one named, or (for a real turn) a new one. A dry run with no chat is made against an empty one that is never saved.
             if (!string.IsNullOrEmpty(threadId))
             {
+                workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, threadId, request["expectedWorkspace"]?.Type == JTokenType.Null ? null : request["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+                if (workspaceLease is null) return Fail(scopeError, threadId);
                 thread = ThreadStorageService.GetThread(user, threadId);
                 if (thread is null)
                 {
@@ -95,6 +98,8 @@ public static class HeadlessTurnService
                     });
                     threadId = thread["id"].ToString();
                     created = true;
+                    workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, threadId, null, out string scopeError);
+                    if (workspaceLease is null) return Fail(scopeError, threadId);
                 }
             }
             // Never looser than what the chat itself was saved with: a script cannot turn a chat the user keeps in Plan into one that changes things.
@@ -122,6 +127,8 @@ public static class HeadlessTurnService
             {
                 return Fail("A reply is already being written for this chat. Wait for it to finish, or stop it first.", threadId);
             }
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, threadId);
+            if (executionLease is null) return Fail("This chat is already running an operation. Wait for it to finish or stop it first.", threadId);
             SessionManager.DeliverReports(user, threadId);
             JObject userMessage = new() { ["role"] = Roles.User, ["content"] = message };
             if (documents is not null)
@@ -140,6 +147,10 @@ public static class HeadlessTurnService
         {
             Logs.Warning($"[LLMAssistant] A headless turn failed: {ex.Message}");
             return Fail(ex.Message, threadId);
+        }
+        finally
+        {
+            workspaceLease?.Dispose();
         }
     }
 

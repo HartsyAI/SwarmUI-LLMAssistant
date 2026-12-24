@@ -147,6 +147,18 @@ public static class ToolEndpoints
         // result/asset associates with the active thread. Null for the Settings "Run Test" caller.
         string assistantId = rawInput["assistantId"]?.ToString();
         string threadId = rawInput["threadId"]?.ToString();
+        string scopeError = null;
+        using IDisposable workspaceLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBegin(session.User, threadId,
+            rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out scopeError, requireCodeExpectation: true);
+        if (!string.IsNullOrEmpty(threadId) && workspaceLease is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = scopeError };
+        }
+        using IDisposable executionLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, direct: true);
+        if (!string.IsNullOrEmpty(threadId) && executionLease is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "This chat is already running a reply. Wait for it to finish or stop it first." };
+        }
         JToken argToken = rawInput["arguments"] ?? rawInput["args"];
         JObject args;
         if (argToken is null or { Type: JTokenType.Null })

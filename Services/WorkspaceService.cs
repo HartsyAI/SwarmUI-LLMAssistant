@@ -172,6 +172,12 @@ public static class WorkspaceService
             error = "SwarmUI's data folder cannot be a workspace.";
             return null;
         }
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootChange();
+        if (lease is null)
+        {
+            error = "Wait for active chat operations to finish before changing shared folders.";
+            return null;
+        }
         lock (SettingsService.SettingsLock)
         {
             JObject layer = SettingsService.GetSettings();
@@ -190,10 +196,20 @@ public static class WorkspaceService
     }
 
     /// <summary>Stops allowing a folder. False when it was not allowed or the user may not change them.</summary>
-    public static bool DeleteRoot(string id, User user)
+    public static bool DeleteRoot(string id, User user) => DeleteRoot(id, user, out _);
+
+    /// <summary>Stops allowing a folder and reports why it could not be removed.</summary>
+    public static bool DeleteRoot(string id, User user, out string error)
     {
+        error = "Folder not found, or you may not manage allowed folders.";
         if (user is null || !user.HasPermission(WebAPI.LLMAssistantAPI.PermWorkspaceRoots))
         {
+            return false;
+        }
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootChange();
+        if (lease is null)
+        {
+            error = "Wait for active chat operations to finish before changing shared folders.";
             return false;
         }
         lock (SettingsService.SettingsLock)
@@ -207,6 +223,7 @@ public static class WorkspaceService
             SettingsService.ReplaceSharedSettings(layer);
             AuditLogService.RecordSharedWrite("delete", $"workspace-root:{id}", user);
         }
+        error = null;
         return true;
     }
 }

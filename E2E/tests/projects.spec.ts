@@ -16,7 +16,7 @@ async function makeCodeChat(page: Page, title: string, workspace: string) {
     let result = await api(page, 'LLMAssistantCreateThread', { assistantId: 'default', title, mode: 'code', rememberChat: false });
     expect(result.success, JSON.stringify(result)).toBe(true);
     let id = result.thread.id as string;
-    expect((await api(page, 'LLMAssistantSetThreadWorkspace', { threadId: id, workspaceId: workspace })).success).toBe(true);
+    expect((await api(page, 'LLMAssistantSetThreadWorkspace', { threadId: id, workspaceId: workspace, expectedWorkspace: 'user:default' })).success).toBe(true);
     return id;
 }
 
@@ -626,7 +626,7 @@ test('a code session stays nested under its parent project and inherits its work
     await enableSessionTools(llm);
     try {
         await setScenarios([{ match: 'project child', rounds: [{ text: 'Child finished.' }] }]);
-        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'session_start', threadId: parent, arguments: { title: 'Project child', prompt: 'project child', model: 'mock-model' } });
+        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'session_start', threadId: parent, expectedWorkspace: workspace, arguments: { title: 'Project child', prompt: 'project child', model: 'mock-model' } });
         expect(result.success, JSON.stringify(result)).toBe(true);
         expect(result.result.success, JSON.stringify(result)).toBe(true);
         let child = result.result.id;

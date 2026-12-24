@@ -790,6 +790,8 @@ public static class ChatEndpoints
             {
                 return RefuseUnsent("message is required.");
             }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            if (workspaceLease is null) return RefuseUnsent(scopeError);
             // Attached documents are named by id; what the message holds about them is built from the user's own stored files, never taken from the request.
             (JArray documents, string documentError) = ChatDocuments.Resolve(session.User, rawInput[ChatDocuments.Field], DocumentCaps.From(SettingsService.GetMergedSettings(session.User)));
             if (documentError is not null)
@@ -802,6 +804,8 @@ public static class ChatEndpoints
             {
                 await BackgroundTurnService.StopAsync(session.User, threadId);
             }
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return RefuseUnsent("This chat is already running an operation. Wait for it to finish or stop it first.");
             SessionManager.DeliverReports(session.User, threadId);
             // Append the user message to the thread BEFORE generation so it persists even if generation
             // fails or the client disconnects mid-stream. In the branch model this hangs off the current
@@ -864,11 +868,15 @@ public static class ChatEndpoints
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
             if (content is null) { return Refuse("content is required."); }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }
             if (MessageActions.Find(thread, messageId) is null) { return Refuse($"Message '{messageId}' not found in thread."); }
             // A session still working in the background is stopped first (what it had is saved), so it cannot append to the branch made here. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
             // Read again: stopping saved what the turn had.
             JObject original = MessageActions.Find(ThreadStorageService.GetThread(session.User, threadId), messageId);
             if (original is null) { return Refuse($"Message '{messageId}' not found in thread."); }
@@ -906,11 +914,15 @@ public static class ChatEndpoints
             string messageId = rawInput["messageId"]?.ToString();
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }
             if (!MessageActions.TryResolveReplyPoint(thread, messageId, out _, out string error)) { return Refuse(error); }
             // A session still working in the background is stopped first (what it had is saved), so its reply cannot land beside the new one. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
             // Read again: stopping saved what the turn had.
             if (!MessageActions.TryResolveReplyPoint(ThreadStorageService.GetThread(session.User, threadId), messageId, out string replyTo, out error)) { return Refuse(error); }
             // Move the active leaf to the turn being answered; the streamed reply appends as a new child of it.

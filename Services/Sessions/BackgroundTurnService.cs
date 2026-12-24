@@ -81,7 +81,7 @@ public static class BackgroundTurnService
     {
         lock (Gate)
         {
-            if (!Live.TryGetValue(Key(userId, threadId), out Entry entry))
+            if (!Live.TryGetValue(Key(userId, threadId), out Entry entry) || entry.StopRequested)
             {
                 return false;
             }
@@ -229,25 +229,58 @@ public static class BackgroundTurnService
                 }
                 if (batch.Count > 0)
                 {
-                    if (entry.Invocation is null)
+                    // Do not discard an inbox batch while a brief workspace update is committing.
+                    IDisposable workspaceLease = null;
+                    while (!entry.StopRequested && workspaceLease is null)
                     {
-                        foreach (string message in batch)
+                        workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, entry.ThreadId, null, out string scopeError);
+                        if (workspaceLease is null && scopeError != WorkspaceOperationCoordinator.ChangeInProgress)
                         {
-                            ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                            throw new InvalidOperationException(scopeError);
+                        }
+                        if (workspaceLease is null) await Task.Delay(25, Program.GlobalProgramCancel);
+                    }
+                    if (workspaceLease is null)
+                    {
+                        SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                        break;
+                    }
+                    using (workspaceLease)
+                    {
+                        IDisposable executionLease = null;
+                        while (!entry.StopRequested && executionLease is null)
+                        {
+                            executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, entry.ThreadId);
+                            if (executionLease is null) await Task.Delay(25, Program.GlobalProgramCancel);
+                        }
+                        if (executionLease is null)
+                        {
+                            SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                            break;
+                        }
+                        using (executionLease)
+                        {
+                            if (entry.Invocation is null)
+                            {
+                                foreach (string message in batch)
+                                {
+                                    ThreadStorageService.AppendMessage(user, entry.ThreadId, InboxMessage(message));
+                                }
+                            }
+                            SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
+                            (string status, string error) = await RunTurnAsync(entry);
+                            entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
+                            entry.Invocation = null;
+                            SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                         }
                     }
-                    SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Running);
-                    (string status, string error) = await RunTurnAsync(entry);
-                    entry.Invocation?.Finish(status == SessionStatuses.Idle ? "cancelled" : status, error);
-                    entry.Invocation = null;
-                    SessionManager.FinishTurn(user, entry.ThreadId, status, error);
                 }
                 lock (Gate)
                 {
                     // Nothing came in while the turn ended: this is the last look, and leaving the table is in the same step, so a message cannot slip in between.
                     if (entry.Inbox.IsEmpty || entry.StopRequested)
                     {
-                        Live.Remove(Key(entry.UserId, entry.ThreadId));
+                        entry.StopRequested = true;
                         break;
                     }
                 }
@@ -255,24 +288,31 @@ public static class BackgroundTurnService
         }
         catch (Exception ex)
         {
+            lock (Gate) { entry.StopRequested = true; }
             Logs.Error($"[LLMAssistant] Session {entry.ThreadId} stopped on an error: {ex.Message}");
             entry.Invocation?.Finish("failed", ex.Message);
             entry.Invocation = null;
             SessionManager.FinishTurn(user, entry.ThreadId, SessionStatuses.Failed, ex.Message);
-            lock (Gate)
-            {
-                Live.Remove(Key(entry.UserId, entry.ThreadId));
-            }
         }
         finally
         {
-            // A Stop can drain the initial inbox between launch and the first dequeue.
-            if (entry.Invocation is not null)
+            try
             {
-                entry.Invocation.Finish("cancelled", "Stopped before the first action.");
-                SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                // A Stop can drain the initial inbox between launch and the first dequeue.
+                if (entry.Invocation is not null)
+                {
+                    entry.Invocation.Finish("cancelled", "Stopped before the first action.");
+                    SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                }
             }
-            Pump(entry.UserId);
+            finally
+            {
+                lock (Gate)
+                {
+                    Live.Remove(Key(entry.UserId, entry.ThreadId));
+                }
+                Pump(entry.UserId);
+            }
         }
     }
 

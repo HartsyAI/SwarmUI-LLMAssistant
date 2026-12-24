@@ -795,7 +795,7 @@ class LLMACodeMode {
             if (this.project && !project) throw new Error(translate('This project is unavailable.'));
             let result = project
                 ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default' })
-                : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id });
+                : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default' });
             if (!result?.success) {
                 failure = result?.error || translate('Workspace assignment failed');
             }
@@ -962,7 +962,7 @@ class LLMACodeMode {
         }
         let reply = null;
         try {
-            reply = await llmaRequest('LLMAssistantListWorkspaceChanges', { threadId: threadId, source: this.changeSource });
+            reply = await llmaRequest('LLMAssistantListWorkspaceChanges', { threadId: threadId, source: this.changeSource, expectedWorkspace: this.workspaceId || 'user:default' });
         }
         catch (ex) {
             reply = null;
@@ -1079,7 +1079,7 @@ class LLMACodeMode {
         let version = this.changeVersion;
         let holder = row.querySelector('.llma-change-diff');
         if (!this.diffs.has(path)) {
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantGetWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, source: this.changeSource }), translate('Could not load the change'));
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantGetWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, source: this.changeSource, expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not load the change'));
             if (version != this.changeVersion || !holder?.isConnected) {
                 return;
             }
@@ -1128,11 +1128,13 @@ class LLMACodeMode {
     /** Puts one file (or, with an empty path, every changed file) back as it was. A file changed since the assistant wrote it asks before it is overwritten. */
     async revert(path) {
         let version = this.scopeVersion;
+        let threadId = LLMAState.activeThreadId;
+        let expectedWorkspace = this.workspaceId || 'user:default';
         let what = path == '' ? translate('Put every changed file back as it was before the assistant changed it?') : translate('Put {0} back as it was before the assistant changed it?').replace('{0}', path);
         if (!confirm(what)) {
             return;
         }
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path }), translate('Could not revert'));
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId, path: path, expectedWorkspace }), translate('Could not revert'));
         if (!reply || version != this.scopeVersion) {
             return;
         }
@@ -1143,7 +1145,7 @@ class LLMACodeMode {
         if (reply && reply.conflicts?.length > 0) {
             let list = reply.conflicts.join(', ');
             if (confirm(translate('{0} changed since the assistant last wrote it. Reverting would undo that too. Revert anyway?').replace('{0}', list))) {
-                await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId: LLMAState.activeThreadId, path: path, force: true }), translate('Could not revert'));
+                await llmaUserAction(() => llmaRequest('LLMAssistantRevertWorkspaceChange', { threadId, path: path, force: true, expectedWorkspace }), translate('Could not revert'));
             }
         }
         if (version != this.scopeVersion) {
@@ -1497,7 +1499,7 @@ class LLMACodeMode {
             event.preventDefault();
             let search = filter.value.trim();
             let version = ++this.treeVersion;
-            let result = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, search }), translate('Could not search the workspace'));
+            let result = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, search, expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not search the workspace'));
             if (result && version == this.treeVersion && filter.isConnected && filter.value.trim() == search) {
                 this.searchResults = result;
                 this.drawTree();
@@ -1530,7 +1532,7 @@ class LLMACodeMode {
 
     /** Writes starter agent instructions into the chat's workspace, then shows the tree again. */
     async addInstructions() {
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantAddWorkspaceInstructions', { threadId: LLMAState.activeThreadId, template: 'swarmui' }), translate('Could not add the instructions'));
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantAddWorkspaceInstructions', { threadId: LLMAState.activeThreadId, template: 'swarmui', expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not add the instructions'));
         if (!reply) {
             return;
         }
@@ -1548,7 +1550,7 @@ class LLMACodeMode {
             return this.listings.get(path);
         }
         let version = this.scopeVersion;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, path: path }), translate('Could not list the folder'));
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantListWorkspaceFiles', { threadId: LLMAState.activeThreadId, path: path, expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not list the folder'));
         if (!reply || version != this.scopeVersion) {
             return null;
         }
@@ -1641,7 +1643,7 @@ class LLMACodeMode {
     /** Reads a range of a file into the viewer. */
     async openFile(path, offset) {
         let version = ++this.readVersion;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: path, offset: offset, limit: 2000 }), translate('Could not read the file'));
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: path, offset: offset, limit: 2000, expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not read the file'));
         if (!reply || version != this.readVersion) {
             return;
         }
@@ -1749,7 +1751,7 @@ class LLMACodeMode {
     async togglePreview() {
         if (!this.previewing) {
             // The preview wants the whole file, not just the lines the viewer happened to load.
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: this.viewing.path, offset: 1, limit: 5000 }), translate('Could not read the file'));
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantReadWorkspaceFile', { threadId: LLMAState.activeThreadId, path: this.viewing.path, offset: 1, limit: 5000, expectedWorkspace: this.workspaceId || 'user:default' }), translate('Could not read the file'));
             if (reply?.success) {
                 this.viewing = reply;
             }
