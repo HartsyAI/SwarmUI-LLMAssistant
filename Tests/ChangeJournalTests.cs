@@ -62,6 +62,139 @@ public sealed class ChangeJournalTests : IDisposable
 
     private List<ChangeJournalService.FileChange> Changes(bool withDiff = false) => ChangeJournalService.List(_journalFolder, _workspace, withDiff);
 
+    [Fact]
+    public void FileMutationLocksUseTheSameStripeForCaseVariantsOnEveryHost()
+    {
+        // macOS often uses a case-insensitive filesystem even though its OS is not Windows.
+        // A collision between distinct paths on a case-sensitive disk is safe and only serializes writes.
+        for (int i = 0; i < 32; i++)
+        {
+            Assert.Same(FileMutationLocks.ForPath(Full($"case-{i}.txt")), FileMutationLocks.ForPath(Full($"CASE-{i}.TXT")));
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentChatsEditTheSameFileWithoutLosingEitherChange()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"edit-{i}.txt";
+            Put(name, "first second");
+            ChangeRecorder other = new(Path.Combine(_base, "other-" + i), _workspace);
+            Task<JObject> a = Task.Run(() => CodeEditTool.Run(_workspace, Args(("path", name), ("oldText", "first"), ("newText", "FIRST")), CancellationToken.None, _recorder));
+            Task<JObject> b = Task.Run(() => CodeEditTool.Run(_workspace, Args(("path", name), ("oldText", "second"), ("newText", "SECOND")), CancellationToken.None, other));
+            JObject[] result = await Task.WhenAll(a, b);
+            Assert.All(result, item => Assert.True(item.Value<bool>("success"), item.ToString()));
+            Assert.Equal("FIRST SECOND", File.ReadAllText(Full(name)));
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentChatsCannotBothCreateTheSameFileWithoutOverwrite()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"create-{i}.txt";
+            ChangeRecorder other = new(Path.Combine(_base, "other-create-" + i), _workspace);
+            Task<JObject> a = Task.Run(() => CodeWriteTool.Run(_workspace, Args(("path", name), ("content", "a")), CancellationToken.None, _recorder));
+            Task<JObject> b = Task.Run(() => CodeWriteTool.Run(_workspace, Args(("path", name), ("content", "b")), CancellationToken.None, other));
+            JObject[] result = await Task.WhenAll(a, b);
+            Assert.Single(result.Where(item => item.Value<bool>("success")));
+        }
+    }
+
+    [Fact]
+    public void CanonicalPathAliasesShareTheSameMutationLock()
+    {
+        Assert.Same(FileMutationLocks.ForPath(Full("x.txt")), FileMutationLocks.ForPath(Path.Combine(_workspace.Root, ".", "x.txt")));
+    }
+
+    [Fact]
+    public async Task CancelledWaitingEditDoesNotWrite()
+    {
+        Put("waiting.txt", "original");
+        using ManualResetEventSlim held = new(false);
+        using ManualResetEventSlim release = new(false);
+        using ManualResetEventSlim started = new(false);
+        Task holder = Task.Run(() =>
+        {
+            using (FileMutationLocks.Acquire(Full("waiting.txt"), CancellationToken.None))
+            {
+                held.Set();
+                release.Wait();
+            }
+        });
+        Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+        using CancellationTokenSource cancel = new();
+        Task<JObject> edit = Task.Run(() => { started.Set(); return CodeEditTool.Run(_workspace, Args(("path", "waiting.txt"), ("oldText", "original"), ("newText", "changed")), cancel.Token, _recorder); });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+        cancel.Cancel();
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await edit);
+        }
+        finally
+        {
+            release.Set();
+            await holder;
+        }
+        Assert.Equal("original", File.ReadAllText(Full("waiting.txt")));
+    }
+
+    [Fact]
+    public async Task ConcurrentRevertCannotEraseAnotherChatsSuccessfulEdit()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"revert-race-{i}.txt";
+            Put(name, "original");
+            Assert.True((await Write(name, "assistant", true)).Value<bool>("success"));
+            Workspace alias = new("user:other", "other", _workspace.Root, true);
+            ChangeRecorder other = new(Path.Combine(_base, "other-revert-" + i), alias);
+            Task<JObject> edit = Task.Run(() => CodeEditTool.Run(alias, Args(("path", name), ("oldText", "assistant"), ("newText", "other chat")), CancellationToken.None, other));
+            Task<ChangeJournalService.RevertResult> revert = Task.Run(() => ChangeJournalService.Revert(_journalFolder, _workspace, name, false));
+            await Task.WhenAll(edit, revert);
+            if ((await edit).Value<bool>("success"))
+            {
+                Assert.Equal("other chat", File.ReadAllText(Full(name)));
+                Assert.Contains(name, (await revert).Conflicts);
+            }
+            else
+            {
+                Assert.Equal("original", File.ReadAllText(Full(name)));
+                Assert.Contains(name, (await revert).Reverted);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CancelledRevertLockWaitReleasesAllAcquiredStripes()
+    {
+        string[] paths = Enumerable.Range(0, 5000).Select(i => Full($"stripe-{i}.txt")).ToArray();
+        StringComparer comparer = StringComparer.OrdinalIgnoreCase;
+        int Stripe(string path) => (int)((uint)comparer.GetHashCode(PathSandbox.RealPath(Path.GetFullPath(path))) % 128);
+        string early = paths.First(p => Stripe(p) == 0);
+        string busy = paths.First(p => Stripe(p) == 127);
+        using CancellationTokenSource cancel = new();
+        IDisposable held = FileMutationLocks.Acquire(busy, CancellationToken.None);
+        Task waiter = Task.Run(() => { using IDisposable all = FileMutationLocks.AcquireAll(cancel.Token); });
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                SemaphoreSlim stripe = FileMutationLocks.ForPath(early);
+                if (!stripe.Wait(0)) return true;
+                stripe.Release();
+                return false;
+            }, TimeSpan.FromSeconds(5)), "Waiter did not acquire the first stripe.");
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiter);
+        }
+        finally { cancel.Cancel(); held.Dispose(); }
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        using IDisposable acquired = FileMutationLocks.AcquireAll(timeout.Token);
+    }
+
     // ---- the diff -----------------------------------------------------------------------------------------
 
     [Fact]
@@ -167,12 +300,15 @@ public sealed class ChangeJournalTests : IDisposable
     [InlineData("\"text\"")]
     [InlineData("{}")]
     [InlineData("{\"path\":7}")]
-    public void AJournalOfAnotherShapeIsStartedAgainNotAnError(string entry)
+    public void AJournalOfAnotherShapeIsLeftUntouched(string entry)
     {
         Directory.CreateDirectory(_journalFolder);
-        File.WriteAllText(Path.Combine(_journalFolder, "journal.json"), $"{{\"workspace\":\"{_workspace.Id}\",\"total\":0,\"files\":{{\"x\":{entry}}}}}");
+        string path = Path.Combine(_journalFolder, "journal.json");
+        string raw = $"{{\"workspace\":\"{_workspace.Id}\",\"total\":0,\"files\":{{\"x\":{entry}}}}}";
+        File.WriteAllText(path, raw);
         Assert.Empty(Changes(withDiff: true));
         Assert.Empty(ChangeJournalService.Revert(_journalFolder, _workspace, onlyPath: null, force: true).Reverted);
+        Assert.Equal(raw, File.ReadAllText(path));
     }
 
     // ---- the journal --------------------------------------------------------------------------------------
@@ -319,13 +455,185 @@ public sealed class ChangeJournalTests : IDisposable
     }
 
     [Fact]
-    public async Task AJournalForAnotherWorkspaceIsDiscarded()
+    public async Task AJournalForAnotherWorkspaceIsPreserved()
     {
         await Write("a.txt", "x\n");
         Workspace other = new("user:other", "other", Path.Combine(_base, "other"), true);
         Directory.CreateDirectory(other.Root);
 
         Assert.Empty(ChangeJournalService.List(_journalFolder, other));
+        Assert.True(File.Exists(Path.Combine(_journalFolder, "journal.json")));
+        Assert.Single(Changes());
+    }
+
+    [Fact]
+    public async Task TwoWorkspacesKeepIndependentBaselinesForTheSameRelativePath()
+    {
+        Workspace first = _workspace;
+        Workspace second = new("user:second", "second", Path.Combine(_base, "second"), true);
+        Directory.CreateDirectory(second.Root);
+        string firstFile = Path.Combine(first.Root, "same.txt"), secondFile = Path.Combine(second.Root, "same.txt");
+        File.WriteAllText(firstFile, "first before\n");
+        File.WriteAllText(secondFile, "second before\n");
+        string firstJournal = ChangeJournalService.WorkspaceFolder(_journalFolder, first);
+        string secondJournal = ChangeJournalService.WorkspaceFolder(_journalFolder, second);
+        Assert.NotEqual(firstJournal, secondJournal);
+        Assert.True((await CodeWriteTool.Run(first, Args(("path", "same.txt"), ("content", "first after\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(firstJournal, first))).Value<bool>("success"));
+        Assert.True((await CodeWriteTool.Run(second, Args(("path", "same.txt"), ("content", "second after\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(secondJournal, second))).Value<bool>("success"));
+        Assert.Single(ChangeJournalService.List(firstJournal, first));
+        Assert.Single(ChangeJournalService.List(secondJournal, second));
+        Assert.Equal(["same.txt"], ChangeJournalService.Revert(firstJournal, first, null, false).Reverted);
+        Assert.Equal("first before\n", File.ReadAllText(firstFile));
+        Assert.Equal("second after\n", File.ReadAllText(secondFile));
+        Assert.Single(ChangeJournalService.List(secondJournal, second));
+        Assert.Equal(["same.txt"], ChangeJournalService.Revert(secondJournal, second, null, false).Reverted);
+        Assert.Equal("second before\n", File.ReadAllText(secondFile));
+    }
+
+    [Fact]
+    public async Task LegacyJournalIsPreservedButCannotRestoreIntoAnUnverifiedWorkspace()
+    {
+        Put("a.txt", "before\n");
+        Assert.True((await Write("a.txt", "after\n", overwrite: true)).Value<bool>("success"));
+        // Simulate an older release which did not store a root identity.
+        string legacy = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(legacy));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(legacy, old.ToString());
+        string original = File.ReadAllText(legacy);
+        Workspace second = new("user:second", "second", Path.Combine(_base, "second"), true);
+        Directory.CreateDirectory(second.Root);
+        Assert.Equal(_journalFolder, ChangeJournalService.WorkspaceFolder(_journalFolder, _workspace));
+        string other = ChangeJournalService.WorkspaceFolder(_journalFolder, second);
+        Assert.NotEqual(_journalFolder, other);
+        Assert.True((await CodeWriteTool.Run(second, Args(("path", "x.txt"), ("content", "x")), CancellationToken.None, new ChangeRecorder(other, second))).Value<bool>("success"));
+        Assert.Equal(original, File.ReadAllText(legacy));
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, _workspace));
+        Assert.Empty(Changes());
+        ChangeJournalService.RevertResult result = ChangeJournalService.Revert(_journalFolder, _workspace, null, true);
+        Assert.Empty(result.Reverted);
+        Assert.Single(result.Failed);
+        Assert.Equal("after\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllText(legacy));
+        Assert.Single(ChangeJournalService.List(other, second));
+    }
+
+    [Fact]
+    public async Task ExplicitLegacyRecoveryPreservesOriginalBytesAndDoesNotRestoreFiles()
+    {
+        Put("a.txt", "before\n");
+        Assert.True((await Write("a.txt", "after\n", overwrite: true)).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(path, old.ToString());
+        byte[] original = File.ReadAllBytes(path);
+        string[] baselineNames = Directory.GetFiles(_journalFolder, "*.bin");
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, _workspace, "scope-a");
+        Assert.Equal(_workspace.Root, candidate.Value<string>("workspacePath"));
+        Assert.Equal("a.txt", candidate["paths"][0].ToString());
+        string token = candidate.Value<string>("candidate");
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope-b", token));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope-a", token));
+        Assert.Equal("after\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.All(baselineNames, name => Assert.True(File.Exists(name)));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, _workspace));
+        Assert.Single(Changes());
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, _workspace, null, false).Reverted);
+        Assert.Equal("before\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+    }
+
+    [Fact]
+    public async Task RecoveryRejectsChangedJournalOrDifferentRootBeforeWriting()
+    {
+        Put("a.txt", "before");
+        Assert.True((await Write("a.txt", "after", overwrite: true)).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(path, old.ToString());
+        string token = ChangeJournalService.InspectLegacy(_journalFolder, _workspace, "scope").Value<string>("candidate");
+        Workspace other = new(_workspace.Id, "other", Path.Combine(_base, "other"), true);
+        Directory.CreateDirectory(other.Root);
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, other, "scope", token));
+        File.AppendAllText(path, " ");
+        string changed = File.ReadAllText(path);
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope", token));
+        Assert.Equal(changed, File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"));
+        Assert.Equal("after", File.ReadAllText(Full("a.txt")));
+    }
+
+    [Fact]
+    public async Task ReusingAWorkspaceIdForAnotherRootDoesNotApplyItsBaseline()
+    {
+        string folder = ChangeJournalService.WorkspaceFolder(_journalFolder, _workspace);
+        Put("a.txt", "original\n");
+        Assert.True((await CodeWriteTool.Run(_workspace, Args(("path", "a.txt"), ("content", "changed\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(folder, _workspace))).Value<bool>("success"));
+        Workspace moved = new(_workspace.Id, "moved", Path.Combine(_base, "moved"), true);
+        Directory.CreateDirectory(moved.Root);
+        string target = Path.Combine(moved.Root, "a.txt");
+        File.WriteAllText(target, "other project\n");
+        Assert.Empty(ChangeJournalService.Revert(folder, moved, null, true).Reverted);
+        Assert.Equal("other project\n", File.ReadAllText(target));
+        Assert.Single(ChangeJournalService.List(folder, _workspace));
+    }
+
+    [Fact]
+    public async Task RecreatedSharedRootAtSamePathCannotUsePreviousIncarnationsJournal()
+    {
+        Workspace original = new("root:repo", "repo", _workspace.Root, false, "generation-one");
+        Workspace replacement = new("root:repo", "repo", _workspace.Root, false, "generation-two");
+        Put("same.txt", "old baseline\n");
+        Assert.True((await CodeWriteTool.Run(original, Args(("path", "same.txt"), ("content", "old change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, original))).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        byte[] bytes = File.ReadAllBytes(path);
+        File.WriteAllText(Full("same.txt"), "replacement checkout\n");
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, replacement, null, true).Reverted);
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, replacement, "current-scope");
+        Assert.Equal("startFresh", candidate.Value<string>("action"));
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, replacement, "current-scope", candidate.Value<string>("candidate")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.List(_journalFolder, replacement));
+        Assert.Empty(ChangeJournalService.Revert(_journalFolder, replacement, null, true).Reverted);
+        Assert.True((await CodeWriteTool.Run(replacement, Args(("path", "same.txt"), ("content", "new change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, replacement))).Value<bool>("success"));
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, replacement, null, false).Reverted);
+        Assert.Equal("replacement checkout\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+    }
+
+    [Fact]
+    public async Task PathOnlySharedRootJournalRequiresExplicitRecoveryAndKeepsExactBackup()
+    {
+        Workspace root = new("root:repo", "repo", _workspace.Root, false, "generation-one");
+        Put("same.txt", "baseline\n");
+        Assert.True((await CodeWriteTool.Run(root, Args(("path", "same.txt"), ("content", "change\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(_journalFolder, root))).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceIncarnation");
+        File.WriteAllText(path, old.ToString());
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.NotNull(ChangeJournalService.Availability(_journalFolder, root));
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, root, "scope-a");
+        Assert.NotNull(candidate);
+        Workspace replacement = root with { Incarnation = "generation-two" };
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, replacement, "scope-a", candidate.Value<string>("candidate")));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, root, "scope-a", candidate.Value<string>("candidate")));
+        Assert.Equal("change\n", File.ReadAllText(Full("same.txt")));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.Equal("generation-one", JObject.Parse(File.ReadAllText(path)).Value<string>("workspaceIncarnation"));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, root));
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, root, null, false).Reverted);
+        Assert.Equal("baseline\n", File.ReadAllText(Full("same.txt")));
     }
 
     [Fact]

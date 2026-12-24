@@ -76,16 +76,15 @@
     <Warning Text="Building against the LOCAL HartsyInference engine (Directory.Build.props). Release builds must use the published NuGet package: dotnet build -p:UseLocalHartsy=false" />
   </Target>
 
-  <!-- Compile against the packages the SwarmUI host already loads, without copying their runtime DLLs.
-       Keep in sync with SwarmUI.deps.props. -->
+  <!-- Use SwarmUI's versions of shared libraries without restoring its unrelated inference packages.
+       Scope the filter to the host import so extension and SDK dependencies pass through unchanged. -->
+  <PropertyGroup>
+    <SharedHostPackages>FreneticLLC.FreneticUtilities;Hardware.Info;LiteDB;Newtonsoft.Json;Magick.NET-Q16-AnyCPU</SharedHostPackages>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Update="FreneticLLC.FreneticUtilities" ExcludeAssets="runtime" />
-    <PackageReference Update="Hardware.Info" ExcludeAssets="runtime" />
-    <PackageReference Update="LiteDB" ExcludeAssets="runtime" />
-    <PackageReference Update="LLamaSharp" ExcludeAssets="runtime" />
-    <PackageReference Update="LLamaSharp.Backend.Cpu" ExcludeAssets="runtime" />
-    <PackageReference Update="LLamaSharp.Backend.Cuda12" ExcludeAssets="runtime" />
-    <PackageReference Update="Newtonsoft.Json" ExcludeAssets="runtime" />
-    <PackageReference Update="Magick.NET-Q16-AnyCPU" ExcludeAssets="runtime" />
+    <_UnusedHostPackages Include="@(PackageReference->WithMetadataValue('DefiningProjectName', 'SwarmUI.deps'))"
+                         Exclude="$(SharedHostPackages);z440.atl.core" />
+    <PackageReference Remove="@(_UnusedHostPackages)" />
+    <PackageReference Update="$(SharedHostPackages)" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>

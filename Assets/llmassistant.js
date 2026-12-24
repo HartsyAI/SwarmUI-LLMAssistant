@@ -1231,7 +1231,7 @@ function llmaRenderWelcomeSkeleton() {
 // Renders the welcome banner that sits between the personalized hero and the assistant grid.
 // Three states, in priority order:
 //   1. Hard load failure on any of (assistants, models, tools) -> red banner + Retry
-//   2. No backends running (models call succeeded but list is empty) -> amber banner + link to Server > Backends
+//   2. Empty model list -> setup guidance for Server > Backends
 //   3. All clean -> banner hidden
 // Re-runs the loads on Retry and re-renders. The "Open Server > Backends" link defers to whatever
 // host hooks the user has wired up via `llma-open-backends-href` on the banner (override target).
@@ -1255,7 +1255,7 @@ function llmaRenderWelcomeBanner() {
         banner.className = 'llma-welcome-banner info';
         banner.innerHTML = `
             <span class="llma-banner-icon" aria-hidden="true">💡</span>
-            <span class="llma-banner-text">${translate('No LLM backends are running. Add one in <strong>Server &rsaquo; Backends</strong> to start chatting.')}</span>
+            <span class="llma-banner-text">${translate('No chat models found. Check <strong>LLM: Local</strong> or <strong>LLM: Remote</strong> under <strong>Server &rsaquo; Backends</strong> with Show Advanced off.')}</span>
             <button class="basic-button llma-banner-retry" type="button">${translate('Retry')}</button>`;
         banner.style.display = '';
         banner.querySelector('.llma-banner-retry')?.addEventListener('click', llmaRetryWelcomeLoads);
@@ -1284,7 +1284,7 @@ async function llmaRetryWelcomeLoads() {
     if (stillError) {
         llmaShowToast('Still failing — check that the server is running.', 'error');
     } else if (LLMAState.noBackendsRunning) {
-        llmaShowToast('No backends found. Add one in Server > Backends.', 'info');
+        llmaShowToast('No chat models found. Check LLM: Local or LLM: Remote in Server > Backends.', 'info');
     } else {
         llmaShowToast('Reloaded.', 'info');
     }

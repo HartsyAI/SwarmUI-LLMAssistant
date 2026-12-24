@@ -188,8 +188,10 @@ class LLMAOnboarding {
         }
         html += '</ul>';
         if (!report.canChat) {
-            html += `<div class="alert alert-warning py-2" id="llma-onboarding-nobackend">${translate('Chatting needs an LLM backend with a model. Any backend Swarm offers will do.')} `
-                + (report.setup.canAdd ? '' : translate('Ask an administrator to set one up.'))
+            let advice = report.setup.canAdd
+                ? translate('For local files, choose LLM: Local (HartsyInference GGUF). For a server, choose LLM: Remote (OpenAI-Compatible). Both appear with Show Advanced off.')
+                : translate('Ask an administrator to set up an LLM Assistant backend with a model.');
+            html += `<div class="alert alert-warning py-2" id="llma-onboarding-nobackend">${escapeHtml(advice)}`
                 + (report.setup.canView ? `<div class="mt-2"><button type="button" class="basic-button" id="llma-onboarding-backends">${translate('Open Server > Backends')}</button></div>` : '')
                 + '</div>';
         }

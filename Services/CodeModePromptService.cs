@@ -336,6 +336,19 @@ public static class CodeModePromptService
         bool hasInstructions = workspace is not null && ProjectInstructionsService.HasAny(workspace);
         HashSet<string> offered = OfferedCanonicalTools(enabledTools);
         string preamble = BuildPreamble(codeSettings, UseCompact(window), workspace?.Label, showPath ? workspace?.Root : null, hasInstructions, OsName, ShellName, offered);
+        if (thread["projectId"]?.Type == JTokenType.String)
+        {
+            (JObject project, string error) = ProjectStore.Get(user, thread.Value<string>("projectId"));
+            if (error is null && project.Value<long>("revision") == thread.Value<long?>("projectRevision"))
+            {
+                string members = string.Join(", ", ((JArray)project["members"]).OfType<JObject>().Select(m => $"{m.Value<string>("alias")}: {m.Value<string>("workspaceId")}"));
+                preamble += "\nProject workspace IDs: " + members + ". For multiple workspaces, pass the exact workspaceId to every file, command, check, map and git tool; paths are relative to that workspace.";
+            }
+            else
+            {
+                preamble += "\nThe project has changed or is unavailable. Ask the user to refresh the project binding before using code tools.";
+            }
+        }
         return string.IsNullOrEmpty(systemPrompt) ? preamble : $"{systemPrompt}\n\n{preamble}";
     }
 

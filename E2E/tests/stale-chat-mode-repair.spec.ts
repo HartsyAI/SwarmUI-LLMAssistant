@@ -1,0 +1,33 @@
+import { test, expect, api, reopen } from './fixtures';
+
+test('stale Chat scope requires its saved token before Code repair and explicit detach', async ({ llm }) => {
+    const workspace = (await api(llm, 'LLMAssistantCreateWorkspace', { name: `chat-repair-${Date.now().toString(36)}` })).id;
+    const project = (await api(llm, 'LLMAssistantChangeProject', { command: { action: 'create', name: 'Retired Chat project', members: [{ alias: 'main', workspaceId: workspace }] } })).project;
+    const made = await api(llm, 'LLMAssistantCreateThread', { mode: 'code', title: 'Retired project Chat', projectId: project.id, expectedProjectRevision: project.revision, workspaceId: workspace });
+    expect(made.success, JSON.stringify(made)).toBe(true);
+    const id = made.thread.id, scope = made.thread.scopeToken;
+    expect((await api(llm, 'LLMAssistantSetThreadMode', { threadId: id, mode: 'chat', expectedMode: 'code', expectedWorkspace: workspace, expectedScope: scope })).success).toBe(true);
+    const binding = await api(llm, 'LLMAssistantBindChatCodeScope', { threadId: id, expectedWorkspace: workspace, expectedScope: '', expectedCandidateScope: scope });
+    expect(binding.success, JSON.stringify(binding)).toBe(true);
+    expect((await api(llm, 'LLMAssistantChangeProject', { command: { action: 'delete', projectId: project.id, expectedRevision: project.revision } })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantSetThreadMode', { threadId: id, mode: 'code', expectedMode: 'chat', expectedWorkspace: workspace })).success).toBe(false);
+    expect((await api(llm, 'LLMAssistantSetThreadMode', { threadId: id, mode: 'code', expectedMode: 'chat', expectedWorkspace: workspace, expectedScope: 'wrong' })).success).toBe(false);
+    const changed = await api(llm, 'LLMAssistantSetThreadMode', { threadId: id, mode: 'code', expectedMode: 'chat', expectedWorkspace: workspace, expectedScope: scope });
+    expect(changed.success, JSON.stringify(changed)).toBe(true);
+    const before = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+    expect(before.scopeToken).toBeFalsy();
+    expect(before.detachSourceCandidate).toBeTruthy();
+    await reopen(llm);
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await llm.locator(`.llma-thread-item[data-id="${id}"] .llma-thread-name`).click();
+    await llm.locator('.llma-detach-project').click();
+    const dialog = llm.locator('.llma-detach-project-dialog');
+    await dialog.locator('[name=workspace]').selectOption('user:default');
+    llm.once('dialog', modal => modal.accept());
+    await dialog.getByRole('button', { name: 'Review and detach' }).click();
+    await expect(dialog).toHaveCount(0);
+    const repaired = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+    expect(repaired.projectId).toBeFalsy();
+    expect(repaired.scopeToken).toBeTruthy();
+    expect(repaired.messages).toEqual(before.messages);
+});

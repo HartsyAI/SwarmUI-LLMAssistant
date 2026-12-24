@@ -105,7 +105,7 @@ test('a session that finished is told to its chat as a saved session update, bef
         await waitStatus(llm, child, 'done');
 
         await reopen(llm);
-        await llm.locator('#llma-thread-list .llma-thread-item[data-depth="0"]').click();
+        await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
         await clearRequests();
         await send(llm, 'what did it find');
         await expect(lastAssistant(llm)).toContainText('It found 42.');
@@ -219,6 +219,10 @@ test('a parent with sessions cannot be moved into a different mode', async ({ ll
     await expect(llm.locator('.llma-mode-dialog')).toHaveCount(0);
     expect((await thread(llm, parent)).mode).toBe('chat');
     expect((await thread(llm, child)).mode).toBe('chat');
+    let refused = await api(llm, 'LLMAssistantSetThreadMode', { threadId: parent, mode: 'code', expectedMode: 'chat', expectedWorkspace: 'user:default' });
+    expect(refused.success).toBe(false);
+    expect(refused.error).toMatch(/sessions/i);
+    expect((await thread(llm, parent)).mode).toBe('chat');
 });
 
 test('denying a session\'s call, and an unanswered call, both refuse it and let the session finish', async ({ llm }) => {
@@ -272,8 +276,16 @@ test('sessions can nest only as deep as the limit, and a chat has a bound on how
     let parent = await newChat(llm);
     await setScenarios([{ regex: '.*', rounds: [{ text: 'ok', delayMs: 4000 }] }]);
     let child = await start(llm, parent, 'Child', 'depth-task');
+    // Direct tools serialize with the child's background turn. Wait before probing its depth limit.
+    await waitStatus(llm, child, 'done');
     // The default allows one level: a session cannot start sessions.
-    let deeper = await run(llm, child, 'session_start', { title: 'Grandchild', prompt: 'x', model: 'mock-model' });
+    let deeper: any;
+    await expect.poll(async () => {
+        let response = await api(llm, 'LLMAssistantExecuteTool', { threadId: child, toolId: 'session_start', arguments: { title: 'Grandchild', prompt: 'x', model: 'mock-model' } });
+        if (response.success) { deeper = response.result; return true; }
+        expect(response.error).toContain('already running a reply');
+        return false;
+    }).toBe(true);
     expect(deeper.success).toBe(false);
     expect(deeper.error).toContain('only 1 deep');
     expect((await sessionsOf(llm, child)).length).toBe(0);
@@ -426,7 +438,7 @@ test('opening a session shows who started it, and the user can talk to it', asyn
     await expect.poll(async () => (await thread(llm, child)).lastReport).toBe('Followed up.');
     expect((await thread(llm, child)).sessionStatus).toBe('done');
     // A chat that is not a session has no banner.
-    await llm.locator('#llma-thread-list .llma-thread-item[data-depth="0"]').click();
+    await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
     await expect(llm.locator('#llma-session-banner')).toHaveCount(0);
 });
 

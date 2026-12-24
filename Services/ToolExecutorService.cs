@@ -1,3 +1,4 @@
+using System.IO;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using Hartsy.Extensions.LLMAssistant.Services.Hooks;
@@ -67,13 +68,14 @@ public static class ToolExecutorService
 
     /// <summary>The permission a handler needs to run, or null when it needs none beyond being enabled. The same table <see cref="ExecuteTool"/> checks, so a report about who may run what
     /// cannot disagree with what actually happens.</summary>
-    public static PermInfo RequiredPermission(string handlerId) => handlerId is not null && HandlerPermissions.TryGetValue(handlerId, out PermInfo permission) ? permission : null;
+    public static PermInfo RequiredPermission(string handlerId) => ToolRegistryService.GetHandler(handlerId) is Tools.BuiltIn.CodeToolBase ? LLMAssistantAPI.PermCodeMode
+        : handlerId is not null && HandlerPermissions.TryGetValue(handlerId, out PermInfo permission) ? permission : null;
 
     /// <summary>Executes a tool by ID with the given arguments and request context. <paramref name="gate"/> is the turn's approval gate
     /// (null for a call the user made themselves, which is never gated), <paramref name="callId"/> is the model's id for the call and
     /// <paramref name="hooks"/> is the turn's hooks (null for a call the user made themselves, which hooks never touch).</summary>
     public static async Task<JObject> ExecuteTool(string toolId, JObject args, Session session, string assistantId = null, string threadId = null, string modelId = null, CancellationToken ct = default,
-        ToolApprovalGate gate = null, string callId = null, ToolHookRunner hooks = null, Action<string, string> output = null)
+        ToolApprovalGate gate = null, string callId = null, ToolHookRunner hooks = null, Action<string, string> output = null, string expectedScope = null)
     {
         // Whether the call still has to pass the approval gate (its pre hooks run first, and the gate may wait for the user): a Stop then ends a
         // call that was never allowed to run.
@@ -115,6 +117,12 @@ public static class ToolExecutorService
             {
                 return Error($"No handler registered for tool: {toolId} (handlerId={handlerId})");
             }
+            // Extensions may register a workspace-backed handler under any ID. Code permission is tied to behavior, not a naming convention.
+            if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
+                return Error("You do not have permission to use Code tools. Ask an admin to grant LLM Code Mode.");
+            // A standalone retry or voice call has no confirmed workspace identity. Never silently run it in the default folder.
+            if (handler is Tools.BuiltIn.CodeToolBase and not Tools.BuiltIn.CodeTodoTool && string.IsNullOrEmpty(threadId))
+                return Error("Workspace tools need a chat with a confirmed workspace. Open a chat and run the tool there.");
             // Check the resolved handler too: an alias or a saved session from an older version can
             // otherwise reach a control tool that is no longer offered to that kind of session.
             if (Schedules.ScheduleRules.BarredFromTasks.Contains(handlerId) && session?.User is User owner && !string.IsNullOrEmpty(threadId))
@@ -166,6 +174,23 @@ public static class ToolExecutorService
             {
                 return Error(handlerError);
             }
+            Workspace selectedWorkspace = null;
+            string grantScope = null;
+            string selectedRoot = null;
+            if (handler is Tools.BuiltIn.CodeToolBase && handler is not Tools.BuiltIn.CodeTodoTool)
+            {
+                if (ValidateWorkspaceScope(session, threadId, expectedScope) is JObject scopeError) return scopeError;
+                ToolExecutionContext scope = new() { Args = args ?? new JObject(), Session = session, ThreadId = threadId };
+                selectedWorkspace = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
+                if (selectedWorkspace is null) return scopeFailure;
+                // The exact member is part of the approval request, even for a single-root project.
+                args ??= new JObject();
+                args["workspaceId"] = selectedWorkspace.Id;
+                selectedRoot = PathSandbox.RealPath(Path.GetFullPath(selectedWorkspace.Root));
+                JObject scopedThread = string.IsNullOrEmpty(threadId) ? null : ThreadStorageService.GetThread(session.User, threadId);
+                grantScope = new JArray(selectedWorkspace.Id, selectedRoot,
+                    scopedThread?["projectId"]?.DeepClone(), scopedThread?["projectRevision"]?.DeepClone(), scopedThread?["scopeToken"]?.DeepClone()).ToString(Newtonsoft.Json.Formatting.None);
+            }
             // Approval: ask the user (or refuse, in plan mode) before anything that changes something. Placed after permissions, so a user who may
             // not run the tool is never asked, and before the rate limit, so a refused call does not use up the budget. Waiting here is not
             // part of the tool's own timeout, which starts below.
@@ -177,7 +202,7 @@ public static class ToolExecutorService
                 {
                     forceAsk |= taskTool.NeedsApproval(session?.User, threadId, args, gate);
                 }
-                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool));
+                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool), grantScope, selectedWorkspace?.Id);
                 unapproved = false;
                 if (refusal is not null)
                 {
@@ -185,6 +210,19 @@ public static class ToolExecutorService
                     return refusal;
                 }
             }
+            if (selectedWorkspace is not null)
+            {
+                if (ValidateWorkspaceScope(session, threadId, expectedScope) is JObject scopeError) return scopeError;
+                ToolExecutionContext scope = new() { Args = args, Session = session, ThreadId = threadId };
+                Workspace current = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
+                if (current is null) return scopeFailure;
+                if (current.Id != selectedWorkspace.Id || !string.Equals(PathSandbox.RealPath(Path.GetFullPath(current.Root)), selectedRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    return Error("The workspace changed while approval was pending. Please try again.");
+            }
+            // Permission may have been revoked while a hook or approval was waiting. Recheck every
+            // Code handler, including aliases and noninteractive calls, just before it can run.
+            if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
+                return Error("You do not have permission to use Code tools. Ask an admin to grant LLM Code Mode.");
             // Per-user-per-hour rate limit. Applied AFTER perms so a permission-denied caller
             // doesn't poison their own rate budget. No-op for handlers without a default limit
             // and for users who explicitly disabled the limit via their tool config.
@@ -228,6 +266,7 @@ public static class ToolExecutorService
             {
                 result["success"] = true;
             }
+            if (selectedWorkspace is not null) result["workspaceId"] = selectedWorkspace.Id;
             // Post hooks see the finished result and can add notes to it. A note travels with the result, so the model reads it next round.
             if (hooks is { IsEmpty: false })
             {
@@ -270,6 +309,21 @@ public static class ToolExecutorService
     {
         try { return ToolRegistryService.GetTool(toolId, user: session?.User)?["handlerId"]?.ToString() ?? ""; }
         catch { return ""; }
+    }
+
+    /// <summary>Recheck live filesystem identities before resolving a tool and after any approval wait.</summary>
+    private static JObject ValidateWorkspaceScope(Session session, string threadId, string expectedScope)
+    {
+        if (string.IsNullOrEmpty(threadId)) return null;
+        JObject thread = ThreadStorageService.GetThread(session?.User, threadId);
+        if (thread is null) return Error("This chat is no longer available. Reopen it before using Code tools.");
+        string saved = thread.Value<string>("scopeToken");
+        string mode = thread.Value<string>("mode");
+        string current = mode == "code" ? WorkspaceScope.Compute(session?.User, thread) : WorkspaceScope.ComputeForCodeTools(session?.User, thread);
+        if (string.IsNullOrEmpty(saved) || saved != current || mode != "code" && string.IsNullOrEmpty(expectedScope)
+            || !string.IsNullOrEmpty(expectedScope) && expectedScope != saved)
+            return Error("This chat's workspace changed. Reopen and review it before using Code tools.");
+        return null;
     }
 
     private static JObject Error(string message)

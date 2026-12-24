@@ -18,7 +18,7 @@ internal static class TaskEvents
     private static readonly ConcurrentDictionary<string, Channel<JObject>> Mailboxes = new();
 
     /// <summary>In-flight Git checks by user and workspace. One status check services all its watchers.</summary>
-    private static readonly ConcurrentDictionary<(string, string), byte> Checking = new();
+    private static readonly ConcurrentDictionary<(string User, string Workspace, string Token, string Project, string Revision), byte> Checking = new();
 
     internal static IEnumerable<JObject> Triggers(JObject schedule) =>
         (schedule["task"]?["triggers"] as JArray ?? []).OfType<JObject>();
@@ -170,10 +170,13 @@ internal static class TaskEvents
                 }
             }
         }
-        foreach (IGrouping<string, JObject> group in list.OfType<JObject>().Where(s => s.Value<bool>("enabled")
-            && Triggers(s).Any(t => t.Value<string>("kind") == "event" && t.Value<string>("event") == "workspace")).GroupBy(s => s["task"].Value<string>("workspace")))
+        foreach (IGrouping<(string Workspace, string Token, string Project, string Revision), JObject> group in list.OfType<JObject>().Where(s => s.Value<bool>("enabled")
+            && Triggers(s).Any(t => t.Value<string>("kind") == "event" && t.Value<string>("event") == "workspace"))
+            .GroupBy(s => (Workspace: ScheduleWorkspaceScope.Workspace(s), Token: s.Value<string>(ScheduleWorkspaceScope.Token),
+                Project: s.Value<string>(ScheduleWorkspaceScope.Project), Revision: s[ScheduleWorkspaceScope.Revision]?.ToString())))
         {
-            if (!string.IsNullOrEmpty(group.Key) && user.HasPermission(LLMAssistantAPI.PermCodeMode) && Checking.TryAdd((user.UserID, group.Key), 0))
+            if (!string.IsNullOrEmpty(group.Key.Workspace) && !string.IsNullOrEmpty(group.Key.Token) && user.HasPermission(LLMAssistantAPI.PermCodeMode)
+                && Checking.TryAdd((user.UserID, group.Key.Workspace, group.Key.Token, group.Key.Project, group.Key.Revision), 0))
             {
                 _ = Utilities.RunCheckedTask(() => WatchAsync(user, group), "LLMAssistant.WorkspaceWatch");
             }
@@ -201,38 +204,39 @@ internal static class TaskEvents
         return (Utilities.HashSHA256(System.Text.Encoding.UTF8.GetBytes(stamp.ToString())), entries.Count);
     }
 
-    private static async Task WatchAsync(User user, IGrouping<string, JObject> group)
+    internal static async Task WatchAsync(User user, IGrouping<(string Workspace, string Token, string Project, string Revision), JObject> group)
     {
         try
         {
-            Workspace workspace = WorkspaceService.Resolve(user, group.Key);
-            if (workspace is null)
+            List<JObject> changedSchedules = [];
+            int count;
+            using (IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead())
             {
-                return;
-            }
-            (string stamp, int count) = await SnapshotAsync(workspace, Program.GlobalProgramCancel);
-            foreach (JObject item in group)
-            {
-                string id = item.Value<string>("id");
-                bool changed = false;
-                ScheduleStore.Mutate(user, id, s =>
+                if (scopeLease is null || ScheduleWorkspaceScope.Error(user, group.First()) is not null) return;
+                Workspace workspace = WorkspaceService.Resolve(user, group.Key.Workspace);
+                if (workspace is null) return;
+                (string stamp, int snapshotCount) = await SnapshotAsync(workspace, Program.GlobalProgramCancel);
+                count = snapshotCount;
+                foreach (JObject item in group)
                 {
-                    if (!s.Value<bool>("enabled") || !JToken.DeepEquals(s["armedAt"], item["armedAt"])
-                        || s["task"]?["workspace"]?.ToString() != group.Key || s.Value<string>("workspaceStamp") == stamp)
+                    string id = item.Value<string>("id");
+                    bool changed = false;
+                    JObject saved = ScheduleStore.Mutate(user, id, s =>
                     {
-                        return false;
-                    }
-                    changed = s["workspaceStamp"] is not null;
-                    s["workspaceStamp"] = stamp;
-                    return true;
-                });
-                if (changed)
-                {
-                    await ScheduleService.StartOccurrence(user, id, DateTime.UtcNow, new JObject
-                    {
-                        ["kind"] = "workspace", ["sourceId"] = group.Key, ["count"] = count, ["at"] = DateTime.UtcNow.ToString("o"),
+                        if (!s.Value<bool>("enabled") || !JToken.DeepEquals(s["armedAt"], item["armedAt"])
+                            || ScheduleWorkspaceScope.Workspace(s) != group.Key.Workspace || s.Value<string>(ScheduleWorkspaceScope.Token) != group.Key.Token
+                            || s.Value<string>(ScheduleWorkspaceScope.Project) != group.Key.Project || s[ScheduleWorkspaceScope.Revision]?.ToString() != group.Key.Revision
+                            || s.Value<string>("workspaceStamp") == stamp) return false;
+                        changed = s["workspaceStamp"] is not null;
+                        s["workspaceStamp"] = stamp;
+                        return true;
                     });
+                    if (changed && saved is not null) changedSchedules.Add(saved);
                 }
+            }
+            foreach (JObject observed in changedSchedules)
+            {
+                await StartWatchedOccurrence(user, observed, group.Key.Workspace, count);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -241,7 +245,14 @@ internal static class TaskEvents
         }
         finally
         {
-            Checking.TryRemove((user.UserID, group.Key), out _);
+            Checking.TryRemove((user.UserID, group.Key.Workspace, group.Key.Token, group.Key.Project, group.Key.Revision), out _);
         }
     }
+
+    /// <summary>Do not deliver an event from one scope to a task edited or rebound after its snapshot.</summary>
+    internal static Task<ScheduleRunResult> StartWatchedOccurrence(User user, JObject observed, string workspaceId, int count)
+        => ScheduleService.StartOccurrence(user, observed.Value<string>("id"), DateTime.UtcNow, new JObject
+        {
+            ["kind"] = "workspace", ["sourceId"] = workspaceId, ["count"] = count, ["at"] = DateTime.UtcNow.ToString("o"),
+        }, observed);
 }

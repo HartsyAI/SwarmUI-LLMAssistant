@@ -217,7 +217,7 @@
     .llma-container .llma-thread-checkbox, .llma-container .llma-bulk-all { width: 24px; height: 24px; }
     /* No hover on touch: the row's buttons and the message actions are always there. */
     .llma-container .llma-thread-item .llma-thread-rename,
-    .llma-container .llma-thread-item .llma-thread-del,
+    .llma-container .llma-thread-item .llma-thread-del { display: flex; visibility: visible; }
     .llma-container .llma-thread-item .llma-thread-pin { visibility: visible; }
     .llma-container .llma-thread-item.select-mode .llma-thread-rename,
     .llma-container .llma-thread-item.select-mode .llma-thread-del,

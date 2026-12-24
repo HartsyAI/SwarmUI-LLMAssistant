@@ -36,7 +36,7 @@ public static class ToolEndpoints
         return new JObject
         {
             ["success"] = true,
-            ["tool"] = tool
+            ["tool"] = ToolRegistryService.ToolForClient(tool)
         };
     }
 
@@ -147,6 +147,18 @@ public static class ToolEndpoints
         // result/asset associates with the active thread. Null for the Settings "Run Test" caller.
         string assistantId = rawInput["assistantId"]?.ToString();
         string threadId = rawInput["threadId"]?.ToString();
+        string scopeError = null;
+        using IDisposable workspaceLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBegin(session.User, threadId,
+            rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
+        if (!string.IsNullOrEmpty(threadId) && workspaceLease is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = scopeError };
+        }
+        using IDisposable executionLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, direct: true);
+        if (!string.IsNullOrEmpty(threadId) && executionLease is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "This chat is already running a reply. Wait for it to finish or stop it first." };
+        }
         JToken argToken = rawInput["arguments"] ?? rawInput["args"];
         JObject args;
         if (argToken is null or { Type: JTokenType.Null })
@@ -182,7 +194,7 @@ public static class ToolEndpoints
         }
         // Honors the same per-handler permission gate as agentic execution (enforced inside ExecuteTool),
         // so this endpoint is safe at the chat permission level. assistant/thread context is optional.
-        JObject result = await ToolExecutorService.ExecuteTool(toolId, args, session, assistantId: assistantId, threadId: threadId, modelId: null);
+        JObject result = await ToolExecutorService.ExecuteTool(toolId, args, session, assistantId: assistantId, threadId: threadId, modelId: null, expectedScope: rawInput["expectedScope"]?.ToString());
 
         // When invoked from the in-chat picker (threadId present), persist the call as an assistant
         // message so it survives reload and shows in the thread's Assets — identical to a model-driven call.

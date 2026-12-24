@@ -175,8 +175,11 @@
 }
 .llma-group-new:hover, .llma-group-new:focus-visible { background: var(--background-soft); color: var(--text); }
 .llma-project-actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
-.llma-project-actions button, .llma-project-new { background: transparent; border: 0; color: var(--text-soft); cursor: pointer; font-size: 11px; }
-.llma-project-actions button:hover, .llma-project-new:hover { color: var(--text); background: var(--background-soft); }
+.llma-project-actions button, .llma-project-new, .llma-project-edit, .llma-project-refresh { background: transparent; border: 0; color: var(--text-soft); cursor: pointer; font-size: 11px; }
+.llma-project-actions button:hover, .llma-project-new:hover, .llma-project-edit:hover, .llma-project-refresh:hover { color: var(--text); background: var(--background-soft); }
+.llma-project-members { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; }
+.llma-project-members label { flex: 1; }
+.llma-project-members input[data-alias] { width: 10em; }
 .llma-project-section { border-radius: 7px; margin: 3px 0; }
 .llma-project-header { display: flex; align-items: center; gap: 3px; padding: 4px; }
 .llma-project-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font-size: 12px; font-weight: 600; }
@@ -299,7 +302,7 @@
 .llma-thread-item {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 4px;
     padding: 7px 8px;
     border-radius: 7px;
     cursor: pointer;
@@ -329,6 +332,7 @@
 .llma-thread-del,
 .llma-thread-rename {
     visibility: hidden;
+    display: none;
     flex-shrink: 0;
     width: 16px;
     height: 16px;
@@ -341,13 +345,14 @@
     line-height: 1;
     padding: 0;
     border-radius: 3px;
-    display: flex;
     align-items: center;
     justify-content: center;
 }
 .llma-thread-del { font-size: 14px; }
 .llma-thread-item:hover .llma-thread-del,
-.llma-thread-item:hover .llma-thread-rename { visibility: visible; }
+.llma-thread-item:hover .llma-thread-rename,
+.llma-thread-item:focus-within .llma-thread-del,
+.llma-thread-item:focus-within .llma-thread-rename { display: flex; visibility: visible; }
 .llma-thread-del:hover { opacity: 0.9; background: color-mix(in srgb, var(--backend-errored) 15%, transparent); }
 .llma-thread-rename:hover { opacity: 0.9; background: color-mix(in srgb, var(--emphasis) 18%, transparent); }
 

@@ -27,7 +27,7 @@ const local = backend('llmassistant-hartsy-local', {}, ['llm']);
 const remote = (Address: string, enabled = true) => backend('llmassistant-openai', { Address }, ['llm'], enabled);
 
 test('accepts local backends, and paid or audio backends that serve only their own models', async () => {
-    let result = await checkBackends(swarm([local, backend('hartsyinference'), backend('dynamic_api_backend'), backend('audio-backend'), backend('localllama', {}, ['llm'])]));
+    let result = await checkBackends(swarm([local, backend('hartsyinference'), backend('dynamic_api_backend'), backend('audio-backend')]));
     expect(result.llm).toEqual(['1']);
     expect(result.image).toEqual(['2']);
     expect(result.bystanders).toEqual(['3', '4']);
@@ -48,7 +48,8 @@ const REFUSED: Record<string, object[]> = {
     'another SwarmUI as a backend': [local, backend('swarmswarmbackend')],
     'a cloud backend': [local, backend('cloud_backends')],
     'ComfyUI at another machine': [local, backend('comfyui_api', { Address: 'http://10.0.0.5:8188' })],
-    'a setup with no LLM backend of the extension': [backend('hartsyinference'), backend('localllama', {}, ['llm'])]
+    'an unverified local LLM alongside the extension': [local, backend('other-local', {}, ['llm', 'local_llm'])],
+    'a setup with no LLM backend of the extension': [backend('hartsyinference')]
 };
 
 for (let [name, backends] of Object.entries(REFUSED)) {

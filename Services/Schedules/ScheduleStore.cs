@@ -59,7 +59,7 @@ public static class ScheduleStore
     }
 
     /// <summary>Commit only if no run, edit or deletion changed the record since validation started.</summary>
-    public static bool TryUpdate(User user, JObject schedule, JObject existing)
+    public static bool TryUpdate(User user, JObject schedule, JObject existing, bool preserveWorkspaceStamp = false)
     {
         lock (WriteLock)
         {
@@ -72,6 +72,7 @@ public static class ScheduleStore
             schedule["armedAt"] = DateTime.UtcNow.ToString("o");
             foreach (string field in new[] { "workspaceStamp", "idleLeaves", "deferUntil", "deferPath", "pendingAction", "completedAt" })
             {
+                if (preserveWorkspaceStamp && field == "workspaceStamp") continue;
                 schedule.Remove(field);
             }
             if (!JToken.DeepEquals(existing["task"], schedule["task"]) || !JToken.DeepEquals(existing["assistantId"], schedule["assistantId"]))
@@ -88,6 +89,15 @@ public static class ScheduleStore
     {
         string raw = user?.GetGenericData(DataName, ListKey);
         return ParseArray(raw, "Your saved task list is invalid. No task changes were made; contact an administrator or restore the task data from a backup.");
+    }
+
+    /// <summary>Runs a synchronous decision against the task list while task writes are excluded.</summary>
+    internal static T WithListLock<T>(User user, Func<JArray, T> operation)
+    {
+        lock (WriteLock)
+        {
+            return operation(List(user));
+        }
     }
 
     /// <summary>Reads an absent list as empty, but never mistakes invalid saved data for an empty list.</summary>

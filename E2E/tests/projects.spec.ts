@@ -13,10 +13,14 @@ async function makeWorkspace(page: Page, name: string) {
 }
 
 async function makeCodeChat(page: Page, title: string, workspace: string) {
-    let result = await api(page, 'LLMAssistantCreateThread', { assistantId: 'default', title, mode: 'code', rememberChat: false });
+    let result = await api(page, 'LLMAssistantCreateThread', { assistantId: 'default', title, mode: 'code', workspaceId: workspace, rememberChat: false });
     expect(result.success, JSON.stringify(result)).toBe(true);
     let id = result.thread.id as string;
-    expect((await api(page, 'LLMAssistantSetThreadWorkspace', { threadId: id, workspaceId: workspace })).success).toBe(true);
+    if (!result.thread.scopeToken) {
+        let current = (await api(page, 'LLMAssistantGetThread', { threadId: id })).thread;
+        let bound = await api(page, 'LLMAssistantBindLegacyWorkspace', { threadId: id, expectedWorkspace: workspace, expectedCandidateScope: current.scopeCandidate });
+        expect(bound.success, JSON.stringify(bound)).toBe(true);
+    }
     return id;
 }
 
@@ -85,10 +89,11 @@ test('thread creation validates the requested project workspace before creating 
 test('a code tool cannot fall back to the default project for a nonexistent chat', async ({ llm }) => {
     await enableCodeToolsGlobally(llm);
     let missing = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_glob', threadId: 'missing-project-chat', arguments: { pattern: '*' } });
-    expect(missing.result?.success, JSON.stringify(missing)).toBe(false);
-    expect(missing.result?.error).toMatch(/chat|thread|not found|available/i);
+    expect((missing.result ?? missing).success, JSON.stringify(missing)).toBe(false);
+    expect((missing.result ?? missing).error).toMatch(/chat|thread|not found|available/i);
     let threadless = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_glob', arguments: { pattern: '*' } });
-    expect(threadless.result?.success, JSON.stringify(threadless)).toBe(true);
+    expect(threadless.result?.success, JSON.stringify(threadless)).toBe(false);
+    expect(threadless.result?.error).toMatch(/confirmed workspace/i);
 });
 
 test('projects contain their own chats, show empty workspaces and start a chat in the chosen workspace', async ({ llm }, testInfo) => {
@@ -616,7 +621,7 @@ test('a revoked project root stays visible as unavailable and cannot silently fa
     }
     finally {
         await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id });
-        fs.rmdirSync(dir);
+        if (fs.existsSync(dir)) fs.rmdirSync(dir);
     }
 });
 
@@ -626,7 +631,7 @@ test('a code session stays nested under its parent project and inherits its work
     await enableSessionTools(llm);
     try {
         await setScenarios([{ match: 'project child', rounds: [{ text: 'Child finished.' }] }]);
-        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'session_start', threadId: parent, arguments: { title: 'Project child', prompt: 'project child', model: 'mock-model' } });
+        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'session_start', threadId: parent, expectedWorkspace: workspace, arguments: { title: 'Project child', prompt: 'project child', model: 'mock-model' } });
         expect(result.success, JSON.stringify(result)).toBe(true);
         expect(result.result.success, JSON.stringify(result)).toBe(true);
         let child = result.result.id;

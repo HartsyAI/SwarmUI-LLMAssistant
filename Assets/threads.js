@@ -898,10 +898,11 @@ async function llmaCreateThreadInner(assistantId) {
     let thread;
     let creationScope = llmaCodeMode.scopeVersion;
     let creationWorkspace = llmaCodeMode.isCode ? llmaCodeMode.pendingWorkspace : '';
+    let creationProject = llmaCodeMode.isCode ? llmaCodeMode.pendingProject : null;
     let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion && navigationVersion == llmaThreadNavigationVersion;
     const rewriteCreation = llmaRewriteControls.onThreadCreating();
     try {
-        const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, ...(creationWorkspace ? { workspaceId: creationWorkspace } : {}), rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
+        const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, ...(creationWorkspace ? { workspaceId: creationWorkspace } : {}), ...(creationProject ? { projectId: creationProject.id, expectedProjectRevision: creationProject.revision } : {}), rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
         if (!result?.success || !result.thread) {
             let error = result?.error || 'Failed to create chat';
             llmaShowToast(error, 'error');
@@ -911,6 +912,10 @@ async function llmaCreateThreadInner(assistantId) {
         if (creationWorkspace && thread.workspace != creationWorkspace) {
             llmaShowToast(translate('Could not confirm the project workspace. Your message was not sent.'), 'error');
             return stillInDraft() ? false : { navigated: true, error: 'Could not confirm the project workspace' };
+        }
+        if (creationProject && (thread.projectId != creationProject.id || thread.projectRevision != creationProject.revision)) {
+            llmaShowToast(translate('Could not confirm the project. Your message was not sent.'), 'error');
+            return stillInDraft() ? false : { navigated: true, error: 'Could not confirm the project' };
         }
     } catch {
         llmaShowToast('Failed to create chat', 'error');
@@ -934,6 +939,8 @@ async function llmaCreateThreadInner(assistantId) {
         messageCount: 0,
         mode:         thread.mode,
         workspace:    thread.workspace,
+        projectId:    thread.projectId,
+        projectRevision: thread.projectRevision,
     });
 
     LLMAState.activeThreadId    = thread.id;

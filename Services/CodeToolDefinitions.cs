@@ -86,6 +86,10 @@ public static class CodeToolDefinitions
     /// <summary>Adds one definition.</summary>
     private static void Add(JObject tools, string now, string id, string name, string description, JObject properties, string[] required)
     {
+        if (id != ToolConstants.CodeTodo)
+        {
+            properties["workspaceId"] = new JObject { ["type"] = "string", ["description"] = "Project workspace ID. Required when the project has multiple workspaces." };
+        }
         tools[id] = new JObject
         {
             ["id"] = id,

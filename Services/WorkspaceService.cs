@@ -11,7 +11,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="Label">What it is shown as.</param>
 /// <param name="Root">The folder's full path.</param>
 /// <param name="UserOwned">Made by the user under their own output folder, as opposed to an admin-allowed folder elsewhere on the host.</param>
-public sealed record Workspace(string Id, string Label, string Root, bool UserOwned);
+/// <param name="Incarnation">The shared-root registration generation, or null for user workspaces and older shared roots.</param>
+public sealed record Workspace(string Id, string Label, string Root, bool UserOwned, string Incarnation = null);
 
 /// <summary>Where a chat's code tools may read and write. Every user has their own workspaces under <c>{output}/llm_assistant/workspaces/</c>, created
 /// on demand and reachable by nobody else. An admin can also allow specific folders elsewhere on the host (a project checkout, for example)
@@ -83,11 +84,14 @@ public static class WorkspaceService
                 }
             }
         }
-        foreach ((string id, string label, string path) in AllowedRoots())
+        JObject settings = SettingsService.GetSettings();
+        JObject roots = settings[RootsKey] as JObject;
+        foreach ((string id, string label, string path) in AllowedRoots(settings))
         {
             if (Directory.Exists(path))
             {
-                result.Add(new Workspace(RootPrefix + id, label, Path.GetFullPath(path), false));
+                string incarnation = (roots?[id] as JObject)?["generation"]?.ToString();
+                result.Add(new Workspace(RootPrefix + id, label, Path.GetFullPath(path), false, incarnation));
             }
         }
         return result;
@@ -114,13 +118,27 @@ public static class WorkspaceService
     }
 
     /// <summary>The workspace a thread works in: the one saved on it, or the user's default when it has none. Null when it names one the user may no longer use.</summary>
-    public static Workspace ResolveForThread(User user, JObject thread) => Resolve(user, thread?["workspace"]?.ToString());
+    public static Workspace ResolveForThread(User user, JObject thread)
+    {
+        if (thread?["projectId"] is { Type: not JTokenType.Null })
+        {
+            if (thread["projectId"].Type != JTokenType.String || thread["workspace"]?.Type != JTokenType.String
+                || thread["projectRevision"]?.Type != JTokenType.Integer || !long.TryParse(thread["projectRevision"].ToString(), out long revision) || revision < 1)
+            {
+                return null;
+            }
+            return ProjectStore.ResolveMember(user, thread.Value<string>("projectId"), thread.Value<string>("workspace"), revision).Workspace;
+        }
+        return Resolve(user, thread?["workspace"]?.ToString());
+    }
 
     /// <summary>The folders an admin allowed, as (id, label, path). A stored entry that does not validate is skipped.</summary>
-    public static List<(string Id, string Label, string Path)> AllowedRoots()
+    public static List<(string Id, string Label, string Path)> AllowedRoots() => AllowedRoots(SettingsService.GetSettings());
+
+    private static List<(string Id, string Label, string Path)> AllowedRoots(JObject settings)
     {
         List<(string, string, string)> roots = [];
-        if (SettingsService.GetSettings()[RootsKey] is JObject stored)
+        if (settings[RootsKey] is JObject stored)
         {
             foreach (JProperty property in stored.Properties())
             {
@@ -172,6 +190,12 @@ public static class WorkspaceService
             error = "SwarmUI's data folder cannot be a workspace.";
             return null;
         }
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootChange();
+        if (lease is null)
+        {
+            error = "Wait for active chat operations to finish before changing shared folders.";
+            return null;
+        }
         lock (SettingsService.SettingsLock)
         {
             JObject layer = SettingsService.GetSettings();
@@ -181,7 +205,13 @@ public static class WorkspaceService
                 error = $"Up to {MaxRoots} folders can be allowed.";
                 return null;
             }
-            roots[id] = new JObject { ["path"] = full, ["label"] = (label ?? "").Trim() };
+            JObject previous = roots[id] as JObject;
+            string oldPath = previous?["path"]?.ToString();
+            bool sameRegistration = previous is not null && string.Equals(oldPath, full, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            JObject next = new() { ["path"] = full, ["label"] = (label ?? "").Trim() };
+            if (!sameRegistration) next["generation"] = Guid.NewGuid().ToString("N");
+            else if (previous["generation"] is JToken generation) next["generation"] = generation.DeepClone();
+            roots[id] = next;
             layer[RootsKey] = roots;
             SettingsService.ReplaceSharedSettings(layer);
             AuditLogService.RecordSharedWrite("update", $"workspace-root:{id}", user, new JObject { ["path"] = full });
@@ -190,10 +220,20 @@ public static class WorkspaceService
     }
 
     /// <summary>Stops allowing a folder. False when it was not allowed or the user may not change them.</summary>
-    public static bool DeleteRoot(string id, User user)
+    public static bool DeleteRoot(string id, User user) => DeleteRoot(id, user, out _);
+
+    /// <summary>Stops allowing a folder and reports why it could not be removed.</summary>
+    public static bool DeleteRoot(string id, User user, out string error)
     {
+        error = "Folder not found, or you may not manage allowed folders.";
         if (user is null || !user.HasPermission(WebAPI.LLMAssistantAPI.PermWorkspaceRoots))
         {
+            return false;
+        }
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootChange();
+        if (lease is null)
+        {
+            error = "Wait for active chat operations to finish before changing shared folders.";
             return false;
         }
         lock (SettingsService.SettingsLock)
@@ -207,6 +247,7 @@ public static class WorkspaceService
             SettingsService.ReplaceSharedSettings(layer);
             AuditLogService.RecordSharedWrite("delete", $"workspace-root:{id}", user);
         }
+        error = null;
         return true;
     }
 }

@@ -38,7 +38,6 @@ public static class SettingsService
             ["maxTokens"] = 4096,
             ["topP"] = 0.9,
             // -1 = backend picks a random seed; pin to any non-negative value for reproducibility.
-            // Only backends that honor LLMParamInput.Seed (SimpleRemote/OpenAI-compatible, LlamaSharp) will use it.
             ["seed"] = -1,
             // Recurrent-block passes for a looped model (Dory: 1-4); 0 = the backend's default. Ignored by other models.
             ["loops"] = 0,

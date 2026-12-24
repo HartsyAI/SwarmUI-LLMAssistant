@@ -199,6 +199,11 @@
             else llmaPutBackText(typed);
             return;
         }
+        if (!await llmaCodeMode.ensureChatCodeScope(threadId) || threadId != LLMAState.activeThreadId) {
+            if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed);
+            else llmaPutBackText(typed);
+            return;
+        }
 
         // Hide welcome, show chat. Sending always means "take me to the latest"; re-arm auto-follow
         // so the user's new message and the incoming reply track the bottom even if they'd scrolled up.
@@ -330,6 +335,7 @@
     function llmaBuildPayload(message, instructionId, options = {}) {
         const payload = { message, instructionId };
         if (LLMAState.activeThreadId) payload.threadId = LLMAState.activeThreadId;
+        if (LLMAState.activeThreadId && (llmaCodeMode.isCode || llmaCodeMode.chatCodeScopeForSend)) { payload.expectedWorkspace = llmaCodeMode.workspaceId || 'user:default'; payload.expectedScope = llmaCodeMode.scopeToken; }
         if (LLMAState.currentModel) payload.model = LLMAState.currentModel;
 
         // Thread params
@@ -413,9 +419,7 @@
                 if (llmaContext.onFrame(data)) {
                     return;
                 }
-                // Backend status events, eg LlamaSharp's "loading_model" before the disk read kicks
-                // off. The typing-indicator dots already exist in the bubble; we swap them for a labeled
-                // spinner so the user knows something is happening during a multi-second model load.
+                // Replace the typing dots with a labeled spinner while the backend loads a model.
                 if (data.status) {
                     if (data.status === 'loading_model') {
                         llmaShowLoadStatusInBubble(bubble, `${translate('Loading model')} ${data.model || ''}…`);

@@ -266,6 +266,19 @@
         if (status) status.textContent = translate('needs approval');
         callBubble.querySelector('.llma-tool-approval')?.remove();
         callBubble.classList.add('waiting');
+        // Hooks may have changed the call since it was first streamed. Show exactly what
+        // the server is asking the user to approve, including the resolved workspace.
+        let approvedArguments = req.arguments ?? {};
+        let shownArguments = callBubble.querySelector('.llma-tool-call-args');
+        try {
+            let serialized = JSON.stringify(approvedArguments);
+            callBubble.setAttribute('data-tool-args', serialized);
+            if (shownArguments) shownArguments.textContent = JSON.stringify(approvedArguments, null, 2);
+        }
+        catch {
+            callBubble.setAttribute('data-tool-args', '{}');
+            if (shownArguments) shownArguments.textContent = String(approvedArguments);
+        }
         llmaUpdateToolGroup(callBubble.closest('.llma-tool-group'));
 
         const row = document.createElement('div');
@@ -274,9 +287,12 @@
         const question = document.createElement('span');
         question.textContent = `${translate('Allow')} ${llmaFormatToolName(req.name)}?`;
         row.appendChild(question);
-        if (req.name?.startsWith('code_')) {
+        if (req.workspaceId || req.name?.startsWith('code_')) {
             let detail = createDiv('', 'w-100 small text-break');
-            let workspace = document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId;
+            let workspaceId = req.workspaceId || req.arguments?.workspaceId;
+            let workspace = workspaceId ? (llmaCodeMode.workspaces.find(item => item.id == workspaceId)?.label || workspaceId)
+                : (document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId);
+            if (workspaceId && workspace != workspaceId) workspace += ` (${workspaceId})`;
             detail.textContent = translate('Workspace') + ': ' + workspace + '. ' + translate(
                 ['code_check', 'code_bash'].includes(req.name) ? 'Runs commands on the server. Review the arguments above.' :
                 req.name == 'code_git' ? 'May change repository state. Review the action above.' : 'May change files. Review the path and contents above.');
@@ -298,7 +314,7 @@
         }
         const choices = [
             { decision: 'allow', label: 'Allow once', primary: true },
-            { decision: 'allow_chat', label: 'Allow for this chat', primary: false },
+            { decision: 'allow_chat', label: req.workspaceId ? 'Allow in this folder for this chat' : 'Allow for this chat', primary: false },
             { decision: 'deny', label: 'Deny', primary: false },
         ];
         for (const choice of choices) {
@@ -840,7 +856,9 @@
         // Re-runs via LLMAssistantExecuteTool (the standalone tool runner) and shows the new
         // result in place. Does NOT amend the conversation history server-side — purely a manual
         // "did the tool start working?" check the user can fire without re-prompting the LLM.
-        if (!success && callBubble && !result.denied && !result.unfinished && !name.startsWith('code_')) {
+        let knownTool = (LLMAState.tools || []).find(tool => tool.id == name);
+        let workspaceTool = !knownTool || typeof llmaToolNeedsWorkspaceScope != 'function' || llmaToolNeedsWorkspaceScope(knownTool);
+        if (!success && callBubble && !result.denied && !result.unfinished && !name.startsWith('code_') && !workspaceTool) {
             const retryBtn = document.createElement('button');
             retryBtn.className = 'basic-button llma-tool-retry-btn';
             retryBtn.type = 'button';
@@ -897,6 +915,11 @@
      */
     async function llmaRetryToolCall(callBubble, button) {
         const toolName = callBubble.getAttribute('data-tool-name');
+        const tool = (LLMAState.tools || []).find(item => item.id == toolName);
+        if (!tool || toolName?.startsWith('code_') || typeof llmaToolNeedsWorkspaceScope != 'function' || llmaToolNeedsWorkspaceScope(tool)) {
+            llmaShowToast(translate('Open the chat and run this workspace tool there.'), 'error');
+            return;
+        }
         let args = {};
         try { args = JSON.parse(callBubble.getAttribute('data-tool-args') || '{}'); }
         catch { /* leave empty — server will error and we'll display that */ }

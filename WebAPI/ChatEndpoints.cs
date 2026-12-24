@@ -189,7 +189,7 @@ public static class ChatEndpoints
     /// <c>threadId</c>. If <paramref name="assistantId"/> is empty, the user's active assistant is used. <paramref name="rememberChat"/> false marks the chat "don't remember" (the
     /// automatic memory extractor never reads it) from the start. <paramref name="autoEnhance"/> <c>on</c> / <c>true</c> or <c>off</c> / <c>false</c> gives the chat its own prompt rewrite switch from the start (<c>default</c> or empty: none; anything else is refused).
     /// <paramref name="workspaceId"/> optionally picks an authorized workspace for a code chat in its first saved version.</summary>
-    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null)
+    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null, string projectId = null, long expectedProjectRevision = 0)
     {
         if (session?.User is null)
         {
@@ -205,7 +205,7 @@ public static class ChatEndpoints
         {
             return Fail("Code mode needs the LLM Code Mode permission.");
         }
-        if (!string.IsNullOrEmpty(workspaceId) && (string.IsNullOrWhiteSpace(workspaceId) || mode != ThreadModes.Code || WorkspaceService.Resolve(session.User, workspaceId)?.Id != workspaceId))
+        if (string.IsNullOrEmpty(projectId) && !string.IsNullOrEmpty(workspaceId) && (string.IsNullOrWhiteSpace(workspaceId) || mode != ThreadModes.Code || WorkspaceService.Resolve(session.User, workspaceId)?.Id != workspaceId))
         {
             return Fail("That workspace is not available for this code chat.");
         }
@@ -218,7 +218,32 @@ public static class ChatEndpoints
         {
             assistantId = AssistantService.GetActiveAssistantId(settings, session.User);
         }
-        JObject thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId);
+        JObject thread;
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            if (mode != ThreadModes.Code || expectedProjectRevision < 1) return Fail("Choose a code project and its current revision.");
+            // Project changes take the same lock; validation and the thread's initial save are one operation.
+            lock (SettingsService.SettingsLock)
+            {
+                (Workspace selected, string projectError) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
+                if (selected is null) return Fail(projectError);
+                JObject binding = new() { ["mode"] = mode, ["workspace"] = selected.Id, ["projectId"] = projectId, ["projectRevision"] = expectedProjectRevision };
+                string scopeToken = WorkspaceScope.Compute(session.User, binding);
+                if (scopeToken is null) return Fail("The project scope could not be bound.");
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision,
+                    WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? null : scopeToken);
+            }
+        }
+        else
+        {
+            if (expectedProjectRevision != 0) return Fail("Choose a code project for this revision.");
+            lock (SettingsService.SettingsLock)
+            {
+                JObject binding = new() { ["mode"] = mode, ["workspace"] = workspaceId };
+                string scopeToken = mode == ThreadModes.Code && !WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? WorkspaceScope.Compute(session.User, binding) : null;
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId, scopeToken: scopeToken);
+            }
+        }
         if (!rememberChat)
         {
             // "Don't remember this chat" chosen before the chat existed: set as the chat is created, in one request, so it can never be lost between two.
@@ -232,6 +257,7 @@ public static class ChatEndpoints
         {
             thread = Services.PromptRewrite.RewritePolicy.SetChatSwitch(session.User, thread["id"]?.ToString(), rewrite) ?? thread;
         }
+        WorkspaceScope.ForClient(session.User, thread);
         return new JObject
         {
             ["success"] = true,
@@ -790,6 +816,8 @@ public static class ChatEndpoints
             {
                 return RefuseUnsent("message is required.");
             }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
+            if (workspaceLease is null) return RefuseUnsent(scopeError);
             // Attached documents are named by id; what the message holds about them is built from the user's own stored files, never taken from the request.
             (JArray documents, string documentError) = ChatDocuments.Resolve(session.User, rawInput[ChatDocuments.Field], DocumentCaps.From(SettingsService.GetMergedSettings(session.User)));
             if (documentError is not null)
@@ -802,6 +830,8 @@ public static class ChatEndpoints
             {
                 await BackgroundTurnService.StopAsync(session.User, threadId);
             }
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return RefuseUnsent("This chat is already running an operation. Wait for it to finish or stop it first.");
             SessionManager.DeliverReports(session.User, threadId);
             // Append the user message to the thread BEFORE generation so it persists even if generation
             // fails or the client disconnects mid-stream. In the branch model this hangs off the current
@@ -864,11 +894,15 @@ public static class ChatEndpoints
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
             if (content is null) { return Refuse("content is required."); }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
+            if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }
             if (MessageActions.Find(thread, messageId) is null) { return Refuse($"Message '{messageId}' not found in thread."); }
             // A session still working in the background is stopped first (what it had is saved), so it cannot append to the branch made here. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
             // Read again: stopping saved what the turn had.
             JObject original = MessageActions.Find(ThreadStorageService.GetThread(session.User, threadId), messageId);
             if (original is null) { return Refuse($"Message '{messageId}' not found in thread."); }
@@ -906,11 +940,15 @@ public static class ChatEndpoints
             string messageId = rawInput["messageId"]?.ToString();
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
+            if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }
             if (!MessageActions.TryResolveReplyPoint(thread, messageId, out _, out string error)) { return Refuse(error); }
             // A session still working in the background is stopped first (what it had is saved), so its reply cannot land beside the new one. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
+            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
             // Read again: stopping saved what the turn had.
             if (!MessageActions.TryResolveReplyPoint(ThreadStorageService.GetThread(session.User, threadId), messageId, out string replyTo, out error)) { return Refuse(error); }
             // Move the active leaf to the turn being answered; the streamed reply appends as a new child of it.
@@ -975,7 +1013,7 @@ public static class ChatEndpoints
                 await SendWsFrame(socket, new JObject { ["contextMessageLimit"] = prepared.MessageLimitOmitted });
             }
             await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: prepared.ApprovalMode,
-                messageLimitOmitted: prepared.MessageLimitOmitted, windowOmitted: prepared.HistoryOverflowMessages);
+                messageLimitOmitted: prepared.MessageLimitOmitted, windowOmitted: prepared.HistoryOverflowMessages, expectedScope: rawInput["expectedScope"]?.ToString());
         }
         catch
         {
@@ -1319,7 +1357,7 @@ public static class ChatEndpoints
                 bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
                 systemPrompt += TurnSetupService.RoleplayGuidance(thread, roleplay);
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
-                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
+                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread), rawInput["expectedScope"]?.ToString());
                 systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
@@ -1362,7 +1400,7 @@ public static class ChatEndpoints
                     lane: lane, sendLock: sendLock, parentMessageId: parentUserId,
                     compareGroupId: parentUserId, deviceLabel: L.Device, setActiveLeaf: lane == 0,
                     ct: cts.Token, approvalMode: ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools),
-                    messageLimitOmitted: messageLimitOmitted, windowOmitted: omitted);
+                    messageLimitOmitted: messageLimitOmitted, windowOmitted: omitted, expectedScope: rawInput["expectedScope"]?.ToString());
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
