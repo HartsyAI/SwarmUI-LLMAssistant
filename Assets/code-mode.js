@@ -52,6 +52,7 @@ class LLMACodeMode {
         this.changeSource = 'session';
         /** Why the Changes tab could not list (for example: not a git repository), or null. */
         this.changesError = null;
+        this.legacyJournal = null;
         /** Paths of the changes whose diff is open, and the diffs loaded for them (by path). */
         this.openDiffs = new Set();
         this.diffs = new Map();
@@ -774,6 +775,7 @@ class LLMACodeMode {
         this.reverted = false;
         this.live.clear();
         this.dirty = false;
+        this.legacyJournal = null;
     }
 
     /** Points the chat at a workspace (or remembers it for the chat that is about to be made). */
@@ -1030,17 +1032,32 @@ class LLMACodeMode {
             return;
         }
         let reply = null;
+        let changeError = null;
         try {
             reply = await llmaRequest('LLMAssistantListWorkspaceChanges', { threadId: threadId, source: this.changeSource, expectedWorkspace: this.workspaceId || 'user:default', expectedScope: this.scopeToken });
         }
         catch (ex) {
+            changeError = llmaShortError(ex);
             reply = null;
         }
         if (version != this.changeVersion || threadId != LLMAState.activeThreadId) {
             return;
         }
         this.changes = reply?.success ? reply.changes : [];
-        this.changesError = reply?.success ? null : (reply?.error || translate('Could not list the changes.'));
+        this.changesError = reply?.success ? null : (reply?.error || changeError || translate('Could not list the changes.'));
+        this.legacyJournal = null;
+        if (!reply?.success && this.changeSource == 'session') {
+            try {
+                let legacy = await llmaRequest('LLMAssistantInspectLegacyJournal', { threadId, expectedWorkspace: this.workspaceId || 'user:default', expectedScope: this.scopeToken });
+                if (version != this.changeVersion || threadId != LLMAState.activeThreadId) return;
+                if (legacy?.available && legacy.journal) {
+                    this.legacyJournal = legacy.journal;
+                    this.changesError = translate('This older change history needs your confirmation before it can be used.');
+                }
+            }
+            catch { /* An unavailable or damaged journal remains untouched. */ }
+        }
+        if (version != this.changeVersion || threadId != LLMAState.activeThreadId) return;
         this.diffs.clear();
         if (this.isCode && this.tab == 'changes') {
             this.renderChanges();
@@ -1074,6 +1091,14 @@ class LLMACodeMode {
                 ? translate('Nothing differs from HEAD.')
                 : translate('No changes. Files the assistant writes or edits show here with what changed, and can be put back.') + '<br><span class="small">' + translate('Changes made by commands it runs are not tracked.') + '</span>';
             body.innerHTML = `<div class="d-flex align-items-center gap-2 border-bottom px-2 py-1">${toggle}<span class="flex-grow-1"></span></div><div class="text-muted p-2">${empty}</div>`;
+            if (!head && this.legacyJournal) {
+                let button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'basic-button llma-review-legacy-journal';
+                button.textContent = translate('Review older change history');
+                button.addEventListener('click', () => this.reviewLegacyJournal());
+                body.appendChild(button);
+            }
         }
         else {
             let kinds = { created: ['text-bg-success', translate('new')], modified: ['text-bg-primary', translate('edited')], deleted: ['text-bg-danger', translate('deleted')] };
@@ -1116,6 +1141,48 @@ class LLMACodeMode {
             }
         }
         body.querySelector('.llma-change-revert-all')?.addEventListener('click', () => this.revert(''));
+    }
+
+    /** Shows the inspected path and files; only an explicit confirmation can bind the old journal. */
+    async reviewLegacyJournal() {
+        let journal = this.legacyJournal;
+        let threadId = LLMAState.activeThreadId;
+        let expectedWorkspace = this.workspaceId || 'user:default';
+        let expectedScope = this.scopeToken;
+        if (!journal || !threadId || !expectedScope) return;
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog llma-legacy-journal-dialog';
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Review older change history')}</h5>`
+            + `<p>${translate('Confirm that these saved changes belong to this exact folder. Choosing the wrong folder could make a later Revert replace its files.')}</p>`
+            + `<strong>${translate('Current folder')}</strong><code class="text-break">${llmaEscapeHtml(journal.workspacePath)}</code>`
+            + `<span>${llmaEscapeHtml(journal.workspaceId)}</span><strong>${translate('Files in the saved history')}</strong>`
+            + `<pre class="text-break">${llmaEscapeHtml((journal.paths || []).join('\n') || translate('(no files)'))}</pre>`
+            + `<p>${translate('The original history is backed up. No files will be restored now; Revert remains a separate action.')}</p>`
+            + `<label><input type="checkbox" required> ${translate('I verified that this exact folder belongs to this saved history.')}</label>`
+            + `<div class="d-flex gap-2 justify-content-end"><button type="button" class="basic-button llma-legacy-cancel">${translate('Cancel')}</button>`
+            + `<button type="submit" class="basic-button btn-primary">${translate('Confirm and recover history')}</button></div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        form.querySelector('.llma-legacy-cancel').onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (threadId != LLMAState.activeThreadId || expectedScope != this.scopeToken || expectedWorkspace != (this.workspaceId || 'user:default')) {
+                dialog.close();
+                llmaShowToast(translate('The workspace changed. Review the history again.'), 'error');
+                return;
+            }
+            let submit = form.querySelector('[type=submit]');
+            submit.disabled = true;
+            let result = await llmaUserAction(() => llmaRequest('LLMAssistantRecoverLegacyJournal', { threadId, expectedWorkspace, expectedScope,
+                candidate: journal.candidate, confirmed: true }), translate('Could not recover the change history'));
+            submit.disabled = false;
+            if (result?.success) {
+                dialog.close();
+                if (threadId == LLMAState.activeThreadId && expectedScope == this.scopeToken) await this.refreshChanges(threadId);
+            }
+        };
+        dialog.showModal();
     }
 
     /** Switches the Changes tab between the chat's own edits and everything that differs from git HEAD, and reloads the list. */

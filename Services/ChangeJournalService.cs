@@ -186,6 +186,90 @@ public static class ChangeJournalService
         }
     }
 
+    /// <summary>Describes an old, unbound journal without modifying it. The token binds the exact bytes and current root to a later confirmation.</summary>
+    public static JObject InspectLegacy(User user, string threadId, Workspace workspace, string scopeToken)
+        => InspectLegacy(WorkspaceFolder(FolderFor(user, threadId), workspace), workspace, scopeToken);
+
+    internal static JObject InspectLegacy(string folder, Workspace workspace, string scopeToken)
+    {
+        if (folder is null || workspace is null || string.IsNullOrEmpty(scopeToken)) return null;
+        lock (JournalLock)
+        {
+            string path = Path.Combine(folder, JournalFile);
+            try
+            {
+                FileInfo file = new(path);
+                if (!file.Exists || file.LinkTarget is not null || file.Length > 2_000_000) return null;
+                byte[] bytes = File.ReadAllBytes(path);
+                using StreamReader reader = new(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                string raw = reader.ReadToEnd();
+                JObject journal = JObject.Parse(raw);
+                if (journal["workspace"]?.Type != JTokenType.String || journal.Value<string>("workspace") != workspace.Id
+                    || journal["workspaceRoot"] is not null || journal["total"]?.Type != JTokenType.Integer
+                    || !long.TryParse(journal["total"].ToString(), out long total) || total < 0
+                    || journal["files"] is not JObject files || files.Count > 10_000) return null;
+                JArray paths = [];
+                foreach (JProperty property in files.Properties())
+                {
+                    if (property.Value is not JObject entry || entry["path"]?.Type != JTokenType.String
+                        || property.Name != KeyFor(entry.Value<string>("path")) || entry["existed"]?.Type != JTokenType.Boolean
+                        || entry["baseline"]?.Type is not (JTokenType.String or JTokenType.Null)
+                        || entry["baselineHash"]?.Type is not (JTokenType.String or JTokenType.Null)
+                        || entry["lastHash"]?.Type is not (JTokenType.String or JTokenType.Null)
+                        || entry["untracked"] is JToken untracked && untracked.Type != JTokenType.Boolean
+                        || !TryRead(folder, workspace, entry, out _, out _)) return null;
+                    paths.Add(entry.Value<string>("path"));
+                }
+                string root = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root)));
+                string material = new JArray(scopeToken, workspace.Id, root, Convert.ToBase64String(bytes)).ToString(Newtonsoft.Json.Formatting.None);
+                string candidate = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
+                return new JObject { ["workspaceId"] = workspace.Id, ["workspacePath"] = root, ["paths"] = paths, ["candidate"] = candidate };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException or ArgumentException)
+            {
+                Logs.Warning($"[LLMAssistant] Could not inspect legacy change journal: {ex.Message}");
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Binds the explicitly confirmed legacy journal; retains an exact backup and never applies a saved baseline.</summary>
+    public static string RecoverLegacy(User user, string threadId, Workspace workspace, string scopeToken, string candidate)
+        => RecoverLegacy(WorkspaceFolder(FolderFor(user, threadId), workspace), workspace, scopeToken, candidate);
+
+    internal static string RecoverLegacy(string folder, Workspace workspace, string scopeToken, string candidate)
+    {
+        lock (JournalLock)
+        {
+            JObject inspection = InspectLegacy(folder, workspace, scopeToken);
+            if (inspection is null || string.IsNullOrEmpty(candidate) || inspection.Value<string>("candidate") != candidate)
+                return "The journal or workspace changed. Review it again before confirming.";
+            string path = Path.Combine(folder, JournalFile);
+            string backup = Path.Combine(folder, $"journal.legacy-{Guid.NewGuid():N}.json");
+            string temporary = Path.Combine(folder, $"journal.recovery-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                // Copy the original bytes first. The backup and every original baseline remain in place.
+                File.Copy(path, backup, overwrite: false);
+                byte[] original = File.ReadAllBytes(backup);
+                string raw = File.ReadAllText(backup);
+                JObject journal = JObject.Parse(raw);
+                JObject current = InspectLegacy(folder, workspace, scopeToken);
+                if (current?.Value<string>("candidate") != candidate || !File.ReadAllBytes(path).SequenceEqual(original))
+                    return "The journal changed during verification. Its backup was kept; review it again.";
+                journal["workspaceRoot"] = inspection.Value<string>("workspacePath");
+                File.WriteAllText(temporary, journal.ToString(Newtonsoft.Json.Formatting.None));
+                File.Move(temporary, path, overwrite: true);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException)
+            {
+                Logs.Warning($"[LLMAssistant] Could not recover legacy change journal: {ex.Message}");
+                return "The journal could not be recovered. Existing data and any backup were left in place.";
+            }
+        }
+    }
+
     /// <summary>Writes the journal back.</summary>
     private static void Save(string folder, JObject journal)
     {

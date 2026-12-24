@@ -263,6 +263,8 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantListWorkspaceFiles, false, PermChat);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantReadWorkspaceFile, false, PermChat);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantListWorkspaceChanges, false, PermChat);
+        API.RegisterAPICall(LegacyJournalEndpoints.LLMAssistantInspectLegacyJournal, false, PermCodeMode);
+        API.RegisterAPICall(LegacyJournalEndpoints.LLMAssistantRecoverLegacyJournal, true, PermCodeMode);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantGetWorkspaceChange, false, PermChat);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantRevertWorkspaceChange, true, PermChat);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantSetThreadMode, true, PermThreads);

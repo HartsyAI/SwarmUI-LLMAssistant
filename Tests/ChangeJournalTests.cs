@@ -386,6 +386,55 @@ public sealed class ChangeJournalTests : IDisposable
     }
 
     [Fact]
+    public async Task ExplicitLegacyRecoveryPreservesOriginalBytesAndDoesNotRestoreFiles()
+    {
+        Put("a.txt", "before\n");
+        Assert.True((await Write("a.txt", "after\n", overwrite: true)).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(path, old.ToString());
+        byte[] original = File.ReadAllBytes(path);
+        string[] baselineNames = Directory.GetFiles(_journalFolder, "*.bin");
+        JObject candidate = ChangeJournalService.InspectLegacy(_journalFolder, _workspace, "scope-a");
+        Assert.Equal(_workspace.Root, candidate.Value<string>("workspacePath"));
+        Assert.Equal("a.txt", candidate["paths"][0].ToString());
+        string token = candidate.Value<string>("candidate");
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope-b", token));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Null(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope-a", token));
+        Assert.Equal("after\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+        Assert.All(baselineNames, name => Assert.True(File.Exists(name)));
+        Assert.Null(ChangeJournalService.Availability(_journalFolder, _workspace));
+        Assert.Single(Changes());
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, _workspace, null, false).Reverted);
+        Assert.Equal("before\n", File.ReadAllText(Full("a.txt")));
+        Assert.Equal(original, File.ReadAllBytes(Assert.Single(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"))));
+    }
+
+    [Fact]
+    public async Task RecoveryRejectsChangedJournalOrDifferentRootBeforeWriting()
+    {
+        Put("a.txt", "before");
+        Assert.True((await Write("a.txt", "after", overwrite: true)).Value<bool>("success"));
+        string path = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(path));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(path, old.ToString());
+        string token = ChangeJournalService.InspectLegacy(_journalFolder, _workspace, "scope").Value<string>("candidate");
+        Workspace other = new(_workspace.Id, "other", Path.Combine(_base, "other"), true);
+        Directory.CreateDirectory(other.Root);
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, other, "scope", token));
+        File.AppendAllText(path, " ");
+        string changed = File.ReadAllText(path);
+        Assert.NotNull(ChangeJournalService.RecoverLegacy(_journalFolder, _workspace, "scope", token));
+        Assert.Equal(changed, File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(_journalFolder, "journal.legacy-*.json"));
+        Assert.Equal("after", File.ReadAllText(Full("a.txt")));
+    }
+
+    [Fact]
     public async Task ReusingAWorkspaceIdForAnotherRootDoesNotApplyItsBaseline()
     {
         string folder = ChangeJournalService.WorkspaceFolder(_journalFolder, _workspace);
