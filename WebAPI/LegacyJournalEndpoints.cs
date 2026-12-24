@@ -11,13 +11,14 @@ public static class LegacyJournalEndpoints
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)) return null;
         JObject thread = ThreadStorageService.GetThread(session.User, threadId);
-        if (thread?.Value<string>("mode") != "code") return null;
+        if (thread?.Value<string>("mode") is not ("code" or "chat") || !WorkspaceScope.IsChatCodeScopeCurrent(session.User, thread)) return null;
         return WorkspaceService.ResolveForThread(session.User, thread);
     }
 
     /// <summary>Inspects the original journal and displays the exact current folder before confirmation.</summary>
     public static Task<JObject> LLMAssistantInspectLegacyJournal(Session session, string threadId, string expectedWorkspace, string expectedScope)
     {
+        if (string.IsNullOrEmpty(expectedScope)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm this chat's workspace first." });
         using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session?.User, threadId, expectedWorkspace, out string error,
             requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
@@ -32,6 +33,7 @@ public static class LegacyJournalEndpoints
     /// <summary>Binds only the inspected journal after user confirmation; never restores any files.</summary>
     public static Task<JObject> LLMAssistantRecoverLegacyJournal(Session session, string threadId, string expectedWorkspace, string expectedScope, string candidate, bool confirmed = false)
     {
+        if (string.IsNullOrEmpty(expectedScope)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm this chat's workspace first." });
         if (!confirmed) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the exact folder before recovering the journal." });
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session?.User, threadId, expectedWorkspace, out string error, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });

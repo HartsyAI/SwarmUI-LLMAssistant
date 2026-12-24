@@ -518,29 +518,40 @@ class LLMACodeMode {
     }
 
     /** Before sending a Chat with explicitly enabled Code tools, confirm its exact current workspace if needed. */
-    async ensureChatCodeScope(threadId) {
+    async ensureChatCodeScope(threadId, forceToolId = '') {
         this.chatCodeScopeForSend = false;
-        if (this.isCode || !this.canUse || !llmaEffectiveToolsEnabled()) return true;
+        if (this.isCode || !this.canUse || (!forceToolId && !llmaEffectiveToolsEnabled())) return true;
         let workspace = this.workspaceId || 'user:default';
         let previous = this.scopeToken || '';
         let version = this.scopeVersion;
-        let preview = await llmaUserAction(() => llmaRequest('LLMAssistantPreviewChatCodeScope', { threadId, expectedWorkspace: workspace, expectedScope: previous }), translate('Could not check the workspace'));
+        let preview = await llmaUserAction(() => llmaRequest('LLMAssistantPreviewChatCodeScope', { threadId, expectedWorkspace: workspace, expectedScope: previous, forceToolId }), translate('Could not check the workspace'));
         if (!preview?.success || threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
         if (!preview.hasCodeTools) return true;
         this.chatCodeScopeForSend = true;
-        if (!preview.needsConfirmation) return true;
-        let folders = preview.folders;
-        if (!Array.isArray(folders) || !folders.length || folders.some(folder => !folder.path)) {
-            llmaShowToast(translate('The workspace is unavailable. Review it in Code mode.'), 'error');
-            return false;
+        if (preview.needsConfirmation) {
+            let folders = preview.folders;
+            if (!Array.isArray(folders) || !folders.length || folders.some(folder => !folder.path)) {
+                llmaShowToast(translate('The workspace is unavailable. Review it in Code mode.'), 'error');
+                return false;
+            }
+            let list = folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
+            if (!confirm(`${translate('This assistant has Code tools enabled. Confirm the exact folders those tools may use:')}\n\n${list}`)) return false;
+            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindChatCodeScope', { threadId, expectedWorkspace: workspace,
+                expectedScope: previous, expectedCandidateScope: preview.scopeCandidate }), translate('Could not confirm the workspace'));
+            if (!reply?.success || !reply.scopeToken || threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
+            this.scopeToken = reply.scopeToken;
         }
-        let list = folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
-        if (!confirm(`${translate('This assistant has Code tools enabled. Confirm the exact folders those tools may use:')}\n\n${list}`)) return false;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindChatCodeScope', { threadId, expectedWorkspace: workspace,
-            expectedScope: previous, expectedCandidateScope: preview.scopeCandidate }), translate('Could not confirm the workspace'));
-        if (!reply?.success || !reply.scopeToken || threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
-        this.scopeToken = reply.scopeToken;
-        return true;
+        // Old change histories are otherwise only visible in the Code panel. Offer the same explicit recovery here.
+        try {
+            let legacy = await llmaRequest('LLMAssistantInspectLegacyJournal', { threadId, expectedWorkspace: workspace, expectedScope: this.scopeToken });
+            if (threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
+            if (legacy?.available && legacy.journal) {
+                this.legacyJournal = legacy.journal;
+                await this.reviewLegacyJournal();
+            }
+        }
+        catch { /* Missing or damaged history remains untouched; file tools will report it. */ }
+        return threadId == LLMAState.activeThreadId && version == this.scopeVersion;
     }
 
     /** Carry the visible workspace into a fresh draft, where it will be saved when the first message creates the chat. */
@@ -1251,7 +1262,9 @@ class LLMACodeMode {
         document.body.appendChild(dialog);
         let form = dialog.querySelector('form');
         form.querySelector('.llma-legacy-cancel').onclick = () => dialog.close();
-        dialog.onclose = () => dialog.remove();
+        let done;
+        let closed = new Promise(resolve => { done = resolve; });
+        dialog.onclose = () => { dialog.remove(); done(); };
         form.onsubmit = async event => {
             event.preventDefault();
             if (threadId != LLMAState.activeThreadId || expectedScope != this.scopeToken || expectedWorkspace != (this.workspaceId || 'user:default')) {
@@ -1270,6 +1283,7 @@ class LLMACodeMode {
             }
         };
         dialog.showModal();
+        await closed;
     }
 
     /** Switches the Changes tab between the chat's own edits and everything that differs from git HEAD, and reloads the list. */

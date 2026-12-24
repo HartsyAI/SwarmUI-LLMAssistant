@@ -11,9 +11,14 @@ public static class ChatCodeScopeEndpoints
 {
     private static JObject Fail(string message) => new() { ["success"] = false, ["error"] = message };
 
-    private static bool HasCodeHandlers(Session session, JObject thread)
+    private static bool HasCodeHandlers(Session session, JObject thread, string forceToolId = "")
     {
         if (!session.User.HasPermission(LLMAssistantAPI.PermCodeMode)) return false;
+        if (!string.IsNullOrEmpty(forceToolId))
+        {
+            JObject direct = ToolRegistryService.GetTool(forceToolId, user: session.User);
+            return direct?["enabled"]?.Value<bool?>() != false && ToolRegistryService.GetHandler(direct?.Value<string>("handlerId")) is CodeToolBase and not CodeTodoTool;
+        }
         JObject settings = SettingsService.GetMergedSettings(session.User);
         string assistant = thread.Value<string>("assistantId");
         if (!ChatEndpoints.EffectiveToolsEnabled(thread, assistant, settings, session.User)) return false;
@@ -34,17 +39,17 @@ public static class ChatCodeScopeEndpoints
     }
 
     /// <summary>Reports whether the current Chat's explicitly enabled Code tools need workspace confirmation.</summary>
-    public static Task<JObject> LLMAssistantPreviewChatCodeScope(Session session, string threadId, string expectedWorkspace, string expectedScope = "")
+    public static Task<JObject> LLMAssistantPreviewChatCodeScope(Session session, string threadId, string expectedWorkspace, string expectedScope = "", string forceToolId = "")
     {
         if (session?.User is null) return Task.FromResult(Fail("Authentication required."));
         JObject initial = ThreadStorageService.GetThread(session.User, threadId);
         if (initial?.Value<string>("mode") != "chat") return Task.FromResult(Fail("This is not a Chat conversation."));
-        if (!HasCodeHandlers(session, initial)) return Task.FromResult(new JObject { ["success"] = true, ["hasCodeTools"] = false, ["needsConfirmation"] = false });
+        if (!HasCodeHandlers(session, initial, forceToolId)) return Task.FromResult(new JObject { ["success"] = true, ["hasCodeTools"] = false, ["needsConfirmation"] = false });
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error, requireCodeExpectation: false, allowStaleScope: true);
         if (lease is null) return Task.FromResult(Fail(error));
         JObject thread = ThreadStorageService.GetThread(session.User, threadId);
         if (thread?.Value<string>("mode") != "chat") return Task.FromResult(Fail("This is not a Chat conversation."));
-        if (!HasCodeHandlers(session, thread)) return Task.FromResult(new JObject { ["success"] = true, ["hasCodeTools"] = false, ["needsConfirmation"] = false });
+        if (!HasCodeHandlers(session, thread, forceToolId)) return Task.FromResult(new JObject { ["success"] = true, ["hasCodeTools"] = false, ["needsConfirmation"] = false });
         if ((thread.Value<string>("scopeToken") ?? "") != (expectedScope ?? "")) return Task.FromResult(Fail("This chat's workspace changed. Reopen the chat."));
         JObject preview = Candidate(session.User, thread);
         if (preview is null) return Task.FromResult(Fail("The chat's workspace or project is unavailable. Review it in Code mode."));

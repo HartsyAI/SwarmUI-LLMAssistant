@@ -439,7 +439,7 @@ async function llmaRunToolDirect(tool, args) {
     if (!threadId) return;
     if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) return;
     if (tool.handlerId?.startsWith('code_') && tool.handlerId != 'code_todo'
-        && (!await llmaCodeMode.ensureChatCodeScope(threadId) || threadId != LLMAState.activeThreadId)) return;
+        && (!await llmaCodeMode.ensureChatCodeScope(threadId, tool.id) || threadId != LLMAState.activeThreadId)) return;
     llmaShowChatPanel();
     llmaOnboarding.onSend();
     const assistantId = llmaChatAssistantId();
