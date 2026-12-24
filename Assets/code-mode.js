@@ -39,6 +39,9 @@ class LLMACodeMode {
         this.treeVersion = 0;
         /** The workspace to give the next chat, picked before it existed. */
         this.pendingWorkspace = '';
+        /** A project draft or the project bound to the visible chat. */
+        this.pendingProject = null;
+        this.project = null;
         /** The chat's task list: [{content, status}]. */
         this.todos = [];
         /** The panel tab showing: 'files', 'changes', 'terminal' or 'tasks'. */
@@ -121,6 +124,7 @@ class LLMACodeMode {
         this.canUse = !!reply?.canUseCode;
         this.canManageRoots = !!reply?.canManageRoots;
         this.workspaces = reply?.workspaces || [];
+        if (typeof llmaProjects !== 'undefined') await llmaProjects.load();
     }
 
     /** True when the chat showing is in code mode. */
@@ -179,7 +183,7 @@ class LLMACodeMode {
     /** Remember unsaved Code text with its workspace, so another project cannot inherit it. */
     draftKey() {
         if (LLMAState.activeThreadId) return `thread:${LLMAState.activeThreadId}`;
-        return this.isCode ? `draft:code:${this.pendingWorkspace || this.workspaceId || 'user:default'}` : 'draft:chat';
+        return this.isCode ? `draft:code:${this.pendingProject?.id || 'workspace'}:${this.pendingWorkspace || this.workspaceId || 'user:default'}` : 'draft:chat';
     }
 
     /** Save text before navigating. Media is global to the composer, so do not silently carry it to a different chat. */
@@ -406,6 +410,8 @@ class LLMACodeMode {
         let oldMode = this.mode;
         this.invalidateWorkspace();
         this.pendingWorkspace = '';
+        this.pendingProject = null;
+        this.project = thread?.projectId ? { id: thread.projectId, revision: thread.projectRevision } : null;
         this.savedMode = thread?.mode == 'code' ? 'code' : 'chat';
         this.mode = this.savedMode == 'code' && this.canUse ? 'code' : 'chat';
         if (oldMode != this.mode) {
@@ -459,6 +465,8 @@ class LLMACodeMode {
     /** Carry the visible workspace into a fresh draft, where it will be saved when the first message creates the chat. */
     onNewChat() {
         this.pendingWorkspace = this.workspaceId || this.pendingWorkspace;
+        this.pendingProject = this.project || this.pendingProject;
+        this.project = null;
         this.workspaceId = '';
         this.invalidateWorkspace();
         this.fillPicker();
@@ -523,14 +531,17 @@ class LLMACodeMode {
         }
         let current = this.workspaceId || this.pendingWorkspace || 'user:default';
         let unknown = !!LLMAState.activeThreadId && this.workspaceUnconfirmed.has(LLMAState.activeThreadId);
-        let options = this.workspaces.map(w => `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`)}</option>`);
+        let activeProject = this.project || this.pendingProject;
+        let project = activeProject && llmaProjects.projects.find(item => item.id == activeProject.id);
+        let choices = activeProject ? this.workspaces.filter(w => project?.members.some(member => member.workspaceId == w.id)) : this.workspaces;
+        let options = choices.map(w => `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`)}</option>`);
         // A revoked or missing workspace must not appear to have silently changed to another one.
-        if (!this.workspaces.some(w => w.id == current)) {
+        if (!choices.some(w => w.id == current)) {
             options.unshift(`<option value="${llmaEscapeHtml(current)}" disabled>${llmaEscapeHtml(translate('Unavailable workspace') + ': ' + current)}</option>`);
         }
         if (unknown) options.unshift(`<option value="__unconfirmed__" disabled>${llmaEscapeHtml(translate('Workspace not confirmed — reopen chat'))}</option>`);
-        options.push(`<option value="__new__">${translate('New workspace…')}</option>`);
-        if (this.canManageRoots) {
+        if (!activeProject) options.push(`<option value="__new__">${translate('New workspace…')}</option>`);
+        if (!activeProject && this.canManageRoots) {
             options.push(`<option value="__open__">${translate('Open existing folder…')}</option>`);
         }
         picker.innerHTML = options.join('');
@@ -731,6 +742,10 @@ class LLMACodeMode {
             this.fillPicker();
             return false;
         }
+        if (LLMAState.activeThreadId && this.project && previous != next && !confirm(translate('Switch this project chat to the selected folder? This also accepts the currently shown project membership.'))) {
+            this.fillPicker();
+            return false;
+        }
         if (!LLMAState.activeThreadId) {
             this.pendingWorkspace = id;
             this.workspaceId = '';
@@ -776,14 +791,21 @@ class LLMACodeMode {
             return value;
         };
         try {
-            let result = await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id });
+            let project = this.project && llmaProjects.projects.find(item => item.id == this.project.id);
+            if (this.project && !project) throw new Error(translate('This project is unavailable.'));
+            let result = project
+                ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default' })
+                : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id });
             if (!result?.success) {
                 failure = result?.error || translate('Workspace assignment failed');
             }
             else {
-                if (!Object.prototype.hasOwnProperty.call(result, 'workspace')) throw new Error('Missing workspace confirmation');
-                actual = workspaceValue(result.workspace);
+                let updated = project ? (typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread) : null;
+                if (project && (!updated || updated.id != threadId || updated.projectId != project.id || updated.projectRevision != project.revision)) throw new Error('Missing project confirmation');
+                if (!project && !Object.prototype.hasOwnProperty.call(result, 'workspace')) throw new Error('Missing workspace confirmation');
+                actual = workspaceValue(project ? updated.workspace : result.workspace);
                 if (actual != requested) { actual = null; uncertain = true; }
+                if (project && actual != null) this.project = { id: updated.projectId, revision: updated.projectRevision };
             }
         }
         catch (error) {
@@ -798,8 +820,9 @@ class LLMACodeMode {
                 let thread = typeof reply?.thread == 'string' ? JSON.parse(reply.thread) : reply?.thread;
                 if (!thread || thread.id != threadId) throw new Error('Chat unavailable');
                 actual = workspaceValue(thread.workspace);
+                if (thread.projectId) this.project = { id: thread.projectId, revision: thread.projectRevision };
                 // A transport failure may mean the write is still in flight even if this read is older.
-                if (uncertain && actual != requested) actual = null;
+                if (uncertain && (actual != requested || this.project)) actual = null;
             }
             catch { actual = null; }
         }
