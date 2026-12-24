@@ -25,6 +25,9 @@ public sealed class LocalModelCatalogTests
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal("first.gguf", Assert.Single(index.Page("", 0, 100).Rows).Id);
+            Assert.Equal("first.gguf", index.Lookup(null).Id);
+            Assert.Null(index.Lookup("remote-model"));
+            Assert.False(worker.IsCompleted);
             Assert.Same(worker, catalog.Open(["root"], true).Completion);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.WaitAsync(new CancellationToken(true)));
         }

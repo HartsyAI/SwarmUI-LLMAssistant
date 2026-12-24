@@ -1,4 +1,6 @@
+using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using HartsyInference.Engine.Requests;
@@ -478,7 +480,30 @@ public sealed class EffectiveModelTests
         public IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private static async Task<string> WithProviders(ILLMProvider[] providers, string model)
+    private sealed class StalledLocal : HartsyLocalLLMProvider
+    {
+        public override async Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
+        }
+    }
+
+    [Fact]
+    public async Task UnpagedRequestReturnsRemoteModelsWhenLocalDiscoveryStalls()
+    {
+        StalledLocal local = new();
+        Provider remote = new("remote-listing", null, "remote-model");
+        JObject result = await WithRegistry([local, remote], () =>
+            ModelEndpoints.LLMAssistantGetModels(null).WaitAsync(TimeSpan.FromSeconds(15)));
+        Assert.Equal("remote-model", Assert.Single((JArray)result["models"])["id"].ToString());
+        Assert.Contains(local.DisplayName, Assert.Single((JArray)result["warnings"]).ToString());
+    }
+
+    private static Task<string> WithProviders(ILLMProvider[] providers, string model)
+        => WithRegistry(providers, () => LLMModelLookup.ResolveEffectiveModelIdAsync(model));
+
+    private static async Task<T> WithRegistry<T>(ILLMProvider[] providers, Func<Task<T>> run)
     {
         List<ILLMProvider> before = [.. LLMProviderRegistry.All];
         foreach (ILLMProvider p in before)
@@ -491,7 +516,7 @@ public sealed class EffectiveModelTests
         }
         try
         {
-            return await LLMModelLookup.ResolveEffectiveModelIdAsync(model);
+            return await run();
         }
         finally
         {

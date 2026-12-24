@@ -37,6 +37,9 @@ internal sealed class LocalModelCatalog
             }
         }
 
+        /// <summary>An unnamed request takes the first model already discovered.</summary>
+        internal Entry Lookup(string id) => id is null ? Page("", 0, 1).Rows.FirstOrDefault() : Find(id);
+
         internal Entry Find(string id)
         {
             lock (Entries)

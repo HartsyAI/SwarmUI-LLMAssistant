@@ -598,12 +598,11 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     private static async Task<LocalModelDiscovery.Entry> FindEntryAsync(string id, CancellationToken ct)
     {
         (LocalModelCatalog.Index models, Task completion) = OpenCatalog();
-        LocalModelDiscovery.Entry entry = id is null ? models.Page("", 0, 1).Rows.FirstOrDefault() : models.Find(id);
+        LocalModelDiscovery.Entry entry = models.Lookup(id);
         if (entry is null)
         {
             await completion.WaitAsync(ct);
-            models = OpenCatalog().Models;
-            entry = id is null ? models.Page("", 0, 1).Rows.FirstOrDefault() : models.Find(id);
+            entry = OpenCatalog().Models.Lookup(id);
         }
         return entry;
     }
@@ -1174,9 +1173,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return (index.Count, index.Find(id) is not null);
     }
 
-    async Task<LLMModelInfo> IIndexedModelProvider.FindAsync(string id, bool details)
+    LLMModelInfo IIndexedModelProvider.Find(string id, bool details)
     {
-        LocalModelDiscovery.Entry entry = await FindEntryAsync(id, CancellationToken.None);
+        LocalModelDiscovery.Entry entry = OpenCatalog().Models.Lookup(id);
         if (entry is null)
         {
             return null;

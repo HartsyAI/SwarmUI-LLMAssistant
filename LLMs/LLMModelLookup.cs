@@ -91,7 +91,7 @@ public static class LLMModelLookup
         {
             if (provider is IIndexedModelProvider indexed)
             {
-                if (await indexed.FindAsync(null, true) is { } first)
+                if (indexed.Find(null, true) is { } first)
                 {
                     return first;
                 }
@@ -156,7 +156,7 @@ public static class LLMModelLookup
         foreach (ILLMProvider provider in LLMProviderRegistry.All)
         {
             LLMModelInfo match = provider is IIndexedModelProvider indexed
-                ? await indexed.FindAsync(modelId, true)
+                ? indexed.Find(modelId, true)
                 : (await GetModelsCached(provider, session)).FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
             if (match is not null)
             {
@@ -187,7 +187,7 @@ public static class LLMModelLookup
             LLMModelInfo match;
             if (provider is IIndexedModelProvider indexed)
             {
-                match = await indexed.FindAsync(modelId, false);
+                match = indexed.Find(modelId, false);
             }
             else
             {

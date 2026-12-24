@@ -74,7 +74,8 @@ public interface ILLMProvider
 internal interface IIndexedModelProvider
 {
     (int Count, bool Found) Summary(string id);
-    Task<LLMModelInfo> FindAsync(string id, bool details);
+    /// <summary>Search the published snapshot only. Routing must never wait for the directory walk.</summary>
+    LLMModelInfo Find(string id, bool details);
 }
 
 /// <summary>In-memory registry of the LLM providers supplied by the removable backend pack.

@@ -17,7 +17,7 @@ public static class ModelEndpoints
     /// shouldn't hold up the whole model list (which it would under its full connection timeout).</summary>
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(8);
 
-    /// <summary>Remote providers retain their individual deadlines. Local discovery outlives any one request.
+    /// <summary>All full listings retain their individual deadlines. Local discovery outlives any one request.
     /// Omitting localLimit preserves the detailed response for existing API consumers.</summary>
     public static async Task<JObject> LLMAssistantGetModels(Session session, int localLimit = 0, int localOffset = 0,
         string search = "", string selected = "", string compare = "", bool localOnly = false, bool refresh = false)
@@ -26,17 +26,14 @@ public static class ModelEndpoints
         JArray models = [], warnings = [];
         int next = -1;
         bool scanning = false;
-        Task<(ILLMProvider Provider, List<LLMModelInfo> Models, string Error)[]> remote = Task.WhenAll(providers
-            .Where(p => !localOnly && p is not HartsyLocalLLMProvider).Select(p => ListWithTimeout(p, session)));
-        foreach (HartsyLocalLLMProvider local in providers.OfType<HartsyLocalLLMProvider>())
+        // Full listings run concurrently, including local providers on the compatibility path.
+        bool paged = localLimit > 0;
+        Task<(ILLMProvider Provider, List<LLMModelInfo> Models, string Error)[]> listings = Task.WhenAll(providers
+            .Where(p => p is HartsyLocalLLMProvider ? !paged : !localOnly).Select(p => ListWithTimeout(p, session)));
+        foreach (HartsyLocalLLMProvider local in providers.OfType<HartsyLocalLLMProvider>().Where(_ => paged))
         {
             try
             {
-                if (localLimit <= 0)
-                {
-                    Append(await local.ListModels(Program.GlobalProgramCancel));
-                    continue;
-                }
                 (List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped) page = await local.ModelPageAsync(search, localOffset, Math.Min(localLimit, 250), selected, compare,
                     refresh && session.User.HasPermission(Permissions.ControlModelRefresh));
                 Append(page.Models);
@@ -55,7 +52,7 @@ public static class ModelEndpoints
                 warnings.Add($"{local.DisplayName}: {ex.Message}");
             }
         }
-        foreach ((ILLMProvider provider, List<LLMModelInfo> providerModels, string error) in await remote)
+        foreach ((ILLMProvider provider, List<LLMModelInfo> providerModels, string error) in await listings)
         {
             if (error is not null)
             {
@@ -203,7 +200,12 @@ public static class ModelEndpoints
         using CancellationTokenSource cts = new(ListTimeout);
         try
         {
-            return (provider, await provider.ListModelsFor(session, cts.Token) ?? [], null);
+            // A warm local index can start synchronous header reads before ListModelsFor returns a task.
+            CancellationToken token = cts.Token;
+            Task<List<LLMModelInfo>> listing = provider is HartsyLocalLLMProvider
+                ? Task.Run(() => provider.ListModelsFor(session, token), token)
+                : provider.ListModelsFor(session, token);
+            return (provider, await listing.WaitAsync(token) ?? [], null);
         }
         catch (OperationCanceledException)
         {
