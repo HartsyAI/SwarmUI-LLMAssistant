@@ -218,6 +218,19 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
         {
             return Failed(error);
         }
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(record))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(record)))
+        {
+            if (scopeLease is null) return Failed("Workspace settings are changing. Try again.");
+            if (previous is null)
+            {
+                record[ScheduleWorkspaceScope.Project] = chat["projectId"]?.DeepClone();
+                record[ScheduleWorkspaceScope.Revision] = chat["projectRevision"]?.DeepClone();
+                record[ScheduleWorkspaceScope.Token] = chat["scopeToken"]?.DeepClone();
+            }
+            if (ScheduleWorkspaceScope.Error(user, record) is string scopeError) return Failed(scopeError);
+        }
         if (ChatDocuments.ReachedByDocuments(user, chat))
         {
             record[ScheduleFields.FromDocuments] = true;

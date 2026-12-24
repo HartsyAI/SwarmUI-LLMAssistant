@@ -242,12 +242,15 @@ public sealed partial class TaskRuntime
 
     internal ScheduleRunResult StartSession(Session session, string threadId, SessionLimits limits, List<string> tools, string model)
     {
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(_user, threadId, null, out string leaseError, requireCodeExpectation: false, allowStaleScope: true);
+        if (lease is null) return new(false, null, null, leaseError);
         _threadId = threadId;
         _model = model;
         ThreadStorageService.Mutate(_user, threadId, thread =>
         {
             thread["workspace"] = _task["workspace"];
             thread["mode"] = string.IsNullOrEmpty(_task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
+            ScheduleWorkspaceScope.ApplyToThread(_schedule, thread);
             HashSet<string> current = SessionManager.EffectiveToolIds(_user, thread);
             thread[SessionFields.ToolIds] = new JArray(tools.Where(current.Contains));
             thread[SessionFields.Model] = model;
@@ -282,7 +285,12 @@ public sealed partial class TaskRuntime
 
     internal ScheduleRunResult StartLocal()
     {
-        Begin();
+        IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(_schedule))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(_schedule)) && scopeLease is null)
+            return new(false, null, null, "Workspace settings are changing. Try again.");
+        try { Begin(); }
+        catch { scopeLease?.Dispose(); throw; }
         Utilities.RunCheckedTask(async () =>
         {
             try
@@ -298,6 +306,7 @@ public sealed partial class TaskRuntime
             {
                 Finish("failed", ex.Message);
             }
+            finally { scopeLease?.Dispose(); }
         }, "LLMAssistant.TaskActions");
         return new(true, null, "running", null);
     }

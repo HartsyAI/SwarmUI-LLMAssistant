@@ -212,7 +212,7 @@ class LLMASchedulesSettings {
             let fromAssistant = s.source == 'assistant';
             let status = s.lastStatus ? `<span class="ms-1">${llmaSessions.dotHtml(s.lastStatus)} ${escapeHtml(llmaSessions.label(s.lastStatus))}</span>` : '';
             let recent = s.history?.[0];
-            let summary = recent ? [recent.status, recent.reason].filter(Boolean).join(' · ') : translate('No activity');
+            let summary = recent ? [recent.status, recent.reason == s.lastSkipped ? null : recent.reason].filter(Boolean).join(' · ') : translate('No activity');
             let next = s.enabled && s.nextRunAt ? `${translate('Next')}: ${escapeHtml(this.when(s.nextRunAt))}` : (s.enabled ? '' : translate('Off'));
             let last = s.lastRunAt ? `${translate('Last')}: ${escapeHtml(this.when(s.lastRunAt))}${status}` : translate('Never run');
             html += `<li class="list-group-item bg-transparent" data-schedule-id="${id}">`
@@ -223,9 +223,11 @@ class LLMASchedulesSettings {
                 + ` <span class="badge text-bg-secondary">${escapeHtml(s.triggerText || '')}</span>`
                 + `<br><small class="text-muted">${next}${next ? ' · ' : ''}${last}${s.runCount ? ` · ${s.runCount} ${translate('runs')}` : ''}</small>`
                 + (s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(translate('Skipped'))}: ${escapeHtml(s.lastSkipped)}</small>` : '')
+                + (s.scopeReviewError && s.scopeReviewError != s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(s.scopeReviewError)}</small>` : '')
                 + `</span>`
                 + `<span class="d-flex flex-wrap gap-2 ms-auto">`
                 + `<button type="button" class="basic-button llma-schedule-run" ${this.data.paused ? 'disabled' : ''}>${translate('Run now')}</button>`
+                + (s.scopeReviewToken ? `<button type="button" class="basic-button llma-schedule-review-scope">${translate('Review folders')}</button>` : '')
                 + (s.threadId ? `<button type="button" class="basic-button llma-schedule-open">${translate('Open')}</button>` : '')
                 + `<button type="button" class="basic-button llma-schedule-edit">${translate('Edit')}</button>`
                 + `<button type="button" class="basic-button llma-schedule-delete">${translate('Delete')}</button>`
@@ -243,6 +245,12 @@ class LLMASchedulesSettings {
             let s = this.items.find(i => i.id == row.dataset.scheduleId);
             row.querySelector('.llma-schedule-switch').addEventListener('change', (e) => this.setEnabled(s, e.target.checked));
             row.querySelector('.llma-schedule-run').addEventListener('click', () => this.runNow(s));
+            row.querySelector('.llma-schedule-review-scope')?.addEventListener('click', () => {
+                let folders = (s.scopeReviewFolders || []).join('\n');
+                if (confirm(translate('Allow this task to use these current folders?') + '\n\n' + folders)) {
+                    this.change({ scheduleId: s.id, confirmWorkspaceScope: s.scopeReviewToken });
+                }
+            });
             row.querySelector('.llma-schedule-open')?.addEventListener('click', () => this.open(s));
             row.querySelector('.llma-schedule-edit').addEventListener('click', () => this.openEditor(s));
             row.querySelector('.llma-schedule-delete').addEventListener('click', () => this.remove(s));

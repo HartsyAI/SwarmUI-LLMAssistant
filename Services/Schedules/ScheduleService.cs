@@ -235,6 +235,13 @@ public static class ScheduleService
         {
             return Skipped(user, scheduleId, "The user no longer has permission to run schedules.", nowUtc);
         }
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
+        {
+            if (scopeLease is null) return Skipped(user, scheduleId, "Workspace settings are changing. Try again.", nowUtc);
+            if (ScheduleWorkspaceScope.Error(user, schedule) is string scopeError) return Skipped(user, scheduleId, scopeError, nowUtc);
+        }
         // What the server forgot at a restart is marked first, so a run that died with it does not look like one that is still working.
         string userId = user.UserID;
         SessionManager.Reconcile(user, id => BackgroundTurnService.IsLive(userId, id) || GenerationCancellationRegistry.IsActive(id));
@@ -269,7 +276,8 @@ public static class ScheduleService
             return Skipped(user, scheduleId, string.IsNullOrWhiteSpace(model) ? "No model is set for this schedule." : $"The model '{model}' is not available.", nowUtc);
         }
         SessionLimits limits = SessionLimits.From(settings);
-        JObject host = EnsureHost(user, schedule, settings);
+        (JObject host, string hostError) = EnsureHost(user, schedule, settings);
+        if (host is null) return Skipped(user, scheduleId, hostError, nowUtc);
         string hostId = host["id"].ToString();
         int keep = Math.Min(ScheduleLimits.KeepRuns, limits.MaxChildrenPerParent);
         JObject run = invocation?.PersistentChild(hostId);
@@ -333,7 +341,7 @@ public static class ScheduleService
 
     /// <summary>The chat a schedule's runs are listed under, made the first time it is needed (and again if the user deleted it). Its approval mode follows the schedule's, and a new one takes the prompt rewrite switch of
     /// the chat that made the schedule, which its runs then inherit.</summary>
-    private static JObject EnsureHost(User user, JObject schedule, JObject settings)
+    internal static (JObject Host, string Error) EnsureHost(User user, JObject schedule, JObject settings)
     {
         string scheduleId = schedule[ScheduleFields.Id].ToString();
         JObject host = ThreadStorageService.GetThread(user, schedule[ScheduleFields.HostThreadId]?.ToString());
@@ -348,34 +356,41 @@ public static class ScheduleService
             {
                 assistant = AssistantService.GetActiveAssistantId(settings, user);
             }
-            host = ThreadStorageService.CreateThread(user, assistant, $"Schedule: {schedule[ScheduleFields.Title]}");
+            host = ThreadStorageService.CreateInitializedThread(user, assistant, $"Schedule: {schedule[ScheduleFields.Title]}", null, null,
+                thread => InitializeHost(user, schedule, settings, mode, creator, thread));
             string hostId = host["id"].ToString();
             ScheduleStore.Mutate(user, scheduleId, s =>
             {
                 s[ScheduleFields.HostThreadId] = hostId;
                 return true;
             });
+            return (host, null);
         }
-        // Everything the host is lives on the chat itself; the title is the schedule's, so a generated one would not replace it.
-        return ThreadStorageService.Mutate(user, host["id"].ToString(), thread =>
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(user, host.Value<string>("id"), null, out string leaseError, requireCodeExpectation: false, allowStaleScope: true);
+        if (lease is null) return (null, leaseError);
+        JObject updated = ThreadStorageService.Mutate(user, host["id"].ToString(), thread =>
         {
-            thread[ScheduleFields.HostMarker] = scheduleId;
-            thread["approvalMode"] = mode;
-            if (schedule["task"] is JObject task)
-            {
-                thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
-                thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
-                thread["workspace"] = task["workspace"];
-            }
-            PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
-            // Set every time, from the schedule: the chat that made it may be gone. Runs are sessions under this chat, so the memory guard finds the mark.
-            if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
-            {
-                thread[Documents.ChatDocuments.ThreadFlag] = true;
-            }
-            ThreadStorageService.MarkTitleClaimed(thread);
+            InitializeHost(user, schedule, settings, mode, null, thread);
             return true;
         });
+        return updated is null ? (null, "The task's chat is unavailable.") : (updated, null);
+    }
+
+    private static void InitializeHost(User user, JObject schedule, JObject settings, string mode, JObject creator, JObject thread)
+    {
+        thread[ScheduleFields.HostMarker] = schedule[ScheduleFields.Id];
+        thread["approvalMode"] = mode;
+        if (schedule["task"] is JObject task)
+        {
+            thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
+            thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
+            thread["workspace"] = task["workspace"];
+            ScheduleWorkspaceScope.ApplyToThread(schedule, thread);
+        }
+        PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
+        if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
+            thread[Documents.ChatDocuments.ThreadFlag] = true;
+        ThreadStorageService.MarkTitleClaimed(thread);
     }
 
     /// <summary>Deletes the oldest finished runs so that fewer than <paramref name="keep"/> remain, ready for another. False when that many are still working.</summary>

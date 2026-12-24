@@ -1,3 +1,4 @@
+using System.IO;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
@@ -29,6 +30,28 @@ public static class ScheduleEndpoints
         foreach (JObject schedule in schedules.OfType<JObject>())
         {
             schedule["triggerText"] = TaskRules.Describe(schedule, now);
+            if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
+            {
+                using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+                if (scopeLease is not null && ScheduleWorkspaceScope.Error(user, schedule) is string scopeError)
+                {
+                    schedule["scopeReviewError"] = scopeError;
+                    JObject preview = (JObject)schedule.DeepClone();
+                    if (ScheduleWorkspaceScope.Bind(user, preview, true) is null)
+                    {
+                        schedule["scopeReviewToken"] = preview[ScheduleWorkspaceScope.Token];
+                        List<string> roots = [];
+                        if (preview.Value<string>(ScheduleWorkspaceScope.Project) is { Length: > 0 } projectId)
+                        {
+                            (JObject project, _) = ProjectStore.Get(user, projectId);
+                            roots.AddRange((project?["members"] as JArray ?? []).OfType<JObject>().Select(m => m.Value<string>("workspaceId")));
+                        }
+                        else roots.Add(ScheduleWorkspaceScope.Workspace(preview));
+                        schedule["scopeReviewFolders"] = new JArray(roots.Select(id => WorkspaceService.Resolve(user, id)?.Root)
+                            .Where(path => path is not null).Select(path => PathSandbox.RealPath(Path.GetFullPath(path))));
+                    }
+                }
+            }
             string last = schedule[ScheduleFields.LastThreadId]?.ToString();
             JObject lastRow = string.IsNullOrEmpty(last) ? null : index.FirstOrDefault(t => t["id"]?.ToString() == last);
             if (lastRow is not null)
@@ -157,6 +180,16 @@ public static class ScheduleEndpoints
         }
         string id = request["scheduleId"]?.ToString();
         JObject schedule = ScheduleStore.Get(user, id);
+        if (schedule is not null && request["confirmWorkspaceScope"] is JValue { Type: JTokenType.String } confirmed)
+        {
+            using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+            if (scopeLease is null) return Fail("Workspace settings are changing. Refresh and try again.");
+            JObject updated = (JObject)schedule.DeepClone();
+            if (ScheduleWorkspaceScope.Bind(user, updated, true) is string scopeError) return Fail(scopeError);
+            if (updated.Value<string>(ScheduleWorkspaceScope.Token) != confirmed.ToString()) return Fail("The workspace changed. Refresh and review it again.");
+            return ScheduleStore.TryUpdate(user, updated, schedule) ? new JObject { ["success"] = true, ["id"] = id }
+                : Fail("The task changed. Refresh and try again.");
+        }
         if (schedule is not null && request["enabled"]?.Type == JTokenType.Boolean)
         {
             // Toggle the stored definition instead of overwriting it with an older list response.
@@ -246,6 +279,26 @@ public static class ScheduleEndpoints
         if (schedule is null)
         {
             return Fail(error);
+        }
+        string workspaceForScope = ScheduleWorkspaceScope.Workspace(schedule);
+        using IDisposable scopeLease = !string.IsNullOrEmpty(workspaceForScope) ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (!string.IsNullOrEmpty(workspaceForScope))
+        {
+            if (scopeLease is null) return Fail("Workspace settings are changing. Try again.");
+            if (existing is null || workspaceForScope != ScheduleWorkspaceScope.Workspace(existing))
+            {
+                // A selector shows an identifier, not necessarily the current physical folders.
+                // Explicit review binds that scope after the saved task can display the roots.
+                schedule.Remove(ScheduleWorkspaceScope.Token);
+                schedule.Remove(ScheduleWorkspaceScope.Project);
+                schedule.Remove(ScheduleWorkspaceScope.Revision);
+            }
+        }
+        else
+        {
+            schedule.Remove(ScheduleWorkspaceScope.Token);
+            schedule.Remove(ScheduleWorkspaceScope.Project);
+            schedule.Remove(ScheduleWorkspaceScope.Revision);
         }
         if (schedule["task"]?["branches"] is JArray branches)
         {
