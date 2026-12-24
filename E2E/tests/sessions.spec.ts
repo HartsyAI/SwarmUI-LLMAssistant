@@ -105,7 +105,7 @@ test('a session that finished is told to its chat as a saved session update, bef
         await waitStatus(llm, child, 'done');
 
         await reopen(llm);
-        await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"]`).click();
+        await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
         await clearRequests();
         await send(llm, 'what did it find');
         await expect(lastAssistant(llm)).toContainText('It found 42.');
@@ -434,7 +434,7 @@ test('opening a session shows who started it, and the user can talk to it', asyn
     await expect.poll(async () => (await thread(llm, child)).lastReport).toBe('Followed up.');
     expect((await thread(llm, child)).sessionStatus).toBe('done');
     // A chat that is not a session has no banner.
-    await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"]`).click();
+    await llm.locator(`#llma-thread-list .llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
     await expect(llm.locator('#llma-session-banner')).toHaveCount(0);
 });
 
