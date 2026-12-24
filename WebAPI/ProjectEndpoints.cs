@@ -12,27 +12,32 @@ public static class ProjectEndpoints
 {
     /// <summary>After reviewing the target, detach a project chat to one authorized standalone workspace.</summary>
     public static Task<JObject> LLMAssistantDetachThreadProject(Session session, string threadId, string expectedProjectId,
-        string workspaceId, string expectedWorkspace, string expectedScope, string expectedTargetScope)
+        string workspaceId, string expectedWorkspace, string expectedScope, string expectedTargetScope, string expectedUnboundSource = null)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code projects are not available to this user." });
         if (string.IsNullOrEmpty(expectedProjectId) || string.IsNullOrEmpty(workspaceId) || string.IsNullOrEmpty(expectedTargetScope))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Choose and review a standalone workspace." });
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error,
-            expectedScope: expectedScope, allowStaleScope: true);
+        string error;
+        using IDisposable lease = string.IsNullOrEmpty(expectedScope)
+            ? WorkspaceOperationCoordinator.TryBeginUnboundProjectDetach(session.User, threadId, expectedWorkspace, expectedUnboundSource, out error)
+            : WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out error, expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         JObject binding = ThreadStorageService.GetThread(session.User, threadId);
         if (binding?.Value<string>("mode") != "code" || binding.Value<string>("projectId") != expectedProjectId
             || WorkspaceService.Resolve(session.User, workspaceId == "user:default" ? "" : workspaceId) is null)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The chat or target workspace is unavailable." });
+        string savedScope = binding.Value<string>("scopeToken");
         binding.Remove("projectId");
         binding.Remove("projectRevision");
         binding["workspace"] = workspaceId;
         string token = WorkspaceScope.Compute(session.User, binding);
         if (token is null || token != expectedTargetScope)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The target workspace changed. Review it again." });
-        JObject detached = ThreadStorageService.DetachProject(session.User, threadId, expectedProjectId, expectedScope, workspaceId, token);
-        return Task.FromResult(detached is null ? new JObject { ["success"] = false, ["error"] = "The chat changed. Reopen it and try again." }
+        (JObject detached, string dependencyError) = SessionManager.ChangeScope(session.User, threadId,
+            current => string.IsNullOrEmpty(expectedScope) && WorkspaceScope.UnboundProjectCandidate(current) != expectedUnboundSource
+                ? null : ThreadStorageService.DetachProject(session.User, threadId, expectedProjectId, savedScope, workspaceId, token));
+        return Task.FromResult(detached is null ? new JObject { ["success"] = false, ["error"] = dependencyError }
             : new JObject { ["success"] = true, ["thread"] = detached });
     }
     /// <summary>Lists this user's projects and their workspace IDs, including unavailable members.</summary>

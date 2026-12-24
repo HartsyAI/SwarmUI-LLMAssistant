@@ -1,5 +1,6 @@
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -13,12 +14,14 @@ public static class WorkspaceEndpoints
 {
     /// <summary>Shows the exact target roots for a workspace change without changing the chat.</summary>
     public static Task<JObject> LLMAssistantPreviewWorkspaceBinding(Session session, string threadId, string workspaceId,
-        string expectedWorkspace, string expectedScope, long expectedProjectRevision = 0, bool detachProject = false)
+        string expectedWorkspace, string expectedScope, long expectedProjectRevision = 0, bool detachProject = false, string expectedUnboundSource = null)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code mode is not available." });
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error,
-            expectedScope: expectedScope, allowStaleScope: true);
+        string error;
+        using IDisposable lease = detachProject && string.IsNullOrEmpty(expectedScope)
+            ? WorkspaceOperationCoordinator.TryBeginUnboundProjectDetach(session.User, threadId, expectedWorkspace, expectedUnboundSource, out error)
+            : WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out error, expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         JObject thread = ThreadStorageService.GetThread(session.User, threadId);
         if (thread is null || thread.Value<string>("mode") != "code")
@@ -28,6 +31,8 @@ public static class WorkspaceEndpoints
         if (detachProject)
         {
             if (string.IsNullOrEmpty(projectId)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is not bound to a project." });
+            (JObject allowed, string dependencyError) = SessionManager.ChangeScope(session.User, threadId, current => current);
+            if (allowed is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = dependencyError });
             thread.Remove("projectId");
             thread.Remove("projectRevision");
         }

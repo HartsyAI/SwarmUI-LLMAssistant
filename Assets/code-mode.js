@@ -432,6 +432,7 @@ class LLMACodeMode {
         }
         this.workspaceId = thread?.workspace || '';
         this.scopeToken = thread?.scopeToken || null;
+        this.detachSourceCandidate = thread?.detachSourceCandidate || null;
         this.todos = Array.isArray(thread?.todos) ? thread.todos : [];
         this.listings.clear();
         this.openFolders.clear();
@@ -561,6 +562,7 @@ class LLMACodeMode {
         this.project = null;
         this.workspaceId = '';
         this.scopeToken = null;
+        this.detachSourceCandidate = null;
         this.invalidateWorkspace();
         this.fillPicker();
         this.syncWorkspaceControls();
@@ -824,7 +826,8 @@ class LLMACodeMode {
             llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
             return false;
         }
-        if (LLMAState.activeThreadId && this.workspaceUnconfirmed.has(LLMAState.activeThreadId)) {
+        let unboundDetach = detachProject && !this.scopeToken && !!this.detachSourceCandidate;
+        if (LLMAState.activeThreadId && this.workspaceUnconfirmed.has(LLMAState.activeThreadId) && !unboundDetach) {
             llmaShowToast(this.workspaceBlockMessage(), 'error');
             this.fillPicker();
             return false;
@@ -850,7 +853,10 @@ class LLMACodeMode {
         if (threadId != LLMAState.activeThreadId) {
             return false;
         }
+        let heldUnconfirmed = unboundDetach && llmaLeafCoordinator.unconfirmed.has(threadId);
+        if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.delete(threadId);
         let release = llmaLeafCoordinator.acquire(threadId);
+        if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.add(threadId);
         if (!release) { this.fillPicker(); return false; }
         this.workspaceRevisions.set(threadId, this.workspaceRevision(threadId) + 1);
         this.workspaceChangeThread = threadId;
@@ -920,8 +926,9 @@ class LLMACodeMode {
             if (this.project && !project && !detachProject) throw new Error(translate('This project is unavailable.'));
             let sourceWorkspace = this.workspaceId || 'user:default';
             let sourceScope = this.scopeToken;
+            let unboundSource = detachProject ? this.detachSourceCandidate : null;
             let preview = await llmaRequest('LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: requested, expectedWorkspace: sourceWorkspace,
-                expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0, detachProject });
+                expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0, detachProject, expectedUnboundSource: unboundSource });
             if (!preview?.success || !preview.scopeCandidate) throw new Error(preview?.error || translate('Could not inspect the target workspace.'));
             if (threadId != LLMAState.activeThreadId) return false;
             if (preview.requiresConfirmation || confirmProject || (project && project.revision != actualProject?.revision)) {
@@ -932,7 +939,7 @@ class LLMACodeMode {
             }
             let result = detachProject
                 ? await llmaRequest('LLMAssistantDetachThreadProject', { threadId, expectedProjectId: actualProject?.id, workspaceId: requested,
-                    expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate })
+                    expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate, expectedUnboundSource: unboundSource })
                 : project
                 ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate })
                 : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate });
@@ -1002,6 +1009,7 @@ class LLMACodeMode {
             this.workspaceId = actualId;
             this.project = actualProject;
             this.scopeToken = actualScope;
+            if (detachProject) this.detachSourceCandidate = null;
             this.pendingWorkspace = '';
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {

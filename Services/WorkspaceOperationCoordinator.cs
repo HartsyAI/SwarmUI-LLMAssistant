@@ -135,6 +135,28 @@ public static class WorkspaceOperationCoordinator
         return CheckScope(lease, user, threadId, expectedScope, requireCodeExpectation, allowStaleScope || allowMissing, out error);
     }
 
+    /// <summary>Reserve an unbound project chat only for explicit detachment, matching its displayed saved metadata.</summary>
+    public static IDisposable TryBeginUnboundProjectDetach(User user, string threadId, string expectedWorkspace, string expectedUnboundSource, out string error)
+    {
+        if (string.IsNullOrEmpty(expectedWorkspace) || string.IsNullOrEmpty(expectedUnboundSource))
+        {
+            error = "Reopen the chat and review its saved project before detaching.";
+            return null;
+        }
+        IDisposable lease = BeginChangeCore(user, threadId, expectedWorkspace, out error, requireCodeExpectation: false, allowMissing: false);
+        if (lease is null) return null;
+        try
+        {
+            JObject thread = ThreadStorageService.GetThread(user, threadId);
+            string candidate = WorkspaceScope.UnboundProjectCandidate(thread);
+            if (!string.IsNullOrEmpty(candidate) && candidate == expectedUnboundSource) return lease;
+            error = "This chat's saved project changed. Reopen it before detaching.";
+            lease.Dispose();
+            return null;
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
     private static IDisposable BeginChangeCore(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation, bool allowMissing)
     {
         error = null;

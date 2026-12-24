@@ -12,6 +12,15 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <summary>Fingerprint of the root identities and project membership displayed when a code chat was bound.</summary>
 public static class WorkspaceScope
 {
+    /// <summary>Identifies the saved metadata of an unbound project chat, without asserting that its old folders still exist.</summary>
+    public static string UnboundProjectCandidate(JObject thread)
+    {
+        if (thread?.Value<string>("mode") != "code" || string.IsNullOrEmpty(thread.Value<string>("projectId"))
+            || !string.IsNullOrEmpty(thread.Value<string>("scopeToken"))) return null;
+        string material = new JArray("unbound-project-detach", thread.Value<string>("id"), thread.Value<string>("projectId"),
+            thread["projectRevision"]?.DeepClone(), thread.Value<string>("workspace") ?? "user:default").ToString(Formatting.None);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
+    }
     /// <summary>Computes Code workspace identity for an ordinary Chat that explicitly offers Code tools.</summary>
     public static string ComputeForCodeTools(User user, JObject thread)
     {
@@ -79,6 +88,7 @@ public static class WorkspaceScope
         {
             thread["scopeUpgradeRequired"] = true;
             if (user?.HasPermission(LLMAssistantAPI.PermCodeMode) != true) return thread;
+            if (UnboundProjectCandidate(thread) is string detachCandidate) thread["detachSourceCandidate"] = detachCandidate;
             using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootRead();
             if (lease is null) return thread;
             string candidate = Compute(user, thread);
