@@ -598,9 +598,10 @@ test('a chat becoming active during conversion adopts its new mode', async ({ ll
         await dialog.getByRole('button', { name: 'Move to Code' }).click();
         await expect.poll(() => modeSaved).toBe(true);
         allowGet();
-        await expect(llm.locator('#llma-thread-title')).toHaveText('Moving chat');
+        await expect(llm.locator('#llma-thread-title')).toHaveText('First chat');
         allowSet();
         await expect(dialog).toBeHidden();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('Moving chat');
         await expect(llm.locator('#llma-mode-code')).toBeChecked();
         expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
     }
