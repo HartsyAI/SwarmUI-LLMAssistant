@@ -50,6 +50,11 @@ public abstract class CodeToolBase : ToolHandler
             failure = Fail("This chat is no longer available. Reopen a chat before using its workspace.");
             return null;
         }
+        if (thread?.Value<string>("mode") == "chat" && !WorkspaceScope.IsChatCodeScopeCurrent(user, thread))
+        {
+            failure = Fail("Confirm this chat's current workspace before using Code tools. Open the chat and review its workspace.");
+            return null;
+        }
         if (ctx.Args?["workspaceId"] is JToken requested && requested.Type != JTokenType.String)
         {
             failure = Fail("workspaceId must be a workspace ID string.");

@@ -269,6 +269,8 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantRevertWorkspaceChange, true, PermChat);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantSetThreadMode, true, PermThreads);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantGetWorkspaces, false, PermChat);
+        API.RegisterAPICall(ChatCodeScopeEndpoints.LLMAssistantPreviewChatCodeScope, false, PermChat);
+        API.RegisterAPICall(ChatCodeScopeEndpoints.LLMAssistantBindChatCodeScope, true, PermChat);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantGetProjects, false, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantChangeProject, true, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantRefreshThreadProject, true, PermCodeMode);

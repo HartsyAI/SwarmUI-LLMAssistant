@@ -194,7 +194,7 @@ public static class ToolEndpoints
         }
         // Honors the same per-handler permission gate as agentic execution (enforced inside ExecuteTool),
         // so this endpoint is safe at the chat permission level. assistant/thread context is optional.
-        JObject result = await ToolExecutorService.ExecuteTool(toolId, args, session, assistantId: assistantId, threadId: threadId, modelId: null);
+        JObject result = await ToolExecutorService.ExecuteTool(toolId, args, session, assistantId: assistantId, threadId: threadId, modelId: null, expectedScope: rawInput["expectedScope"]?.ToString());
 
         // When invoked from the in-chat picker (threadId present), persist the call as an assistant
         // message so it survives reload and shows in the thread's Assets — identical to a model-driven call.

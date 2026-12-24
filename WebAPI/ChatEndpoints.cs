@@ -1013,7 +1013,7 @@ public static class ChatEndpoints
                 await SendWsFrame(socket, new JObject { ["contextMessageLimit"] = prepared.MessageLimitOmitted });
             }
             await LLMStreamHelper.StreamToWebSocket(socket, prepared.Input, session, threadId, prepared.AssistantId, ct: cts.Token, clientAssistantMessageId: assistantMessageId, approvalMode: prepared.ApprovalMode,
-                messageLimitOmitted: prepared.MessageLimitOmitted, windowOmitted: prepared.HistoryOverflowMessages);
+                messageLimitOmitted: prepared.MessageLimitOmitted, windowOmitted: prepared.HistoryOverflowMessages, expectedScope: rawInput["expectedScope"]?.ToString());
         }
         catch
         {
@@ -1357,7 +1357,7 @@ public static class ChatEndpoints
                 bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
                 systemPrompt += TurnSetupService.RoleplayGuidance(thread, roleplay);
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
-                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread));
+                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread), rawInput["expectedScope"]?.ToString());
                 systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
@@ -1400,7 +1400,7 @@ public static class ChatEndpoints
                     lane: lane, sendLock: sendLock, parentMessageId: parentUserId,
                     compareGroupId: parentUserId, deviceLabel: L.Device, setActiveLeaf: lane == 0,
                     ct: cts.Token, approvalMode: ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools),
-                    messageLimitOmitted: messageLimitOmitted, windowOmitted: omitted);
+                    messageLimitOmitted: messageLimitOmitted, windowOmitted: omitted, expectedScope: rawInput["expectedScope"]?.ToString());
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {

@@ -517,6 +517,32 @@ class LLMACodeMode {
         return await this.setWorkspace(this.pendingWorkspace);
     }
 
+    /** Before sending a Chat with explicitly enabled Code tools, confirm its exact current workspace if needed. */
+    async ensureChatCodeScope(threadId) {
+        this.chatCodeScopeForSend = false;
+        if (this.isCode || !this.canUse || !llmaEffectiveToolsEnabled()) return true;
+        let workspace = this.workspaceId || 'user:default';
+        let previous = this.scopeToken || '';
+        let version = this.scopeVersion;
+        let preview = await llmaUserAction(() => llmaRequest('LLMAssistantPreviewChatCodeScope', { threadId, expectedWorkspace: workspace, expectedScope: previous }), translate('Could not check the workspace'));
+        if (!preview?.success || threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
+        if (!preview.hasCodeTools) return true;
+        this.chatCodeScopeForSend = true;
+        if (!preview.needsConfirmation) return true;
+        let folders = preview.folders;
+        if (!Array.isArray(folders) || !folders.length || folders.some(folder => !folder.path)) {
+            llmaShowToast(translate('The workspace is unavailable. Review it in Code mode.'), 'error');
+            return false;
+        }
+        let list = folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
+        if (!confirm(`${translate('This assistant has Code tools enabled. Confirm the exact folders those tools may use:')}\n\n${list}`)) return false;
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindChatCodeScope', { threadId, expectedWorkspace: workspace,
+            expectedScope: previous, expectedCandidateScope: preview.scopeCandidate }), translate('Could not confirm the workspace'));
+        if (!reply?.success || !reply.scopeToken || threadId != LLMAState.activeThreadId || version != this.scopeVersion) return false;
+        this.scopeToken = reply.scopeToken;
+        return true;
+    }
+
     /** Carry the visible workspace into a fresh draft, where it will be saved when the first message creates the chat. */
     onNewChat() {
         this.pendingWorkspace = this.workspaceId || this.pendingWorkspace;

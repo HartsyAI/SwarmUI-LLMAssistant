@@ -180,7 +180,17 @@ public static class WorkspaceOperationCoordinator
         try
         {
             JObject thread = ThreadStorageService.GetThread(user, threadId);
-            if (thread?.Value<string>("mode") != "code") return lease;
+            if (thread?.Value<string>("mode") != "code")
+            {
+                // Ordinary Chat requests remain unchanged. A caller naming a confirmed Code scope must not use a later binding.
+                if (!string.IsNullOrEmpty(expectedScope) && (thread?.Value<string>("scopeToken") != expectedScope || !WorkspaceScope.IsChatCodeScopeCurrent(user, thread)))
+                {
+                    error = "This chat's workspace changed. Reopen and review the chat.";
+                    lease.Dispose();
+                    return null;
+                }
+                return lease;
+            }
             string saved = thread.Value<string>("scopeToken");
             if (saved is null && !allowStale)
             {

@@ -12,6 +12,22 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <summary>Fingerprint of the root identities and project membership displayed when a code chat was bound.</summary>
 public static class WorkspaceScope
 {
+    /// <summary>Computes Code workspace identity for an ordinary Chat that explicitly offers Code tools.</summary>
+    public static string ComputeForCodeTools(User user, JObject thread)
+    {
+        if (thread is null) return null;
+        JObject scope = (JObject)thread.DeepClone();
+        scope["mode"] = "code";
+        return Compute(user, scope);
+    }
+
+    /// <summary>Whether a Chat's Code tools are bound to its current workspace identity.</summary>
+    public static bool IsChatCodeScopeCurrent(User user, JObject thread)
+    {
+        if (thread?.Value<string>("mode") != "chat") return true;
+        string saved = thread.Value<string>("scopeToken");
+        return !string.IsNullOrEmpty(saved) && ComputeForCodeTools(user, thread) is string current && saved == current;
+    }
     /// <summary>Whether a binding includes a shared root whose current identity needs explicit confirmation.</summary>
     public static bool NeedsRootConfirmation(User user, JObject thread)
     {

@@ -118,11 +118,22 @@ public static class ProjectInstructionsService
 
     /// <summary>The system prompt with the workspace's instructions added after it, when this chat has a code tool and the user holds <c>llm_code_mode</c>.
     /// Otherwise the prompt is returned as it is.</summary>
-    public static string Append(string systemPrompt, User user, JObject thread, IEnumerable<JObject> enabledTools, int window = 0)
+    public static string Append(string systemPrompt, User user, JObject thread, IEnumerable<JObject> enabledTools, int window = 0, string expectedScope = null)
     {
         if (user is null || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode) || !HasCodeTool(enabledTools))
         {
             return systemPrompt;
+        }
+        if (thread?.Value<string>("mode") == "chat")
+        {
+            if (string.IsNullOrEmpty(expectedScope) || thread.Value<string>("scopeToken") != expectedScope || !WorkspaceScope.IsChatCodeScopeCurrent(user, thread)) return systemPrompt;
+            if (thread["projectId"] is { Type: not JTokenType.Null })
+            {
+                JObject projectChat = (JObject)thread.DeepClone();
+                projectChat["mode"] = "code";
+                string scoped = ReadProject(user, projectChat, window);
+                return scoped is null ? systemPrompt : $"{systemPrompt}\n\n{scoped}";
+            }
         }
         if (thread?["projectId"] is { Type: not JTokenType.Null })
         {

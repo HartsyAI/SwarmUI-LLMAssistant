@@ -74,7 +74,7 @@ public static class ToolExecutorService
     /// (null for a call the user made themselves, which is never gated), <paramref name="callId"/> is the model's id for the call and
     /// <paramref name="hooks"/> is the turn's hooks (null for a call the user made themselves, which hooks never touch).</summary>
     public static async Task<JObject> ExecuteTool(string toolId, JObject args, Session session, string assistantId = null, string threadId = null, string modelId = null, CancellationToken ct = default,
-        ToolApprovalGate gate = null, string callId = null, ToolHookRunner hooks = null, Action<string, string> output = null)
+        ToolApprovalGate gate = null, string callId = null, ToolHookRunner hooks = null, Action<string, string> output = null, string expectedScope = null)
     {
         // Whether the call still has to pass the approval gate (its pre hooks run first, and the gate may wait for the user): a Stop then ends a
         // call that was never allowed to run.
@@ -172,6 +172,10 @@ public static class ToolExecutorService
             string selectedRoot = null;
             if (handler is Tools.BuiltIn.CodeToolBase && handler is not Tools.BuiltIn.CodeTodoTool)
             {
+                JObject confirmedThread = string.IsNullOrEmpty(threadId) ? null : ThreadStorageService.GetThread(session?.User, threadId);
+                if (confirmedThread?.Value<string>("mode") == "chat" && (string.IsNullOrEmpty(expectedScope)
+                    || confirmedThread.Value<string>("scopeToken") != expectedScope || !WorkspaceScope.IsChatCodeScopeCurrent(session?.User, confirmedThread)))
+                    return Error("Confirm this chat's current workspace before using Code tools. Reopen and review the chat.");
                 ToolExecutionContext scope = new() { Args = args ?? new JObject(), Session = session, ThreadId = threadId };
                 selectedWorkspace = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
                 if (selectedWorkspace is null) return scopeFailure;

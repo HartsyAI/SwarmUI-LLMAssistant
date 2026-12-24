@@ -295,7 +295,7 @@ public static class HeadlessTurnService
             }
             CollectingSink sink = new();
             if (prepared.MessageLimitOmitted > 0) notices.Add(new JObject { ["contextMessageLimit"] = prepared.MessageLimitOmitted });
-            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = prepared.ApprovalMode,
+            ToolTurnContext context = new() { Session = session, ThreadId = threadId, AssistantId = prepared.AssistantId, ApprovalMode = prepared.ApprovalMode, ExpectedScope = options["expectedScope"]?.ToString(),
                 MessageLimitOmitted = prepared.MessageLimitOmitted, WindowOmitted = prepared.HistoryOverflowMessages };
             ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(prepared.Input, context, sink, linked.Token);
             if (outcome.StopReason == "error")

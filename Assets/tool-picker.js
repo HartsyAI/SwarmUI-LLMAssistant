@@ -438,6 +438,8 @@ async function llmaRunToolDirect(tool, args) {
     // No chat could be made (it said why): the call would have nowhere to be saved.
     if (!threadId) return;
     if (!await llmaCodeMode.ensurePendingWorkspace() || threadId != LLMAState.activeThreadId) return;
+    if (tool.handlerId?.startsWith('code_') && tool.handlerId != 'code_todo'
+        && (!await llmaCodeMode.ensureChatCodeScope(threadId) || threadId != LLMAState.activeThreadId)) return;
     llmaShowChatPanel();
     llmaOnboarding.onSend();
     const assistantId = llmaChatAssistantId();
@@ -459,7 +461,7 @@ async function llmaRunToolDirect(tool, args) {
             callId,
             assistantId,
             threadId,
-            ...(threadId && llmaCodeMode.isCode ? { expectedWorkspace: llmaCodeMode.workspaceId || 'user:default', expectedScope: llmaCodeMode.scopeToken } : {}),
+            ...(threadId && (llmaCodeMode.isCode || (tool.handlerId?.startsWith('code_') && tool.handlerId != 'code_todo')) ? { expectedWorkspace: llmaCodeMode.workspaceId || 'user:default', expectedScope: llmaCodeMode.scopeToken } : {}),
             messageId: msgId,
         });
         ran = res?.success !== false;

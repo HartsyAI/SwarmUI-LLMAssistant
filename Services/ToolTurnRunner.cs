@@ -18,6 +18,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <see cref="Persist"/>) default to the live host and exist so the runner can be driven in tests.</summary>
 public sealed class ToolTurnContext
 {
+    /// <summary>The workspace identity confirmed by the caller, or a trusted background session's saved identity.</summary>
+    public string ExpectedScope;
     /// <summary>The caller, for tool permissions and the thread.</summary>
     public Session Session;
 
@@ -454,7 +456,7 @@ public static class ToolTurnRunner
         try
         {
             // The model id is the turn's own model: a handler that starts a nested request (captioning) must stay on it.
-            return await ToolExecutorService.ExecuteTool(call.Name, ParseObject(call.Arguments), ctx.Session, ctx.AssistantId, ctx.ThreadId, model, cancel, gate, call.Id, hooks, pump is null ? null : pump.Enqueue);
+            return await ToolExecutorService.ExecuteTool(call.Name, ParseObject(call.Arguments), ctx.Session, ctx.AssistantId, ctx.ThreadId, model, cancel, gate, call.Id, hooks, pump is null ? null : pump.Enqueue, ctx.ExpectedScope);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -88,7 +88,7 @@ public static class TurnSetupService
             : SessionManager.AppendSessionNote(systemPrompt, thread);
         systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
         // A chat with a code tool also follows the workspace's own AGENTS.md (or CLAUDE.md).
-        systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread));
+        systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread), rawInput["expectedScope"]?.ToString());
         // The chat's working memory goes last, verbatim, and is never summarized (see WorkingMemoryService). It is read again after a compaction, which may update it.
         // The section is kept: the budget reports it as its own slice, apart from the instructions around it.
         string basePrompt = systemPrompt;

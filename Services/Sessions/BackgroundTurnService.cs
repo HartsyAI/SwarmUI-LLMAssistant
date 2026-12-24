@@ -358,7 +358,7 @@ public static class BackgroundTurnService
                 await entry.Invocation.ExecuteAsync(session, entry.Limits, cts.Token);
                 return (SessionStatuses.Done, null);
             }
-            JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString() };
+            JObject request = new() { ["model"] = thread[SessionFields.Model]?.ToString(), ["expectedScope"] = thread["scopeToken"]?.DeepClone() };
             PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, entry.ThreadId, thread, request, null, cts.Token, approvalMode: ApprovalPolicy.Normalize(thread["approvalMode"]?.ToString()));
             if (prepared is null || entry.StopRequested)
             {
@@ -368,6 +368,7 @@ public static class BackgroundTurnService
             {
                 Session = session,
                 ThreadId = entry.ThreadId,
+                ExpectedScope = thread.Value<string>("scopeToken"),
                 AssistantId = prepared.AssistantId,
                 ApprovalMode = prepared.ApprovalMode,
                 MessageLimitOmitted = prepared.MessageLimitOmitted,
