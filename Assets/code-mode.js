@@ -794,7 +794,7 @@ class LLMACodeMode {
         }
         let previous = (LLMAState.activeThreadId ? this.workspaceId : this.pendingWorkspace || this.workspaceId) || 'user:default';
         let next = id || 'user:default';
-        if (previous != next && (document.getElementById('llma-input')?.value || llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.hasPending())) {
+        if ((previous != next || confirmProject) && (document.getElementById('llma-input')?.value || llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.hasPending())) {
             llmaShowToast(translate('Send or clear the current draft and attachments before changing projects.'), 'info');
             this.fillPicker();
             return false;
@@ -970,6 +970,7 @@ class LLMACodeMode {
             + `<li class="nav-item"><button type="button" class="nav-link${open('changes')}" data-code-tab="changes"${current('changes')}>${translate('Changes')}${badge(this.changes.length)}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('terminal')}" data-code-tab="terminal"${current('terminal')}>${translate('Terminal')}${badge(this.bashCalls().length)}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('tasks')}" data-code-tab="tasks"${current('tasks')}>${translate('Tasks')}${badge(this.todos.length)}</button></li>`
+            + (LLMAState.activeThreadId && !this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-review-workspace" title="${translate('Review this chat’s workspace')}">${translate('Review folder')}</button></li>` : '')
             + `<li class="nav-item ms-auto"><button type="button" class="basic-button llma-wide-toggle" aria-label="${translate('Expand workspace')}" aria-pressed="${document.getElementById('llma-container').classList.contains('llma-wide')}">&#x2194;</button></li>`
             + `<li class="nav-item"><button type="button" class="btn btn-sm llma-code-refresh" title="${refresh}" aria-label="${refresh}">&#x21BB;</button></li>`
             + '</ul>' + (this.sharedOutputWorkspaces ? `<div class="llma-shared-output-warning small p-2" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</div>` : '')
@@ -988,6 +989,7 @@ class LLMACodeMode {
             event.currentTarget.setAttribute('aria-pressed', document.getElementById('llma-container').classList.toggle('llma-wide'));
         };
         inner.querySelector('.llma-code-refresh').addEventListener('click', () => this.reload());
+        inner.querySelector('.llma-review-workspace')?.addEventListener('click', () => this.setWorkspace(this.workspaceId || 'user:default', { confirmProject: true }));
         if (focused) {
             inner.querySelector(`[data-code-tab="${focused}"]`)?.focus();
         }

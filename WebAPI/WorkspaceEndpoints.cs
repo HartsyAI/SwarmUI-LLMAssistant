@@ -156,7 +156,8 @@ public static class WorkspaceEndpoints
     /// caller's default. Only a workspace the caller may use is accepted.</summary>
     public static Task<JObject> LLMAssistantSetThreadWorkspace(Session session, string threadId, string workspaceId = "", string expectedWorkspace = null, string expectedScope = null, string expectedTargetScope = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string busy, expectedScope: expectedScope);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string busy,
+            expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null)
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = busy });
@@ -167,9 +168,10 @@ public static class WorkspaceEndpoints
         }
         JObject binding = ThreadStorageService.GetThread(session.User, threadId);
         if (binding is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Chat not found." });
+        bool stale = binding.Value<string>("mode") == "code" && binding.Value<string>("scopeToken") != WorkspaceScope.Compute(session.User, binding);
         binding["workspace"] = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
         string scopeToken = WorkspaceScope.Compute(session.User, binding);
-        if (binding.Value<string>("mode") == "code" && WorkspaceScope.NeedsRootConfirmation(session.User, binding) && (scopeToken is null || scopeToken != expectedTargetScope))
+        if (binding.Value<string>("mode") == "code" && (stale || WorkspaceScope.NeedsRootConfirmation(session.User, binding)) && (scopeToken is null || scopeToken != expectedTargetScope))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the target workspace folders before changing this chat." });
         JObject thread = ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId, scopeToken);
         return Task.FromResult(thread is null
