@@ -303,8 +303,13 @@ export const test = base.extend<{ llm: Page }>({
             if (thread.parentThreadId && ids.has(thread.parentThreadId)) {
                 continue;
             }
-            let deleted = await api(page, 'LLMAssistantDeleteThread', { threadId: thread.id });
-            expect(deleted.success).toBe(true);
+            // A completed reply can still be unwinding its workspace lease for a moment.
+            // Retry only that transient busy state; report any other cleanup failure.
+            await expect.poll(async () => {
+                let deleted = await api(page, 'LLMAssistantDeleteThread', { threadId: thread.id });
+                if (!deleted.success && !/finish|operation|running|busy/i.test(deleted.error || '')) throw new Error(JSON.stringify(deleted));
+                return deleted.success;
+            }, { timeout: 15_000 }).toBe(true);
         }
         // Clearing session state falls back to the user's last saved model. Reset that too so a previous
         // tool-availability test cannot swap the comparison lanes or turn a picker change into a re-selection.
