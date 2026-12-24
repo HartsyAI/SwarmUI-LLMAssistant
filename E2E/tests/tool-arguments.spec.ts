@@ -6,13 +6,16 @@ test.afterEach(async ({ llm }) => {
 
 test('manual tool execution rejects invalid arguments instead of running with empty arguments', async ({ llm }) => {
     await enableCodeTools(llm);
+    let created = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Argument parsing', mode: 'code' });
+    expect(created.success).toBe(true);
+    let scope = { threadId: created.thread.id, expectedWorkspace: 'user:default', expectedScope: created.thread.scopeToken };
     for (let args of ['{"path":".",}', '[]', [], 42]) {
-        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', args });
+        let result = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', ...scope, args });
         expect(result).toMatchObject({ success: false, error: 'Tool arguments must be one valid JSON object.' });
     }
-    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', args: {} })).success).toBe(true);
-    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', args: null })).success).toBe(true);
-    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map' })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', ...scope, args: {} })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', ...scope, args: null })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_map', ...scope })).success).toBe(true);
 });
 
 test('malformed tool arguments fail before approval and a valid write still asks', async ({ llm }, testInfo) => {

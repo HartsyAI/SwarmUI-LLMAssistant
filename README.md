@@ -433,6 +433,8 @@ Not covered yet: a server's resources, prompts and requests for the client's hel
 
 ### Code tools and workspaces <a id="code-tools"></a>
 
+Workspace-backed tools, including aliases and extension handlers, require a named chat with a confirmed workspace. Standalone tool tests and threadless API or voice calls cannot run these handlers; use a chat instead. Other tools remain available without a workspace.
+
 In **Code**, the sidebar's **Projects** view groups chats by project. A project can link several workspaces, including local Git checkouts. Expand a project to see its chats or use its **+** button to start a chat with its folders. The composer selects the folder shown in the Workspace panel; the assistant can also request another member by its workspace ID. Each folder needs its own approval. The sidebar also offers Folders, date, assistant and workspace views; older single-workspace chats remain visible.
 
 Use **New project** to name a project and choose already-authorized workspaces. Use the composer to create a personal workspace, or **Open existing folder…** to register a checkout already on the SwarmUI server. Enter its full server path, review the workspace name and confirm **Share and open**. This requires `llm_workspace_roots` and makes the folder available to all Code mode users. Removing a folder from a project or removing the project does not delete its files. When project membership changes, review and refresh each existing project chat before continuing. **Ask** lets you review each proposed edit and command before it runs.

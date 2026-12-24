@@ -856,7 +856,9 @@
         // Re-runs via LLMAssistantExecuteTool (the standalone tool runner) and shows the new
         // result in place. Does NOT amend the conversation history server-side — purely a manual
         // "did the tool start working?" check the user can fire without re-prompting the LLM.
-        if (!success && callBubble && !result.denied && !result.unfinished && !name.startsWith('code_')) {
+        let knownTool = (LLMAState.tools || []).find(tool => tool.id == name);
+        let workspaceTool = !knownTool || typeof llmaToolNeedsWorkspaceScope != 'function' || llmaToolNeedsWorkspaceScope(knownTool);
+        if (!success && callBubble && !result.denied && !result.unfinished && !name.startsWith('code_') && !workspaceTool) {
             const retryBtn = document.createElement('button');
             retryBtn.className = 'basic-button llma-tool-retry-btn';
             retryBtn.type = 'button';
@@ -913,6 +915,11 @@
      */
     async function llmaRetryToolCall(callBubble, button) {
         const toolName = callBubble.getAttribute('data-tool-name');
+        const tool = (LLMAState.tools || []).find(item => item.id == toolName);
+        if (!tool || toolName?.startsWith('code_') || typeof llmaToolNeedsWorkspaceScope != 'function' || llmaToolNeedsWorkspaceScope(tool)) {
+            llmaShowToast(translate('Open the chat and run this workspace tool there.'), 'error');
+            return;
+        }
         let args = {};
         try { args = JSON.parse(callBubble.getAttribute('data-tool-args') || '{}'); }
         catch { /* leave empty — server will error and we'll display that */ }

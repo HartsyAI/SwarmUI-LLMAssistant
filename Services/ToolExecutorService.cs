@@ -120,6 +120,9 @@ public static class ToolExecutorService
             // Extensions may register a workspace-backed handler under any ID. Code permission is tied to behavior, not a naming convention.
             if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
                 return Error("You do not have permission to use Code tools. Ask an admin to grant LLM Code Mode.");
+            // A standalone retry or voice call has no confirmed workspace identity. Never silently run it in the default folder.
+            if (handler is Tools.BuiltIn.CodeToolBase and not Tools.BuiltIn.CodeTodoTool && string.IsNullOrEmpty(threadId))
+                return Error("Workspace tools need a chat with a confirmed workspace. Open a chat and run the tool there.");
             // Check the resolved handler too: an alias or a saved session from an older version can
             // otherwise reach a control tool that is no longer offered to that kind of session.
             if (Schedules.ScheduleRules.BarredFromTasks.Contains(handlerId) && session?.User is User owner && !string.IsNullOrEmpty(threadId))

@@ -64,6 +64,14 @@ public class WorkspaceHandlerPermissionTests
             JObject todoDenied = await ToolExecutorService.ExecuteTool("todo_alias", new JObject(), session);
             Assert.False(todoDenied.Value<bool>("success"));
             Assert.Contains("permission", todoDenied.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+            user.CalculatedRole.Data.PermissionFlags.Add(LLMAssistantAPI.PermCodeMode.ID);
+            JObject standalone = await ToolExecutorService.ExecuteTool("extension_alias", new JObject(), session);
+            Assert.False(standalone.Value<bool>("success"));
+            Assert.Contains("confirmed workspace", standalone.Value<string>("error"));
+            Assert.False(extension.Called);
+            JObject todoWithoutChat = await ToolExecutorService.ExecuteTool("todo_alias", new JObject(), session);
+            Assert.False(todoWithoutChat.Value<bool>("success"));
+            Assert.Contains("task list belongs to a chat", todoWithoutChat.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
         }
         finally { Program.Sessions = previousSessions; Program.NoPersist = noPersist; }
     }

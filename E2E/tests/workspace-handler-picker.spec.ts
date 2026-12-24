@@ -36,3 +36,27 @@ test('manual extension workspace handler uses server scope classification', asyn
         await llm.unroute('**/API/LLMAssistantExecuteTool');
     }
 });
+
+
+test('failed workspace aliases never offer standalone retry', async ({ llm }) => {
+    const result = await llm.evaluate(() => {
+        const state = (0, eval)('LLMAState');
+        const previous = state.tools;
+        state.tools = [
+            { id: 'workspace_alias', handlerId: 'external_workspace_handler', workspaceScopeRequired: true },
+            { id: 'safe_tool', handlerId: 'safe_handler', workspaceScopeRequired: false },
+        ];
+        try {
+            return ['workspace_alias', 'unknown_tool', 'safe_tool'].map((name, index) => {
+                const bubble = document.createElement('div');
+                document.body.appendChild(bubble);
+                (window as any).llmaRenderToolCall(bubble, { id: `retry-${index}`, name, arguments: {} });
+                (window as any).llmaRenderToolResult(bubble, { id: `retry-${index}`, name, result: { success: false, error: 'failed' } });
+                const retry = !!bubble.querySelector('.llma-tool-retry-btn');
+                bubble.remove();
+                return retry;
+            });
+        } finally { state.tools = previous; }
+    });
+    expect(result).toEqual([false, false, true]);
+});

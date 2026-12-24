@@ -92,7 +92,8 @@ test('a code tool cannot fall back to the default project for a nonexistent chat
     expect((missing.result ?? missing).success, JSON.stringify(missing)).toBe(false);
     expect((missing.result ?? missing).error).toMatch(/chat|thread|not found|available/i);
     let threadless = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'code_glob', arguments: { pattern: '*' } });
-    expect(threadless.result?.success, JSON.stringify(threadless)).toBe(true);
+    expect(threadless.result?.success, JSON.stringify(threadless)).toBe(false);
+    expect(threadless.result?.error).toMatch(/confirmed workspace/i);
 });
 
 test('projects contain their own chats, show empty workspaces and start a chat in the chosen workspace', async ({ llm }, testInfo) => {
