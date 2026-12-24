@@ -1,4 +1,4 @@
-import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn, setMode, enableCodeToolsGlobally, resetCodeTools } from './fixtures';
+import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn, toolResults, setMode, enableCodeToolsGlobally, resetCodeTools } from './fixtures';
 
 test.setTimeout(180_000);
 
@@ -50,5 +50,8 @@ test('a project links two existing folders and creates a chat with its selected 
     await expect(approval.last()).toContainText(`docs-${suffix}`);
     await approval.last().locator('button[data-decision="allow"]').click();
     await expect(lastAssistant(llm)).toContainText('Both folders updated.');
+    let results = await toolResults();
+    expect(results[0]).toMatchObject({ success: true, workspaceId: one.id, path: 'source.txt' });
+    expect(results[1]).toMatchObject({ success: true, workspaceId: two.id, path: 'docs.txt' });
     await resetCodeTools(llm);
 });

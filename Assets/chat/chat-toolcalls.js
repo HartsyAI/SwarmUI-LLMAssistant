@@ -276,7 +276,9 @@
         row.appendChild(question);
         if (req.name?.startsWith('code_')) {
             let detail = createDiv('', 'w-100 small text-break');
-            let workspace = document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId;
+            let workspaceId = req.arguments?.workspaceId;
+            let workspace = workspaceId ? (llmaCodeMode.workspaces.find(item => item.id == workspaceId)?.label || workspaceId)
+                : (document.getElementById('llma-workspace-select')?.selectedOptions[0]?.textContent || llmaCodeMode.workspaceId);
             detail.textContent = translate('Workspace') + ': ' + workspace + '. ' + translate(
                 ['code_check', 'code_bash'].includes(req.name) ? 'Runs commands on the server. Review the arguments above.' :
                 req.name == 'code_git' ? 'May change repository state. Review the action above.' : 'May change files. Review the path and contents above.');
