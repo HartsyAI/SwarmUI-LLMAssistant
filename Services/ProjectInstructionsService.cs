@@ -41,21 +41,34 @@ public static class ProjectInstructionsService
     public static string Read(Workspace workspace)
     {
         List<string> sections = [];
+        foreach ((string name, string text) in ReadParts(workspace))
+        {
+            sections.Add(name == LocalFileName
+                ? $"# Local project instructions ({name} in the workspace)\n\n{text}"
+                : $"# Project instructions ({name} in the workspace)\n\n{text}");
+        }
+        return sections.Count == 0 ? null : string.Join("\n\n", sections);
+    }
+
+    /// <summary>Uses the same parser for single workspaces and member-scoped guidance.</summary>
+    private static List<(string Name, string Text)> ReadParts(Workspace workspace)
+    {
+        List<(string Name, string Text)> sections = [];
         foreach (string name in FileNames)
         {
             string text = ReadOne(workspace, name);
             if (text is not null)
             {
-                sections.Add($"# Project instructions ({name} in the workspace)\n\n{text}");
+                sections.Add((name, text));
                 break;
             }
         }
         string local = ReadOne(workspace, LocalFileName);
         if (local is not null)
         {
-            sections.Add($"# Local project instructions ({LocalFileName} in the workspace)\n\n{local}");
+            sections.Add((LocalFileName, local));
         }
-        return sections.Count == 0 ? null : string.Join("\n\n", sections);
+        return sections;
     }
 
     /// <summary>Whether <see cref="Read"/> would find any instructions for the workspace, decided from the files alone (no text is read). A file that is
@@ -152,20 +165,23 @@ public static class ProjectInstructionsService
                 result.Append("\nWorkspace ").Append(alias).Append(" (").Append(id).Append("): unavailable; ask the user to repair access before working there.\n");
                 continue;
             }
-            string instructions;
-            try { instructions = Read(workspace); }
+            List<(string Name, string Text)> sections;
+            try { sections = ReadParts(workspace); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 result.Append("\nWorkspace ").Append(alias).Append(" (").Append(id).Append("): instructions could not be read.\n");
                 continue;
             }
-            if (instructions is null) continue;
+            if (sections.Count == 0) continue;
             result.Append("\n## Instructions for workspace ").Append(alias).Append(" (workspaceId: ").Append(id).Append(")\n");
-            if (instructions.Length > perMember)
+            // Keep room for both the project's own file and its local supplement: one long file cannot hide the other.
+            int perFile = perMember / sections.Count;
+            foreach ((string name, string text) in sections)
             {
-                result.Append(instructions.AsSpan(0, perMember)).Append("\n[The rest of this workspace's instructions was left out.]\n");
+                result.Append(name).Append(":\n");
+                if (text.Length > perFile) result.Append(text.AsSpan(0, perFile)).Append("\n[truncated]\n");
+                else result.Append(text).Append('\n');
             }
-            else result.Append(instructions).Append('\n');
         }
         // Keep a hard bound even if a future schema expands the permitted identifiers.
         return result.Length <= budget ? result.ToString() : result.ToString(0, budget);

@@ -43,6 +43,8 @@ public class ProjectMemberInstructionTests
                 Workspace workspace = WorkspaceService.Resolve(user, id);
                 string file = i == 1 ? "CLAUDE.md" : "AGENTS.md";
                 File.WriteAllText(Path.Combine(workspace.Root, file), $"MEMBER-{i:D2}-RULE\n" + new string('x', 5_000));
+                Directory.CreateDirectory(Path.Combine(workspace.Root, ".llma"));
+                File.WriteAllText(Path.Combine(workspace.Root, ".llma", "AGENTS.local.md"), $"LOCAL-{i:D2}-RULE\n" + new string('y', 1_000));
                 members.Add(new JObject { ["alias"] = name, ["workspaceId"] = id });
             }
             (JObject project, string error) = ProjectStore.Change(user, new JObject { ["action"] = "create", ["name"] = "Large project", ["members"] = members });
@@ -68,12 +70,18 @@ public class ProjectMemberInstructionTests
             {
                 Assert.Contains($"workspaceId: user:member{i:D2}", result);
                 Assert.Contains($"MEMBER-{i:D2}-RULE", result);
+                Assert.Contains($"LOCAL-{i:D2}-RULE", result);
             }
             Assert.Contains("CLAUDE.md", result);
-            Assert.Contains("rest of this workspace's instructions was left out", result);
+            Assert.Contains("[truncated]", result);
             string compact = ProjectInstructionsService.Append("BASE", user, thread, tools, window: 8192);
             Assert.True(compact.Length <= "BASE\n\n".Length + ProjectInstructionsService.MaxCompactProjectChars);
-            for (int i = 0; i < 16; i++) Assert.Contains($"workspaceId: user:member{i:D2}", compact);
+            for (int i = 0; i < 16; i++)
+            {
+                Assert.Contains($"workspaceId: user:member{i:D2}", compact);
+                Assert.Contains($"MEMBER-{i:D2}-RULE", compact);
+                Assert.Contains($"LOCAL-{i:D2}-RULE", compact);
+            }
             thread["scopeToken"] = "stale";
             Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, thread, tools));
             thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
