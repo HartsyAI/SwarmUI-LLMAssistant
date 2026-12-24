@@ -302,7 +302,7 @@
 .llma-thread-item {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 4px;
     padding: 7px 8px;
     border-radius: 7px;
     cursor: pointer;
@@ -332,6 +332,7 @@
 .llma-thread-del,
 .llma-thread-rename {
     visibility: hidden;
+    display: none;
     flex-shrink: 0;
     width: 16px;
     height: 16px;
@@ -344,13 +345,14 @@
     line-height: 1;
     padding: 0;
     border-radius: 3px;
-    display: flex;
     align-items: center;
     justify-content: center;
 }
 .llma-thread-del { font-size: 14px; }
 .llma-thread-item:hover .llma-thread-del,
-.llma-thread-item:hover .llma-thread-rename { visibility: visible; }
+.llma-thread-item:hover .llma-thread-rename,
+.llma-thread-item:focus-within .llma-thread-del,
+.llma-thread-item:focus-within .llma-thread-rename { display: flex; visibility: visible; }
 .llma-thread-del:hover { opacity: 0.9; background: color-mix(in srgb, var(--backend-errored) 15%, transparent); }
 .llma-thread-rename:hover { opacity: 0.9; background: color-mix(in srgb, var(--emphasis) 18%, transparent); }
 

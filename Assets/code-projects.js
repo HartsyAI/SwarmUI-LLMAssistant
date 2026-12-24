@@ -57,7 +57,7 @@ class LLMACodeProjects {
         let edit = project.project && !llmaThreadSelectMode ? `<button type="button" class="llma-project-edit" aria-label="${llmaEscapeHtml(translate('Edit project') + ' ' + project.label)}" title="${llmaEscapeHtml(translate('Edit project'))}">⋯</button>` : '';
         let refresh = project.project && LLMAState.activeThreadId && llmaCodeMode.project?.id == project.project.id && llmaCodeMode.project.revision != project.project.revision
             ? `<button type="button" class="llma-project-refresh" title="${llmaEscapeHtml(translate('Refresh this chat’s project'))}">↻</button>` : '';
-        return `<section class="llma-project-section" data-workspace-id="${id}"><div class="llma-project-header">`
+        return `<section class="llma-project-section" data-project-key="${id}" data-workspace-id="${llmaEscapeHtml(project.workspaceId || '')}"><div class="llma-project-header">`
             + `<button type="button" class="llma-project-toggle" aria-expanded="${expanded}" aria-label="${llmaEscapeHtml(translate(expanded ? 'Collapse project' : 'Expand project') + ' ' + project.label)}">`
             + `${expanded ? '▾' : '▸'} <svg class="llma-folder-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="llma-project-name">${label}</span> <small>${project.threads.length}</small></button>${refresh}${edit}${newChat}</div>`;
     }
@@ -157,11 +157,11 @@ class LLMACodeProjects {
         list.querySelector('.llma-project-retry')?.addEventListener('click', async () => { await this.load(); llmaRenderThreadList(LLMAState.threads); });
         list.querySelector('.llma-project-open')?.addEventListener('click', () => llmaCodeMode.openExistingFolder({ assign: false }));
         for (let section of list.querySelectorAll('.llma-project-section')) {
-            let id = section.dataset.workspaceId;
+            let id = section.dataset.projectKey;
             section.querySelector('.llma-project-toggle')?.addEventListener('click', () => {
                 if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
                 llmaRenderThreadList(LLMAState.threads);
-                Array.from(list.querySelectorAll('.llma-project-section')).find(item => item.dataset.workspaceId == id)?.querySelector('.llma-project-toggle')?.focus({ preventScroll: true });
+                Array.from(list.querySelectorAll('.llma-project-section')).find(item => item.dataset.projectKey == id)?.querySelector('.llma-project-toggle')?.focus({ preventScroll: true });
             });
             let project = this.projects.find(project => `project:${project.id}` == id);
             section.querySelector('.llma-project-edit')?.addEventListener('click', () => this.edit(project));
