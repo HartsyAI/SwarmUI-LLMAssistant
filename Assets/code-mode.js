@@ -22,6 +22,8 @@ class LLMACodeMode {
         this.savedMode = 'chat';
         /** Whether the user holds llm_code_mode. */
         this.canUse = false;
+        /** Shared output paths mean user-prefixed workspace folders are not private. */
+        this.sharedOutputWorkspaces = false;
         /** The workspaces the user may use: {id, label, userOwned}. */
         this.workspaces = [];
         /** The workspace id saved on the chat showing, or '' for the user's default. */
@@ -123,6 +125,7 @@ class LLMACodeMode {
             reply = null;
         }
         this.canUse = !!reply?.canUseCode;
+        this.sharedOutputWorkspaces = !!reply?.sharedOutputWorkspaces;
         this.canManageRoots = !!reply?.canManageRoots;
         this.workspaces = reply?.workspaces || [];
         if (typeof llmaProjects !== 'undefined') await llmaProjects.load();
@@ -969,7 +972,8 @@ class LLMACodeMode {
             + `<li class="nav-item"><button type="button" class="nav-link${open('tasks')}" data-code-tab="tasks"${current('tasks')}>${translate('Tasks')}${badge(this.todos.length)}</button></li>`
             + `<li class="nav-item ms-auto"><button type="button" class="basic-button llma-wide-toggle" aria-label="${translate('Expand workspace')}" aria-pressed="${document.getElementById('llma-container').classList.contains('llma-wide')}">&#x2194;</button></li>`
             + `<li class="nav-item"><button type="button" class="btn btn-sm llma-code-refresh" title="${refresh}" aria-label="${refresh}">&#x21BB;</button></li>`
-            + '</ul><div class="llma-code-body" id="llma-code-body"></div>';
+            + '</ul>' + (this.sharedOutputWorkspaces ? `<div class="llma-shared-output-warning small p-2" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</div>` : '')
+            + '<div class="llma-code-body" id="llma-code-body"></div>';
         for (let button of inner.querySelectorAll('[data-code-tab]')) {
             button.addEventListener('click', () => {
                 this.tab = button.dataset.codeTab;

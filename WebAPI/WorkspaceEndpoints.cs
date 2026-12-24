@@ -68,13 +68,14 @@ public static class WorkspaceEndpoints
     public static Task<JObject> LLMAssistantGetWorkspaces(Session session)
     {
         bool canUse = session.User?.HasPermission(LLMAssistantAPI.PermCodeMode) ?? false;
+        bool sharedOutput = !Program.ServerSettings.Paths.AppendUserNameToOutputPath;
         JArray list = [];
         if (canUse && session.User is not null)
         {
             WorkspaceService.Create(session.User, WorkspaceService.DefaultName, out _);
             foreach (Workspace workspace in WorkspaceService.List(session.User))
             {
-                list.Add(new JObject { ["id"] = workspace.Id, ["label"] = workspace.Label, ["userOwned"] = workspace.UserOwned });
+                list.Add(DescribeWorkspace(workspace, sharedOutput));
             }
         }
         return Task.FromResult(new JObject
@@ -82,8 +83,16 @@ public static class WorkspaceEndpoints
             ["success"] = true,
             ["workspaces"] = list,
             ["canUseCode"] = canUse,
+            ["sharedOutputWorkspaces"] = sharedOutput,
             ["canManageRoots"] = session.User?.HasPermission(LLMAssistantAPI.PermWorkspaceRoots) ?? false,
         });
+    }
+
+    /// <summary>Shared output paths make even user-prefixed workspaces physically shared between accounts.</summary>
+    internal static JObject DescribeWorkspace(Workspace workspace, bool sharedOutput)
+    {
+        bool owned = workspace.UserOwned && !sharedOutput;
+        return new JObject { ["id"] = workspace.Id, ["label"] = workspace.Label, ["userOwned"] = owned, ["shared"] = !owned };
     }
 
     /// <summary>Makes one of the caller's own workspaces. Request: <c>{ name, template? }</c>, where <c>template</c> is one of

@@ -45,7 +45,8 @@ class LLMACodeProjects {
         if (!llmaCodeMode.canUse) return '';
         return `<div class="llma-project-actions"><button type="button" class="llma-project-create" ${this.loaded ? '' : 'disabled'}>+ ${translate('New project')}</button>`
             + (!this.loaded ? `<button type="button" class="llma-project-retry">${translate('Retry loading projects')}</button>` : '')
-            + (llmaCodeMode.canManageRoots ? `<button type="button" class="llma-project-open">${translate('Open existing folder')}</button>` : '') + '</div>';
+            + (llmaCodeMode.canManageRoots ? `<button type="button" class="llma-project-open">${translate('Open existing folder')}</button>` : '') + '</div>'
+            + (llmaCodeMode.sharedOutputWorkspaces ? `<p class="llma-shared-output-warning small" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</p>` : '');
     }
 
     /** A project is a single workspace; selecting it never grants additional folder access. */
@@ -123,6 +124,7 @@ class LLMACodeProjects {
         dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate(project ? 'Edit project' : 'New project')}</h5>
             <label>${translate('Project name')}<input class="form-control" name="name" maxlength="80" required autocomplete="off" value="${llmaEscapeHtml(project?.name || '')}"></label>
             <p>${translate('Choose existing workspaces or local Git checkouts. Shared folders are accessible to other users with Code permission.')}</p>
+            ${llmaCodeMode.sharedOutputWorkspaces ? `<p class="llma-shared-output-warning" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</p>` : ''}
             <p class="text-muted">${translate('Folder aliases give the assistant a short name for each folder. Use letters, numbers, dashes or underscores.')}</p>
             <div class="llma-project-members">${available.map((workspace, index) => `<div class="d-flex gap-2 align-items-center">
                 <label><input type="checkbox" data-index="${index}" ${workspace.member ? 'checked' : ''}> ${llmaEscapeHtml(workspace.label)}${workspace.userOwned === false ? ` (${translate('shared folder')})` : ''}</label>
