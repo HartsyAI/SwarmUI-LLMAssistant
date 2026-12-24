@@ -24,6 +24,8 @@ class LLMACodeMode {
         this.workspaceId = '';
         this.scopeVersion = 0;
         this.workspaceChange = null;
+        /** Prevent workspace changes while a new chat and its initial workspace are being created. */
+        this.creatingThread = false;
         this.readVersion = 0;
         this.changeVersion = 0;
         this.treeVersion = 0;
@@ -380,7 +382,9 @@ class LLMACodeMode {
         }
         let pending = this.pendingWorkspace;
         this.onThreadLoaded(thread);
-        if (this.isCode && pending) {
+        // The initial workspace is saved atomically on creation. A picker change while that
+        // request was pending must still finish before the first turn uses the chat.
+        if (this.isCode && pending && pending != (thread.workspace || 'user:default')) {
             this.pendingWorkspace = pending;
             return await this.ensurePendingWorkspace();
         }
@@ -460,18 +464,22 @@ class LLMACodeMode {
         }
         let current = this.workspaceId || this.pendingWorkspace || 'user:default';
         let options = this.workspaces.map(w => `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`)}</option>`);
+        // A revoked or missing workspace must not appear to have silently changed to another one.
+        if (!this.workspaces.some(w => w.id == current)) {
+            options.unshift(`<option value="${llmaEscapeHtml(current)}" disabled>${llmaEscapeHtml(translate('Unavailable workspace') + ': ' + current)}</option>`);
+        }
         options.push(`<option value="__new__">${translate('New workspace…')}</option>`);
         if (this.canManageRoots) {
             options.push(`<option value="__open__">${translate('Open existing folder…')}</option>`);
         }
         picker.innerHTML = options.join('');
-        picker.disabled = !!this.workspaceChange || LLMAState.isGenerating;
-        picker.value = this.workspaces.some(w => w.id == current) ? current : (this.workspaces[0]?.id || '');
+        picker.disabled = !!this.workspaceChange || this.creatingThread || LLMAState.isGenerating;
+        picker.value = current;
         picker.title = picker.selectedOptions[0]?.textContent || translate('Workspace');
     }
 
     /** Register a server folder with explicit consent to share it with Code users. */
-    openExistingFolder() {
+    openExistingFolder({ assign = true } = {}) {
         let dialog = document.createElement('dialog');
         dialog.className = 'llma-folder-dialog';
         dialog.setAttribute('aria-labelledby', 'llma-open-title');
@@ -540,8 +548,11 @@ class LLMACodeMode {
                     throw new Error(translate('Folder unavailable. Check the server path.'));
                 }
                 dialog.close();
-                if (thread == LLMAState.activeThreadId) {
+                if (assign && thread == LLMAState.activeThreadId) {
                     await this.setWorkspace(workspace);
+                }
+                else if (!assign) {
+                    llmaRenderThreadList(LLMAState.threads);
                 }
             }
             catch (ex) {
@@ -589,6 +600,11 @@ class LLMACodeMode {
 
     /** The dropdown changed: switch workspace, or make a new one. */
     async onPickWorkspace(value) {
+        if (this.creatingThread) {
+            llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
+            this.fillPicker();
+            return;
+        }
         let threadId = LLMAState.activeThreadId;
         if (value == '__open__') {
             this.fillPicker();
@@ -638,6 +654,10 @@ class LLMACodeMode {
 
     /** Points the chat at a workspace (or remembers it for the chat that is about to be made). */
     async setWorkspace(id) {
+        if (this.creatingThread) {
+            llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
+            return false;
+        }
         if (!LLMAState.activeThreadId) {
             this.pendingWorkspace = id;
             this.fillPicker();

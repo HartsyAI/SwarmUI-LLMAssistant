@@ -125,7 +125,7 @@ async function llmaInit() {
 // Start a fresh empty chat session with an assistant without persisting
 // a new thread to the backend. The thread is only saved when the user sends
 // their first message (see llmaSendMessage → llmaCreateThread).
-function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent = true } = {}) {
+function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent = true, restoreInterrupted = true } = {}) {
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
     if (!assistant) return;
     const hadActiveThread = !!LLMAState.activeThreadId;
@@ -185,7 +185,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent =
     llmaRenderEmptyChatGreeting();
     llmaRewriteControls.refresh();
     if (saveCurrent && hadActiveThread) llmaCodeMode.restoreDraft();
-    if (typeof llmaRestoreInterruptedDraft === 'function') llmaRestoreInterruptedDraft();
+    if (restoreInterrupted && typeof llmaRestoreInterruptedDraft === 'function') llmaRestoreInterruptedDraft();
 
     if (persist) {
         llmaRequest('LLMAssistantSetActiveAssistant', { assistantId }).catch(() => {});

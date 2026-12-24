@@ -709,7 +709,7 @@
         LLMAState.isGenerating = active;
         let picker = document.getElementById('llma-workspace-select');
         if (picker) {
-            picker.disabled = active || !!llmaCodeMode.workspaceChange;
+            picker.disabled = active || !!llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread;
         }
         const sendBtn = document.getElementById('llma-send-btn');
         const stopBtn = document.getElementById('llma-stop-btn');

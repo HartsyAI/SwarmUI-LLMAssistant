@@ -337,7 +337,10 @@ function llmaRenderThreadList(threads) {
 
     // Chat and Code are separate views; an older thread with no saved mode is a Chat.
     threads = threads.filter(thread => llmaCodeMode.matchesMode(thread));
+    llmaSyncGroupToggle();
     let customGroups = llmaThreadGroupMode() == 'groups' && !llmaLibrary.searching;
+    let projectView = llmaCodeMode.isCode && llmaThreadGroupMode() == 'projects' && !llmaLibrary.searching;
+    document.getElementById('llma-group-new')?.style.setProperty('display', projectView ? 'none' : '');
 
     // The "+" new-chat icon and the multi-select toggle only make sense once chats exist — the empty
     // state carries its own primary "New Chat" button — so hide them when the list is empty.
@@ -346,7 +349,7 @@ function llmaRenderThreadList(threads) {
     document.getElementById('llma-thread-select-toggle')?.style.setProperty('display', hasChats ? '' : 'none');
     document.getElementById('llma-thread-group-toggle')?.style.setProperty('display', '');
 
-    if (!hasChats && (!customGroups || (!llmaGroups.editor && (!llmaGroups.loaded || !(llmaGroups.data.groups || []).some(g => g.mode == llmaGroups.mode()))))) {
+    if (!hasChats && !projectView && (!customGroups || (!llmaGroups.editor && (!llmaGroups.loaded || !(llmaGroups.data.groups || []).some(g => g.mode == llmaGroups.mode()))))) {
         list.innerHTML = `
             <div class="llma-threads-empty">
                 <button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button>
@@ -368,19 +371,24 @@ function llmaRenderThreadList(threads) {
     let kids = split.kids;
     let entries;
     let customEntries = [];
+    let projectEntries = [];
     if (searching) {
         // No group label: the note above says how many there are.
         entries = [['', roots]];
     }
     else {
         let newestFirst = roots.sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
-        if (customGroups && llmaGroups.loaded) {
+        if (projectView) {
+            projectEntries = llmaProjects.entries(newestFirst);
+            entries = projectEntries.map(project => [project.label, project.threads.filter(thread => thread.pinned).concat(project.threads.filter(thread => !thread.pinned)), project.id]);
+        }
+        else if (customGroups && llmaGroups.loaded) {
             customEntries = llmaGroups.entries(newestFirst);
             entries = customEntries.map(entry => [entry.label, entry.threads, entry.id]);
         }
         let pinned = newestFirst.filter(t => t.pinned && llmaLibrary.canPin(t));
         let rest = pinned.length ? newestFirst.filter(t => !pinned.includes(t)) : newestFirst;
-        if (customGroups && llmaGroups.loaded) {
+        if (projectView || (customGroups && llmaGroups.loaded)) {
             // Custom groups retain pinned chats at the top of their own group.
         }
         else if (llmaThreadGroupMode() == 'workspace') {
@@ -397,19 +405,22 @@ function llmaRenderThreadList(threads) {
         else {
             entries = Object.entries(llmaThreadGroupMode() == 'assistant' ? llmaGroupByAssistant(rest) : llmaGroupByDate(rest));
         }
-        if (pinned.length && !(customGroups && llmaGroups.loaded)) {
+        if (pinned.length && !projectView && !(customGroups && llmaGroups.loaded)) {
             entries.unshift(['Pinned', pinned]);
         }
     }
-    let html = searching ? llmaLibrary.statusHtml(roots.length) : '';
+    let html = searching ? llmaLibrary.statusHtml(roots.length) : projectView ? llmaProjects.actionsHtml() : '';
     if (customGroups && llmaGroups.editor && (!llmaGroups.loaded || !llmaGroups.editor.id || !customEntries.some(e => e.id == llmaGroups.editor.id))) {
         html += llmaGroups.editorHtml({ orphan: !!llmaGroups.editor.id, unavailable: !llmaGroups.loaded });
     }
     if (customGroups && llmaGroups.failed) html += `<div class="llma-threads-empty-sub">${translate('Could not load folders. Chats are shown by date.')}</div>`;
 
     for (const [label, group, groupId] of entries) {
-        if (group.length === 0 && !(customGroups && llmaGroups.loaded)) continue;
-        if (customGroups && llmaGroups.loaded) {
+        if (group.length === 0 && !projectView && !(customGroups && llmaGroups.loaded)) continue;
+        if (projectView) {
+            html += llmaProjects.headerHtml(projectEntries.find(project => project.id == groupId));
+        }
+        else if (customGroups && llmaGroups.loaded) {
             let entry = customEntries.find(e => e.id == groupId);
             let realGroups = customEntries.filter(e => e.id);
             html += groupId ? llmaGroups.headerHtml(entry, realGroups.findIndex(e => e.id == groupId), realGroups.length)
@@ -427,7 +438,7 @@ function llmaRenderThreadList(threads) {
                 }
             }
         };
-        if (!(customGroups && groupId && llmaGroups.collapsed.has(groupId))) {
+        if (!(projectView && llmaProjects.collapsed.has(groupId)) && !(customGroups && groupId && llmaGroups.collapsed.has(groupId))) {
             for (const thread of group) {
                 addRows(thread, 0);
             }
@@ -478,12 +489,15 @@ function llmaRenderThreadList(threads) {
                 ${llmaRenderThreadBranchesHtml(thread)}
                 ${searching ? llmaLibrary.snippetsHtml(thread) : ''}`;
         }
-        if (customGroups && llmaGroups.loaded) {
+        if (projectView) {
+            html += '</section>';
+        }
+        else if (customGroups && llmaGroups.loaded) {
             if (!groupId) html += `<div class="llma-loose-drop">${translate('Move out of folder')}</div>`;
             html += '</section>';
         }
     }
-    if (!hasChats) html += `<div class="llma-threads-empty"><button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button><div class="llma-threads-empty-sub">${translate('Pick an assistant to start a conversation.')}</div></div>`;
+    if (!hasChats && !projectView) html += `<div class="llma-threads-empty"><button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button><div class="llma-threads-empty-sub">${translate('Pick an assistant to start a conversation.')}</div></div>`;
     if (searching) {
         html += llmaLibrary.moreHtml();
     }
@@ -492,6 +506,7 @@ function llmaRenderThreadList(threads) {
     llmaBindThreadListEvents(list);
     list.querySelector('.llma-empty-new-btn')?.addEventListener('click', () => document.getElementById('llma-new-thread-btn')?.click());
     if (customGroups) llmaGroups.bind(list, customEntries);
+    if (projectView) llmaProjects.bind(list);
     if (editingGroup) {
         let input = list.querySelector('#llma-group-name');
         if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(...groupSelection); }
@@ -587,19 +602,19 @@ function llmaBindThreadListEvents(list) {
 /** Current sidebar grouping, remembered per browser. */
 function llmaThreadGroupMode() {
     try {
-        let mode = localStorage.getItem('llma_thread_group');
-        return ['workspace', 'assistant', 'date', 'groups'].includes(mode) ? mode : 'groups';
+        let mode = localStorage.getItem(llmaCodeMode.isCode ? 'llma_code_thread_group' : 'llma_thread_group');
+        return ['workspace', 'assistant', 'date', 'groups', ...(llmaCodeMode.isCode ? ['projects'] : [])].includes(mode) ? mode : llmaCodeMode.isCode ? 'projects' : 'groups';
     }
     catch {
-        return 'groups';
+        return llmaCodeMode.isCode ? 'projects' : 'groups';
     }
 }
 
 /** Change the sidebar grouping, remember it, and re-render. */
 function llmaSetThreadGroupMode(next) {
-    if (!['groups', 'date', 'assistant', 'workspace'].includes(next)) return;
+    if (!['groups', 'date', 'assistant', 'workspace', ...(llmaCodeMode.isCode ? ['projects'] : [])].includes(next)) return;
     try {
-        localStorage.setItem('llma_thread_group', next);
+        localStorage.setItem(llmaCodeMode.isCode ? 'llma_code_thread_group' : 'llma_thread_group', next);
     }
     catch { /* private mode: the choice just won't persist */ }
     llmaSyncGroupToggle();
@@ -610,6 +625,8 @@ function llmaSetThreadGroupMode(next) {
 function llmaSyncGroupToggle() {
     const btn = document.getElementById('llma-thread-group-toggle');
     if (btn) {
+        let projects = btn.querySelector('option[value="projects"]');
+        if (projects) { projects.hidden = !llmaCodeMode.isCode; projects.disabled = !llmaCodeMode.isCode; }
         btn.value = llmaThreadGroupMode();
     }
 }
@@ -852,6 +869,23 @@ function llmaInvalidateThreadNavigation() {
 
 // Server creates the thread (assigns id/timestamps/title); we trust the returned blob.
 async function llmaCreateThread(assistantId) {
+    if (llmaCodeMode.creatingThread) {
+        llmaShowToast(translate('Wait for the new chat to finish opening.'), 'info');
+        return false;
+    }
+    llmaCodeMode.creatingThread = true;
+    llmaCodeMode.fillPicker();
+    try {
+        return await llmaCreateThreadInner(assistantId);
+    }
+    finally {
+        llmaCodeMode.creatingThread = false;
+        llmaCodeMode.fillPicker();
+    }
+}
+
+/** Create a chat and finish its initial settings before the workspace picker can change. */
+async function llmaCreateThreadInner(assistantId) {
     llmaInvalidateThreadNavigation();
     const navigationVersion = llmaThreadNavigationVersion;
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
@@ -859,16 +893,21 @@ async function llmaCreateThread(assistantId) {
 
     let thread;
     let creationScope = llmaCodeMode.scopeVersion;
+    let creationWorkspace = llmaCodeMode.isCode ? llmaCodeMode.pendingWorkspace : '';
     let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion && navigationVersion == llmaThreadNavigationVersion;
     const rewriteCreation = llmaRewriteControls.onThreadCreating();
     try {
-        const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
+        const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, ...(creationWorkspace ? { workspaceId: creationWorkspace } : {}), rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
         if (!result?.success || !result.thread) {
             let error = result?.error || 'Failed to create chat';
             llmaShowToast(error, 'error');
             return stillInDraft() ? false : { navigated: true, error };
         }
         thread = typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread;
+        if (creationWorkspace && thread.workspace != creationWorkspace) {
+            llmaShowToast(translate('Could not confirm the project workspace. Your message was not sent.'), 'error');
+            return stillInDraft() ? false : { navigated: true, error: 'Could not confirm the project workspace' };
+        }
     } catch {
         llmaShowToast('Failed to create chat', 'error');
         return stillInDraft() ? false : { navigated: true, error: 'Failed to create chat' };
@@ -890,6 +929,7 @@ async function llmaCreateThread(assistantId) {
         updatedAt:    thread.updatedAt,
         messageCount: 0,
         mode:         thread.mode,
+        workspace:    thread.workspace,
     });
 
     LLMAState.activeThreadId    = thread.id;

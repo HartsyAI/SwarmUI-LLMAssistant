@@ -312,7 +312,7 @@ public static class ThreadStorageService
     /// <summary>Creates a new empty thread for the given assistant and saves it. Used by the
     /// chat endpoint when the user sends a first message without an existing thread.
     /// Returns the freshly-created thread blob (caller can read the assigned <c>id</c>).</summary>
-    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null)
+    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null)
     {
         string threadId = GenerateThreadId();
         string now = DateTime.UtcNow.ToString("o");
@@ -327,6 +327,12 @@ public static class ThreadStorageService
             ["messages"] = new JArray(),
             ["messageCount"] = 0
         };
+        // The workspace must be part of the first saved version, not a later update. Otherwise
+        // another client or a resumed session could see this new code chat in the default folder.
+        if (!string.IsNullOrEmpty(workspace))
+        {
+            thread["workspace"] = workspace;
+        }
         SaveThread(user, thread);
         return thread;
     }

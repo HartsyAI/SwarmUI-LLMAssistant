@@ -125,7 +125,7 @@ test('a new coding chat keeps its displayed workspace through first-message appr
     expect(JSON.stringify(listed)).toContain('draft-workspace.txt');
 });
 
-test('a failed draft workspace assignment stops the first send and retries safely', async ({ llm }) => {
+test('a failed project chat creation stops the first send and retries safely', async ({ llm }) => {
     let name = 'retry-' + Date.now();
     expect((await api(llm, 'LLMAssistantCreateWorkspace', { name })).success).toBe(true);
     await reopen(llm);
@@ -134,7 +134,7 @@ test('a failed draft workspace assignment stops the first send and retries safel
     await picker.selectOption('user:' + name);
     await setScenarios([turn('retry workspace', [{ name: 'code_write', arguments: { path: 'retry.txt', content: 'ok' } }], 'Retried.')]);
     let attempts = 0;
-    await llm.route('**/API/LLMAssistantSetThreadWorkspace', async route => {
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
         attempts++;
         if (attempts == 1) {
             await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Workspace unavailable' }) });
@@ -940,6 +940,38 @@ test('the workspace picker lists the user\'s workspaces, makes a new one, and po
     await expect(lastAssistant(llm)).toContainText('Started.');
     let newest = (await api(llm, 'LLMAssistantGetThreads')).threads.find((t: any) => t.id !== threadId);
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: newest.id })).thread.workspace).toBe('user:my-project');
+});
+
+test('an unavailable saved workspace stays visible until the user chooses another', async ({ llm }) => {
+    let name = 'unavailable-' + Date.now();
+    let workspaceId = 'user:' + name;
+    expect((await api(llm, 'LLMAssistantCreateWorkspace', { name })).success).toBe(true);
+    let created = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Unavailable workspace chat', mode: 'code' });
+    let threadId = created.thread.id;
+    expect((await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId })).success).toBe(true);
+    expect((await api(llm, 'LLMAssistantSetSessionState', { state: { activeThreadId: threadId } })).success).toBe(true);
+
+    // Simulate a revoked/deleted workspace: keep the saved ID, but omit it from the allowed list.
+    await llm.route('**/API/LLMAssistantGetWorkspaces', async route => {
+        let response = await route.fetch();
+        let reply = await response.json();
+        reply.workspaces = reply.workspaces.filter((workspace: any) => workspace.id != workspaceId);
+        await route.fulfill({ response, json: reply });
+    });
+    try {
+        await reopen(llm);
+        let picker = llm.locator('#llma-workspace-select');
+        await expect(picker).toHaveValue(workspaceId);
+        await expect(picker.locator('option:checked')).toHaveText('Unavailable workspace: ' + workspaceId);
+        await expect(picker.locator('option:checked')).toBeDisabled();
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe(workspaceId);
+        await picker.selectOption('user:default');
+        await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:default');
+        await expect(picker).toHaveValue('user:default');
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetWorkspaces');
+    }
 });
 
 test('new workspace dialog validates names and can be cancelled without changing the workspace', async ({ llm }) => {

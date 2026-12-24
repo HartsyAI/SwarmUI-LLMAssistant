@@ -187,8 +187,9 @@ public static class ChatEndpoints
     /// <summary>Creates a new empty chat thread for the given assistant. The frontend calls this
     /// before sending the first message in a fresh chat; subsequent messages reference the returned
     /// <c>threadId</c>. If <paramref name="assistantId"/> is empty, the user's active assistant is used. <paramref name="rememberChat"/> false marks the chat "don't remember" (the
-    /// automatic memory extractor never reads it) from the start. <paramref name="autoEnhance"/> <c>on</c> / <c>true</c> or <c>off</c> / <c>false</c> gives the chat its own prompt rewrite switch from the start (<c>default</c> or empty: none; anything else is refused).</summary>
-    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null)
+    /// automatic memory extractor never reads it) from the start. <paramref name="autoEnhance"/> <c>on</c> / <c>true</c> or <c>off</c> / <c>false</c> gives the chat its own prompt rewrite switch from the start (<c>default</c> or empty: none; anything else is refused).
+    /// <paramref name="workspaceId"/> optionally picks an authorized workspace for a code chat in its first saved version.</summary>
+    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null)
     {
         if (session?.User is null)
         {
@@ -204,6 +205,10 @@ public static class ChatEndpoints
         {
             return Fail("Code mode needs the LLM Code Mode permission.");
         }
+        if (!string.IsNullOrEmpty(workspaceId) && (string.IsNullOrWhiteSpace(workspaceId) || mode != ThreadModes.Code || WorkspaceService.Resolve(session.User, workspaceId)?.Id != workspaceId))
+        {
+            return Fail("That workspace is not available for this code chat.");
+        }
         if (!Services.PromptRewrite.RewritePolicy.TryReadRequestSwitch(autoEnhance, out bool? rewriteSwitch))
         {
             return Fail("autoEnhance must be on, off, default, true or false.");
@@ -213,7 +218,7 @@ public static class ChatEndpoints
         {
             assistantId = AssistantService.GetActiveAssistantId(settings, session.User);
         }
-        JObject thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode);
+        JObject thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId);
         if (!rememberChat)
         {
             // "Don't remember this chat" chosen before the chat existed: set as the chat is created, in one request, so it can never be lost between two.

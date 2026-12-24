@@ -58,6 +58,8 @@ test('Chat and Code mode show their own conversations without changing their sav
     await expect(llm.locator('#llma-mode-code')).toBeChecked();
     await expect(row(llm, code)).toBeVisible();
     await expect(row(llm, chat)).toHaveCount(0);
+    // Code has its own grouping preference and starts in Projects; choose Folders for this test.
+    await chooseGroups(llm);
     await expect(group(llm, 'Chat shelf')).toHaveCount(0);
     await row(llm, code).locator('.llma-thread-name').click();
     await expect(llm.locator('#llma-thread-title')).toHaveText('Atlas coding session');
@@ -528,6 +530,7 @@ test('an unfinished group name stays in its original mode when switching views',
     await llm.locator('label[for="llma-mode-code"]').click();
     await expect(llm.getByRole('textbox', { name: 'Folder name' })).toHaveCount(0);
     await expect(group(llm, 'Chat draft shelf')).toHaveCount(0);
+    await chooseGroups(llm);
     await llm.locator('#llma-group-new').click();
     await llm.getByRole('textbox', { name: 'Folder name' }).fill('Code draft shelf');
 
