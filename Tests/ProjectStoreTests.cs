@@ -230,6 +230,14 @@ public class ProjectStoreTests
             Assert.Equal("user:two", secondFile.Value<string>("workspaceId"));
             JObject foreignFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:foreign");
             Assert.False(foreignFile.Value<bool>("success"));
+            ToolExecutionContext tool = new() { Session = session, ThreadId = threadId,
+                Args = new JObject { ["path"] = "created.txt", ["content"] = "second only", ["workspaceId"] = "user:two" } };
+            JObject write = await new CodeWriteTool().Execute(tool);
+            Assert.True(write.Value<bool>("success"), write.ToString());
+            Assert.False(File.Exists(Path.Combine(firstRoot.Root, "created.txt")));
+            Assert.Equal("second only", File.ReadAllText(Path.Combine(secondRoot.Root, "created.txt")));
+            Assert.Single(ChangeJournalService.List(user, threadId, secondRoot));
+            Assert.Empty(ChangeJournalService.List(user, threadId, firstRoot));
             using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true))
             {
                 Assert.NotNull(lease);
