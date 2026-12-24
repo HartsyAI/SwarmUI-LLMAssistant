@@ -275,7 +275,13 @@ test('sessions can nest only as deep as the limit, and a chat has a bound on how
     // Direct tools serialize with the child's background turn. Wait before probing its depth limit.
     await waitStatus(llm, child, 'done');
     // The default allows one level: a session cannot start sessions.
-    let deeper = await run(llm, child, 'session_start', { title: 'Grandchild', prompt: 'x', model: 'mock-model' });
+    let deeper: any;
+    await expect.poll(async () => {
+        let response = await api(llm, 'LLMAssistantExecuteTool', { threadId: child, toolId: 'session_start', arguments: { title: 'Grandchild', prompt: 'x', model: 'mock-model' } });
+        if (response.success) { deeper = response.result; return true; }
+        expect(response.error).toContain('already running a reply');
+        return false;
+    }).toBe(true);
     expect(deeper.success).toBe(false);
     expect(deeper.error).toContain('only 1 deep');
     expect((await sessionsOf(llm, child)).length).toBe(0);
