@@ -210,6 +210,16 @@ public static class ThreadEndpoints
         {
             return new JObject { ["success"] = false, ["error"] = "Code mode needs the LLM Code Mode permission." };
         }
+        string expectedMode = rawInput["expectedMode"]?.ToString();
+        if (!ThreadModes.IsValid(expectedMode)) return new JObject { ["success"] = false, ["error"] = "Reopen the chat and confirm its current mode." };
+        string expectedWorkspace = rawInput["expectedWorkspace"]?.ToString();
+        string expectedScope = rawInput["expectedScope"]?.ToString();
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string scopeError,
+            expectedScope: expectedScope, allowStaleScope: mode == ThreadModes.Chat);
+        if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
+        JObject current = ThreadStorageService.GetThread(session.User, threadId);
+        if ((current?.Value<string>("mode") == ThreadModes.Code ? ThreadModes.Code : ThreadModes.Chat) != expectedMode)
+            return new JObject { ["success"] = false, ["error"] = "The chat mode changed. Reopen it and try again." };
         JObject thread = ThreadStorageService.SetMode(session.User, threadId, mode);
         if (thread is null)
         {

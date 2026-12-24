@@ -14,6 +14,8 @@ test('a second client cannot move a workspace during a turn or use stale workspa
     const blocked = await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: made.id, expectedWorkspace: 'user:default', expectedScope: firstScope });
     expect(blocked.success).toBe(false);
     expect(blocked.error).toMatch(/finish|operation/i);
+    const modeChange = await api(llm, 'LLMAssistantSetThreadMode', { threadId, mode: 'chat', expectedMode: 'code', expectedWorkspace: 'user:default', expectedScope: firstScope });
+    expect(modeChange.success).toBe(false);
     const concurrentTool = await api(llm, 'LLMAssistantExecuteTool', { threadId, toolId: 'code_glob', expectedWorkspace: 'user:default', expectedScope: firstScope, arguments: { pattern: '*' } });
     expect(concurrentTool.success).toBe(false);
     expect(concurrentTool.error).toMatch(/running|finish/i);

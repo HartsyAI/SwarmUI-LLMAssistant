@@ -11,11 +11,11 @@ namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 public static class WorkspaceEndpoints
 {
     /// <summary>After explicit user confirmation, binds an older Code chat to its current project and workspace roots.</summary>
-    public static Task<JObject> LLMAssistantBindLegacyWorkspace(Session session, string threadId, string expectedWorkspace)
+    public static Task<JObject> LLMAssistantBindLegacyWorkspace(Session session, string threadId, string expectedWorkspace, string expectedCandidateScope)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code mode is not available." });
-        if (string.IsNullOrEmpty(expectedWorkspace))
+        if (string.IsNullOrEmpty(expectedWorkspace) || string.IsNullOrEmpty(expectedCandidateScope))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the current workspace first." });
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error,
             requireCodeExpectation: false, allowStaleScope: true);
@@ -24,7 +24,7 @@ public static class WorkspaceEndpoints
         if (thread?.Value<string>("mode") != "code" || thread["scopeToken"] is not null)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is already bound or is not a Code chat." });
         string token = WorkspaceScope.Compute(session.User, thread);
-        if (token is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The current project or workspace is unavailable. Repair it before binding." });
+        if (token is null || token != expectedCandidateScope) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The project or workspace changed. Reopen the chat and confirm again." });
         JObject bound = ThreadStorageService.Mutate(session.User, threadId, current =>
         {
             if (current["scopeToken"] is not null) return false;

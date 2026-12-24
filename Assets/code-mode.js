@@ -293,13 +293,21 @@ class LLMACodeMode {
     }
 
     /** Confirm and explicitly change one saved chat's mode, leaving its approval policy and workspace unchanged. */
-    convertThread(threadId) {
+    async convertThread(threadId) {
         let thread = LLMAState.threads.find(t => t.id == threadId);
         let source = thread?.mode == 'code' ? 'code' : 'chat';
         let target = source == 'code' ? 'chat' : 'code';
         let reason = this.conversionError(thread, target);
         if (reason) { llmaShowToast(reason, 'info'); return; }
         if (document.querySelector('.llma-mode-dialog')) return;
+        let displayedWorkspace = threadId == LLMAState.activeThreadId ? (this.workspaceId || 'user:default') : (thread.workspace || 'user:default');
+        let displayedScope = threadId == LLMAState.activeThreadId ? this.scopeToken : null;
+        if (source == 'code' && threadId != LLMAState.activeThreadId) {
+            let loaded = await llmaUserAction(() => llmaRequest('LLMAssistantGetThread', { threadId }), translate('Could not load the chat'));
+            if (!loaded?.thread) return;
+            displayedWorkspace = loaded.thread.workspace || 'user:default';
+            displayedScope = loaded.thread.scopeToken || null;
+        }
         let dialog = document.createElement('dialog');
         dialog.className = 'llma-folder-dialog llma-mode-dialog';
         let heading = target == 'code' ? translate('Move chat to Code?') : translate('Move chat to Chat?');
@@ -335,7 +343,7 @@ class LLMACodeMode {
             // Invalidate reads started before this intent, including when the response is lost after commit.
             this.modeRevisions.set(threadId, this.modeRevision(threadId) + 1);
             try {
-                let reply = await llmaRequest('LLMAssistantSetThreadMode', { threadId, mode: target });
+                let reply = await llmaRequest('LLMAssistantSetThreadMode', { threadId, mode: target, expectedMode: source, expectedWorkspace: displayedWorkspace, expectedScope: displayedScope });
                 if (!reply?.success) throw new Error(reply?.error || translate('Could not move this chat.'));
             }
             catch (ex) {
@@ -435,31 +443,49 @@ class LLMACodeMode {
         this.apply();
         if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         if (this.isCode && !this.scopeToken && thread?.id) {
-            this.bindLegacyWorkspace(thread);
+            this.bindingWorkspace = this.bindLegacyWorkspace(thread);
         }
         else if (this.isCode) {
             this.refreshChanges(thread?.id);
         }
     }
 
-    /** Require confirmation before binding an older chat to its currently available roots. */
+    /** Require confirmation before binding a chat to its currently available roots. */
     async bindLegacyWorkspace(thread) {
         let threadId = thread.id;
         let workspace = thread.workspace || 'user:default';
         this.workspaceUnconfirmed.add(threadId);
         llmaLeafCoordinator.unconfirmed.add(threadId);
         this.syncWorkspaceControls();
-        if (!confirm(translate('This older Code chat needs its current workspace confirmed before it can run. Confirm workspace {0} and its current project folders?').replace('{0}', workspace))) {
+        if (!thread.scopeCandidate) {
+            llmaShowToast(translate('This project is unavailable or has changed. Repair the project before confirming this chat.'), 'error');
+            return;
+        }
+        let project = thread.projectId && llmaProjects.projects.find(item => item.id == thread.projectId);
+        if (thread.projectId && (!project || project.revision != thread.projectRevision)) {
+            llmaShowToast(translate('Load this project before confirming its folders.'), 'error');
+            return;
+        }
+        let folders = thread.scopeCandidateFolders;
+        if (!Array.isArray(folders) || !folders.length || folders.some(folder => !folder.path)) {
+            llmaShowToast(translate('A project folder is unavailable. Repair it before confirming this chat.'), 'error');
+            return;
+        }
+        let members = folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
+        let message = translate('Confirm the current workspace before this Code chat can run: {0}').replace('{0}', workspace);
+        message += `\n\n${translate('Authorized folders')}:\n${members}`;
+        if (!confirm(message)) {
             llmaShowToast(translate('Reopen this chat to confirm its workspace before running code.'), 'info');
             return;
         }
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindLegacyWorkspace', { threadId, expectedWorkspace: workspace }), translate('Could not confirm the workspace'));
+        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindLegacyWorkspace', { threadId, expectedWorkspace: workspace, expectedCandidateScope: thread.scopeCandidate }), translate('Could not confirm the workspace'));
         if (!reply?.success || !reply.thread?.scopeToken || LLMAState.activeThreadId != threadId) return;
         this.scopeToken = reply.thread.scopeToken;
         this.workspaceUnconfirmed.delete(threadId);
         llmaLeafCoordinator.unconfirmed.delete(threadId);
         this.syncWorkspaceControls();
         this.refreshChanges(threadId);
+        return true;
     }
 
     /** Called right after a new chat was created: the workspace picked before it existed is saved on it. */
@@ -469,6 +495,7 @@ class LLMACodeMode {
         }
         let pending = this.pendingWorkspace;
         this.onThreadLoaded(thread);
+        if (this.isCode && !this.scopeToken && !await this.bindingWorkspace) return false;
         // The initial workspace is saved atomically on creation. A picker change while that
         // request was pending must still finish before the first turn uses the chat.
         if (this.isCode && pending && pending != (thread.workspace || 'user:default')) {

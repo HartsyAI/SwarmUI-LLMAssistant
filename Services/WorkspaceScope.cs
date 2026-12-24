@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -11,6 +12,16 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <summary>Fingerprint of the root identities and project membership displayed when a code chat was bound.</summary>
 public static class WorkspaceScope
 {
+    /// <summary>Whether a binding includes a shared root whose current identity needs explicit confirmation.</summary>
+    public static bool NeedsRootConfirmation(User user, JObject thread)
+    {
+        if (thread?.Value<string>("workspace")?.StartsWith(WorkspaceService.RootPrefix, StringComparison.Ordinal) == true) return true;
+        string projectId = thread?.Value<string>("projectId");
+        if (string.IsNullOrEmpty(projectId)) return false;
+        JObject project = ProjectStore.Get(user, projectId).Project;
+        return project?["members"] is JArray members && members.OfType<JObject>()
+            .Any(member => member.Value<string>("workspaceId")?.StartsWith(WorkspaceService.RootPrefix, StringComparison.Ordinal) == true);
+    }
     /// <summary>Computes the live scope without exposing host paths. Call while a workspace lease or the settings lock protects root changes.</summary>
     public static string Compute(User user, JObject thread)
     {
@@ -51,7 +62,30 @@ public static class WorkspaceScope
         if (thread?.Value<string>("mode") == "code" && thread["scopeToken"] is null)
         {
             thread["scopeUpgradeRequired"] = true;
+            if (user?.HasPermission(LLMAssistantAPI.PermCodeMode) != true) return thread;
+            using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootRead();
+            if (lease is null) return thread;
+            string candidate = Compute(user, thread);
+            if (candidate is not null)
+            {
+                thread["scopeCandidate"] = candidate;
+                JArray folders = [];
+                string projectId = thread.Value<string>("projectId");
+                if (!string.IsNullOrEmpty(projectId) && ProjectStore.Get(user, projectId).Project is JObject project)
+                {
+                    foreach (JObject member in ((JArray)project["members"]).OfType<JObject>())
+                        folders.Add(Describe(user, member.Value<string>("workspaceId")));
+                }
+                else folders.Add(Describe(user, thread.Value<string>("workspace") ?? "user:default"));
+                thread["scopeCandidateFolders"] = folders;
+            }
         }
         return thread;
+    }
+
+    private static JObject Describe(User user, string id)
+    {
+        Workspace workspace = WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
+        return new JObject { ["workspaceId"] = id, ["path"] = workspace is null ? null : PathSandbox.RealPath(Path.GetFullPath(workspace.Root)) };
     }
 }

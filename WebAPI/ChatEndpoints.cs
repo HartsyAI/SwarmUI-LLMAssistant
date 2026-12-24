@@ -230,7 +230,8 @@ public static class ChatEndpoints
                 JObject binding = new() { ["mode"] = mode, ["workspace"] = selected.Id, ["projectId"] = projectId, ["projectRevision"] = expectedProjectRevision };
                 string scopeToken = WorkspaceScope.Compute(session.User, binding);
                 if (scopeToken is null) return Fail("The project scope could not be bound.");
-                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision, scopeToken);
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision,
+                    WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? null : scopeToken);
             }
         }
         else
@@ -238,7 +239,8 @@ public static class ChatEndpoints
             if (expectedProjectRevision != 0) return Fail("Choose a code project for this revision.");
             lock (SettingsService.SettingsLock)
             {
-                string scopeToken = mode == ThreadModes.Code ? WorkspaceScope.Compute(session.User, new JObject { ["mode"] = mode, ["workspace"] = workspaceId }) : null;
+                JObject binding = new() { ["mode"] = mode, ["workspace"] = workspaceId };
+                string scopeToken = mode == ThreadModes.Code && !WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? WorkspaceScope.Compute(session.User, binding) : null;
                 thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId, scopeToken: scopeToken);
             }
         }
@@ -255,6 +257,7 @@ public static class ChatEndpoints
         {
             thread = Services.PromptRewrite.RewritePolicy.SetChatSwitch(session.User, thread["id"]?.ToString(), rewrite) ?? thread;
         }
+        WorkspaceScope.ForClient(session.User, thread);
         return new JObject
         {
             ["success"] = true,

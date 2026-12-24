@@ -558,6 +558,7 @@ public static class ThreadStorageService
             {
                 return null;
             }
+            if (thread.Value<string>("mode") != mode) thread.Remove("scopeToken");
             thread["mode"] = mode;
             SaveThread(user, thread);
             return thread;
