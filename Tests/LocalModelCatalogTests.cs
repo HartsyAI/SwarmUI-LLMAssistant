@@ -1,4 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using Xunit;
 using Entry = Hartsy.Extensions.LLMAssistant.Backends.LocalModelDiscovery.Entry;
 
@@ -38,6 +39,34 @@ public sealed class LocalModelCatalogTests
         await worker;
         Assert.Equal(2, index.Count);
         Assert.Equal(1, index.Skipped);
+    }
+
+    [Fact]
+    public async Task PageDeadlineStopsWaitingForBlockedHeaderRead()
+    {
+        using CancellationTokenSource deadline = new();
+        using ManualResetEventSlim resume = new();
+        TaskCompletionSource reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<List<LLMModelInfo>> page = HartsyLocalLLMProvider.ReadPageDetailsAsync(() =>
+        {
+            reading.SetResult();
+            resume.Wait();
+            finished.SetResult();
+            return [];
+        }, deadline.Token);
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            deadline.Cancel();
+            Assert.Null(await page.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.False(finished.Task.IsCompleted);
+        }
+        finally
+        {
+            resume.Set();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]

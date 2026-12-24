@@ -30,12 +30,20 @@ public static class ModelEndpoints
         bool paged = localLimit > 0;
         Task<(ILLMProvider Provider, List<LLMModelInfo> Models, string Error)[]> listings = Task.WhenAll(providers
             .Where(p => p is HartsyLocalLLMProvider ? !paged : !localOnly).Select(p => ListWithTimeout(p, session)));
-        foreach (HartsyLocalLLMProvider local in providers.OfType<HartsyLocalLLMProvider>().Where(_ => paged))
+        // Share one wait budget across local devices. This token never cancels the catalog scan.
+        using CancellationTokenSource deadline = new(ListTimeout);
+        IEnumerable<HartsyLocalLLMProvider> localPages = paged ? providers.OfType<HartsyLocalLLMProvider>() : [];
+        foreach (HartsyLocalLLMProvider local in localPages)
         {
             try
             {
-                (List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped) page = await local.ModelPageAsync(search, localOffset, Math.Min(localLimit, 250), selected, compare,
-                    refresh && session.User.HasPermission(Permissions.ControlModelRefresh));
+                (List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped, bool DetailsTimedOut) page = await local.ModelPageAsync(
+                    search, localOffset, Math.Min(localLimit, 250), selected, compare,
+                    refresh && session.User.HasPermission(Permissions.ControlModelRefresh), deadline.Token);
+                if (page.DetailsTimedOut)
+                {
+                    warnings.Add($"{local.DisplayName} timed out reading model details. Showing names only.");
+                }
                 Append(page.Models);
                 next = page.Next;
                 scanning |= page.Scanning;

@@ -1191,9 +1191,37 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return DescribeModels(OpenCatalog().Models.Page("", 0, int.MaxValue).Rows, _ => true, ct);
     }
 
+    /// <summary>Limit outstanding synchronous file reads even when the filesystem outlives a request.</summary>
+    private static readonly SemaphoreSlim PageReaders = new(4);
+
+    /// <summary>Never let a blocked file read hold the picker open. A timed-out worker keeps its own
+    /// result and its reader slot until the OS returns. Never mutate a page already being serialized.</summary>
+    internal static async Task<List<LLMModelInfo>> ReadPageDetailsAsync(Func<List<LLMModelInfo>> read, CancellationToken deadline)
+    {
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                await PageReaders.WaitAsync(deadline);
+                try
+                {
+                    return read();
+                }
+                finally
+                {
+                    PageReaders.Release();
+                }
+            }, deadline).WaitAsync(deadline);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Both model pickers page through filenames. Only the selected models need header and capability probes.</summary>
-    internal async Task<(List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped)> ModelPageAsync(
-        string search, int offset, int limit, string selected, string compare, bool refresh)
+    internal async Task<(List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped, bool DetailsTimedOut)> ModelPageAsync(
+        string search, int offset, int limit, string selected, string compare, bool refresh, CancellationToken deadline)
     {
         (LocalModelCatalog.Index index, Task scan) = OpenCatalog(refresh);
         if (!scan.IsCompleted)
@@ -1215,7 +1243,8 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         }
         bool Details(LocalModelDiscovery.Entry e) => e.Id.Equals(selected, StringComparison.OrdinalIgnoreCase) || e.Id.Equals(compare, StringComparison.OrdinalIgnoreCase)
             || (string.IsNullOrEmpty(selected) && offset == 0 && string.IsNullOrEmpty(search) && e == rows[0]);
-        return (DescribeModels(rows, Details, CancellationToken.None), next, scanning, index.Skipped);
+        List<LLMModelInfo> models = await ReadPageDetailsAsync(() => DescribeModels(rows, Details, deadline), deadline);
+        return (models ?? DescribeModels(rows, null, CancellationToken.None), next, scanning, index.Skipped, models is null);
     }
 
     private List<LLMModelInfo> DescribeModels(List<LocalModelDiscovery.Entry> entries, Func<LocalModelDiscovery.Entry, bool> details, CancellationToken ct)
@@ -1224,9 +1253,12 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         string deviceLabel = PrimaryDeviceKey();
         string devices = string.Join(",", SupportedDevices());
         Dictionary<string, LoadedModelPlacement> placed = new(StringComparer.Ordinal);
-        foreach (LoadedModelPlacement loaded in Engine?.Text.LoadedPlacements ?? [])
+        if (details is not null)
         {
-            placed[FullPath(loaded.ModelPath)] = loaded;
+            foreach (LoadedModelPlacement loaded in Engine?.Text.LoadedPlacements ?? [])
+            {
+                placed[FullPath(loaded.ModelPath)] = loaded;
+            }
         }
         foreach (LocalModelDiscovery.Entry entry in entries)
         {
@@ -1247,7 +1279,8 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
             };
             models.Add(info);
-            if (!details(entry) && !info.IsLoaded)
+            // A null predicate is the name-only fallback. Skip file access even for resident models.
+            if (details is null || (!details(entry) && !info.IsLoaded))
             {
                 continue;
             }
@@ -1257,12 +1290,14 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 {
                     FileInfo file = new(path);
                     info.SizeBytes = (file.ResolveLinkTarget(true) as FileInfo)?.Length ?? file.Length;
+                    ct.ThrowIfCancellationRequested();
                     GgufModelFacts facts = ReadGgufModelFacts(path);
                     info.ContextLength = facts.ContextLength;
                     info.Family = facts.Family;
                     info.Quantization = facts.Quantization;
                     info.SupportsTools = facts.TemplateTakesTools;
                 }
+                ct.ThrowIfCancellationRequested();
                 AddPlacementAndCapabilities(info, path, placed);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
