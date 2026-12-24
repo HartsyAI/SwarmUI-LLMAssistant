@@ -228,7 +228,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend
             string family = metadata.GetString("general.architecture");
             // The context length is keyed by the architecture ("qwen2.context_length"), so it is only read once that is known.
             uint context = family is null ? 0 : metadata.GetUInt32($"{family}.context_length");
-            // general.file_type is llama.cpp's llama_ftype enum; a value outside this table (or a missing key) leaves the quantization empty.
+            // An unknown or missing GGUF general.file_type leaves the quantization empty.
             string quantization = metadata.GetUInt32("general.file_type", uint.MaxValue) switch
             {
                 0 => "F32",

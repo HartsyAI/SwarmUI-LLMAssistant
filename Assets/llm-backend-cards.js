@@ -125,6 +125,23 @@ class LLMBackendCards {
         }
     }
 
+    /** A separate local backend may still be waiting after startup. Leave its controls and settings alone. */
+    showLocalHint(backend) {
+        let body = document.getElementById(`backend-card-${backend.id}`)?.querySelector('.card-body');
+        if (!body) {
+            return;
+        }
+        let hint = body.querySelector('.llma-local-hint');
+        if (!backend.enabled || backend.status != 'waiting') {
+            hint?.remove();
+        }
+        else if (!hint) {
+            hint = createDiv(null, 'llma-local-hint alert alert-info py-2');
+            hint.textContent = translate('For LLM Assistant, use LLM: Local (HartsyInference GGUF) with Show Advanced off. If you added this separate backend by mistake, switch it off and restart SwarmUI.');
+            body.prepend(hint);
+        }
+    }
+
     /** Organizes each newly rendered LLM card. */
     enhanceAllCards() {
         if (typeof backends_loaded == 'undefined') {
@@ -133,6 +150,9 @@ class LLMBackendCards {
         for (let backend of Object.values(backends_loaded)) {
             let layout = this.layouts[backend.type];
             if (!layout) {
+                if (backend.features?.includes('local_llm') && backend_types[backend.type]?.is_standard == false) {
+                    this.showLocalHint(backend);
+                }
                 continue;
             }
             let cardBody = document.getElementById(`backend-card-${backend.id}`)?.querySelector('.card-body');

@@ -33,8 +33,6 @@ export type GuardResult = {
 
 const LOCAL_LLM = 'llmassistant-hartsy-local';
 const REMOTE_LLM = 'llmassistant-openai';
-/** Core's own llama.cpp backend: runs on SwarmUI's machine. The extension does not send it requests. */
-const CORE_LOCAL_LLM = 'localllama';
 /** Run their model in or beside SwarmUI on its own machine. */
 const LOCAL_IMAGE = ['hartsyinference', 'comfyui_selfstart', 'auto_webui_selfstart'];
 /** Reached by address: local only when the address is this machine and the user vouches for what listens there. */
@@ -99,9 +97,6 @@ export async function checkBackends(client: SwarmClient): Promise<GuardResult> {
         let name = `backend ${backend.id} "${backend.title}" (${backend.type})`;
         if (backend.type === LOCAL_LLM) {
             result.llm.push(backend.id);
-        }
-        else if (backend.type === CORE_LOCAL_LLM) {
-            continue;
         }
         else if (backend.type === REMOTE_LLM || backend.features.includes('llm')) {
             if (!vouchedLocal(backend)) {

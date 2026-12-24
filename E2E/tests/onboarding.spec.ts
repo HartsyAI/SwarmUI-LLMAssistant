@@ -188,7 +188,10 @@ test('with no backend it says how to set one up, links to the backend page, and 
     });
     await asNewUser(llm);
     let guide = llm.locator('#llma-onboarding');
-    await expect(llm.locator('#llma-onboarding-nobackend')).toContainText('Any backend Swarm offers will do');
+    let advice = llm.locator('#llma-onboarding-nobackend');
+    await expect(advice).toContainText('LLM: Local (HartsyInference GGUF)');
+    await expect(advice).toContainText('LLM: Remote (OpenAI-Compatible)');
+    await expect(advice).toContainText('Show Advanced off');
     await expect(guide.locator('li[data-check="backend"]')).toContainText('Server > Backends');
     await expect(llm.locator('#llma-onboarding-done')).toHaveCount(0);
     // The starter set does not need a backend.

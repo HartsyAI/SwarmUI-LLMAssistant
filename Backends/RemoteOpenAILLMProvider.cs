@@ -660,7 +660,7 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
 
     /// <summary>The model's context window in tokens as its listing states it, or -1. Endpoints name it differently: Anthropic
     /// <c>max_input_tokens</c>, OpenRouter and Together <c>context_length</c>, vLLM <c>max_model_len</c>, LM Studio <c>max_context_length</c>,
-    /// llama.cpp's server <c>meta.n_ctx_train</c>. The first one present wins.</summary>
+    /// or <c>meta.n_ctx_train</c> in nested metadata. The first one present wins.</summary>
     internal static int ContextLengthOf(JObject model)
     {
         foreach (string field in new[] { "max_input_tokens", "context_length", "context_window", "max_model_len", "max_context_length" })
