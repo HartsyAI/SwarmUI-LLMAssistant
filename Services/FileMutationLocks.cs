@@ -12,7 +12,9 @@ internal static class FileMutationLocks
     internal static SemaphoreSlim ForPath(string path)
     {
         string canonical = PathSandbox.RealPath(Path.GetFullPath(path));
-        int hash = (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).GetHashCode(canonical);
+        // Case-insensitive filesystems are also common on macOS. A conservative collision
+        // on a case-sensitive filesystem only serializes unrelated writes.
+        int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(canonical);
         return Stripes[(int)((uint)hash % (uint)Stripes.Length)];
     }
 
