@@ -133,7 +133,7 @@ internal static class LocalModelDiscovery
                             }
                         }
                     }
-                    catch (Exception ex) when (IsFileError(ex) || ex is JsonException or InvalidDataException)
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         skipped?.Invoke($"{path}: {ex.Message}");
                     }

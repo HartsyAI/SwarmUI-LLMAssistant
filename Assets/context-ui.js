@@ -616,6 +616,9 @@ class LLMAContextProfiles {
             + `<select id="llma-profile-model" class="form-select form-select-sm flex-grow-1">${options}</select>`
             + `<span class="small text-muted">${translate('Context profile: how much of the window a reply may use, and when a long chat is shortened.')}</span></div>`
             + `<div id="llma-profile-editor"><div class="text-muted p-2">${translate('Loading…')}</div></div>`;
+        if (llmaModelPages.paged) {
+            llmaInitModelSelect2(document.getElementById('llma-profile-model'));
+        }
         document.getElementById('llma-profile-model').addEventListener('change', event => {
             if (!this.canDiscard()) {
                 event.target.value = this.model;

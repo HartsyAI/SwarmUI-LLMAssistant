@@ -244,8 +244,6 @@ async function llmaLoadModels(opts = {}) {
         const models = Array.isArray(result?.models) ? result.models : [];
         LLMAState.availableModels = models;
         LLMAState.loadErrors.models = null;
-        // Empty model list with no API error = no backends running. Distinguish from a load failure
-        // so the welcome banner can show the right copy (and link to Server > Backends).
         LLMAState.noBackendsRunning = models.length == 0 && !result.scanning;
         // Some backends may have timed out / errored while others returned models — surface a
         // non-blocking notice rather than silently dropping them from the list.
@@ -276,7 +274,7 @@ async function llmaLoadModels(opts = {}) {
                     ).join('');
                 }
             } else {
-                sel.innerHTML = `<option value="" disabled>${translate('No models found')}</option>`;
+                sel.innerHTML = `<option value="" disabled>${result.scanning ? translate('Scanning local models…') : translate('No models found')}</option>`;
             }
         }
 
@@ -328,7 +326,7 @@ function llmaInitModelSelect2(sel) {
     // outside .llma-topbar, so scoped selectors miss it — this is why the list looked unstyled).
     let options = { theme: 'bootstrap-5', width: '240px', dropdownCssClass: 'llma-select2-dropdown' };
     if (llmaModelPages.paged) {
-        options.ajax = llmaModelPages.searchOptions();
+        options.ajax = llmaModelPages.searchOptions(sel);
     }
     $sel.select2(options);
     $sel.off('select2:select.llma').on('select2:select.llma', e => {
@@ -342,7 +340,7 @@ function llmaApplyModelSelection() {
     const models = LLMAState.availableModels || [];
     if (!sel || models.length === 0) return;
     const saved = LLMAState.currentModel || LLMAState.settings?.currentModel;
-    if (saved && models.some(m => m.id === saved)) {
+    if (saved && (llmaModelPages.pending(sel, saved) || models.some(m => m.id == saved))) {
         sel.value = saved;
         LLMAState.currentModel = saved;
     }
@@ -514,7 +512,12 @@ function llmaSetupModelSelect() {
             try {
                 llmaStopModelRetry();
                 await llmaLoadModels({ refresh: true });
-                llmaShowToast('Model list refreshed.', 'info');
+                if (LLMAState.loadErrors.models) {
+                    llmaShowToast(LLMAState.loadErrors.models, 'error');
+                }
+                else {
+                    llmaShowToast(llmaModelPages.scanning ? 'Scanning local models…' : 'Model list refreshed.', 'info');
+                }
             } catch (e) {
                 llmaShowToast(llmaShortError(e) || 'Refresh failed', 'error');
             } finally {

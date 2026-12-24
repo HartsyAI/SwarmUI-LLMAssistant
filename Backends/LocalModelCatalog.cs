@@ -143,6 +143,8 @@ internal sealed class LocalModelCatalog
                 {
                     Current = next;
                 }
+                // An invalidation during the walk (for example a completed download) must survive publication.
+                RefreshAt = Environment.TickCount64 + 300_000;
                 CancellationToken token = Lifetime.Token;
                 Worker = Task.Run(() => Populate(next, roots, token), token);
             }
@@ -187,7 +189,10 @@ internal sealed class LocalModelCatalog
                 {
                     Current.Skipped = next.Skipped;
                 }
-                RefreshAt = Environment.TickCount64 + 300_000;
+                if (RefreshAt != 0)
+                {
+                    RefreshAt = Environment.TickCount64 + 300_000;
+                }
             }
         }
     }

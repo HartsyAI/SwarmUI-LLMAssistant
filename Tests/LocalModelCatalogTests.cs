@@ -65,18 +65,18 @@ public sealed class LocalModelCatalogTests
     public void LargeCatalogSearchResumesWithoutDroppingOrRepeatingRows()
     {
         LocalModelCatalog.Index index = new();
-        for (int i = 0; i < 100_000; i++)
+        for (int i = 0; i < 1_000_000; i++)
         {
-            string id = $"model-{i:D5}.gguf";
+            string id = $"model-{i:D6}.gguf";
             index.Add(new(id, Path.Combine("folder", id)));
         }
-        Assert.Equal("model-99999.gguf", index.Find("MODEL-99999.GGUF").Id);
+        Assert.Equal("model-999999.gguf", index.Find("MODEL-999999.GGUF").Id);
         Assert.Null(index.Find(Path.GetFullPath("outside.gguf")));
         (List<Entry> first, int offset) = index.Page("99.GGUF", 0, 100);
         Assert.Equal(100, first.Count);
-        Assert.Equal("model-09999.gguf", first[^1].Id);
-        Assert.Equal("model-10099.gguf", index.Page("99.GGUF", offset, 100).Rows[0].Id);
-        Assert.Equal(-1, index.Page("", 99_900, 100).Next);
+        Assert.Equal("model-009999.gguf", first[^1].Id);
+        Assert.Equal("model-010099.gguf", index.Page("99.GGUF", offset, 100).Rows[0].Id);
+        Assert.Equal(-1, index.Page("", 999_900, 100).Next);
     }
 
     [Fact]

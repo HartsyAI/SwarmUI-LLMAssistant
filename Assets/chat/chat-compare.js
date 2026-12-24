@@ -236,7 +236,7 @@
         selB.innerHTML = html;
         // Default lane B to a DIFFERENT model than lane A when possible (comparison is pointless otherwise).
         let target = LLMAState.compareModelB;
-        if (!target || !models.some(m => m.id === target)) {
+        if (!target || (!llmaModelPages.pending(selB, target) && !models.some(m => m.id == target))) {
             const other = models.find(m => m.id !== LLMAState.currentModel);
             target = (other || models[0]).id;
         }

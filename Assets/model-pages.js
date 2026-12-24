@@ -4,6 +4,7 @@ class LLMAModelPages {
     constructor() {
         this.limit = 100;
         this.paged = false;
+        this.scanning = false;
         this.timer = null;
         this.version = 0;
     }
@@ -20,13 +21,20 @@ class LLMAModelPages {
         if (version != this.version) {
             return null;
         }
+        if (selected != (LLMAState.currentModel || LLMAState.settings?.currentModel || '') || compare != (LLMAState.compareModelB || '')) {
+            // A selection made during a slow refresh takes precedence over the old response.
+            return this.load(opts.poll ? { poll: true } : {});
+        }
+        this.scanning = !!result.scanning;
         if (opts.poll) {
             result.models.push(...LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'));
         }
         if (result.scanning) {
             this.timer = setTimeout(() => llmaLoadModels({ poll: true }), 2000);
             // Don't tear down an open picker every two seconds. Search already sees newly discovered rows.
-            if (opts.poll && LLMAState.availableModels.some(m => m.provider == 'hartsy-local')) {
+            let newlyFound = [selected, compare].some(id => id && result.models.some(m => m.id == id)
+                && !LLMAState.availableModels.some(m => m.id == id));
+            if (opts.poll && !newlyFound && LLMAState.availableModels.some(m => m.provider == 'hartsy-local')) {
                 return null;
             }
         }
@@ -35,7 +43,7 @@ class LLMAModelPages {
     }
 
     /** Select2 asks for one page per scroll. Use server cursors so sparse searches don't rescan earlier pages. */
-    searchOptions() {
+    searchOptions(sel) {
         let offset = 0;
         return {
             delay: 180,
@@ -65,7 +73,12 @@ class LLMAModelPages {
                         }
                         choices.get(model.id).records.push(model);
                     }
-                    success({ results: [...choices.values()], pagination: { more: offset >= 0 } });
+                    let results = [...choices.values()];
+                    let empty = sel.querySelector('option[value=""]');
+                    if (first && !search && empty) {
+                        results.unshift({ id: '', text: empty.textContent });
+                    }
+                    success({ results, pagination: { more: offset >= 0 } });
                 }).catch(error => {
                     if (!cancelled) {
                         failure(error);
@@ -74,6 +87,17 @@ class LLMAModelPages {
                 return { abort: () => { cancelled = true; } };
             }
         };
+    }
+
+    /** Do not silently switch a saved model to the first file while discovery is still reaching it. */
+    pending(sel, id) {
+        if (!this.scanning || !id || LLMAState.availableModels.some(m => m.id == id)) {
+            return false;
+        }
+        let option = new Option(translate('Looking for model') + ' ' + id, id, true, true);
+        option.disabled = true;
+        sel.add(option);
+        return true;
     }
 
     /** Save off-page device choices before the native change handler runs. */

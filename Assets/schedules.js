@@ -423,6 +423,9 @@ class LLMASchedulesSettings {
         document.getElementById('llma-task-browser').hidden = true;
         editor.innerHTML = html;
         editor.style.display = '';
+        if (llmaModelPages.paged) {
+            llmaInitModelSelect2(document.getElementById('llma-sched-model'));
+        }
         this.advanced = new LLMATaskEditor(this, value);
         let picker = document.getElementById('llma-sched-kind');
         picker.disabled = kind == 'advanced';
