@@ -79,6 +79,19 @@ test('Chat and Code mode show their own conversations without changing their sav
     let stored = (await api(llm, 'LLMAssistantGetThreads')).threads as any[];
     expect(stored.find(t => t.id === chat)?.mode || 'chat').toBe('chat');
     expect(stored.find(t => t.id === code)?.mode).toBe('code');
+
+    // Reload with both mode-specific group assignments saved, then verify both views again.
+    await reopen(llm);
+    if (!await llm.locator('#llma-mode-chat').isChecked()) {
+        await llm.locator('label[for="llma-mode-chat"]').click();
+    }
+    await chooseGroups(llm);
+    await expect(group(llm, 'Chat shelf').locator(`.llma-thread-item[data-id="${chat}"]`)).toBeVisible();
+    await expect(row(llm, code)).toHaveCount(0);
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await expect(group(llm, 'Code shelf').locator(`.llma-thread-item[data-id="${code}"]`)).toBeVisible();
+    await expect(row(llm, chat)).toHaveCount(0);
+    await llm.locator('label[for="llma-mode-chat"]').click();
     await llm.screenshot({ path: testInfo.outputPath('chat-mode-list.png') });
 });
 
