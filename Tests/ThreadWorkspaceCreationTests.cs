@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Hartsy.Extensions.LLMAssistant.Tools;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using LiteDB;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -92,5 +94,25 @@ public class ThreadWorkspaceCreationTests
             Assert.Equal(parent.Value<string>("id"), row.Value<string>(SessionFields.Parent));
         }
         finally { Program.NoPersist = previous; }
+    }
+
+    [Fact]
+    public async Task Code_tool_for_missing_chat_fails_without_resolving_the_default_workspace()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = "workspace-missing-" + Guid.NewGuid().ToString("N") };
+        user.SessionHandlerSource = handler;
+        user.MayCreateSessions = true;
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        ToolExecutionContext context = new() { Session = session, ThreadId = "deleted-or-foreign-chat", Args = new JObject { ["path"] = "example.txt" } };
+        JObject result = await new CodeReadTool().Execute(context);
+        Assert.False(result.Value<bool>("success"));
+        Assert.Contains("chat is no longer available", result.Value<string>("error"));
+        Assert.Null(user.GetGenericData(ThreadStorageService.DataName, ThreadStorageService.IndexKey));
     }
 }

@@ -32,6 +32,13 @@ public abstract class CodeToolBase : ToolHandler
             return null;
         }
         JObject thread = string.IsNullOrEmpty(ctx.ThreadId) ? null : Services.ThreadStorageService.GetThread(user, ctx.ThreadId);
+        // A named chat that was deleted or belongs to another user is not a threadless call.
+        // Falling back to the default here could run an old project action in the wrong workspace.
+        if (!string.IsNullOrEmpty(ctx.ThreadId) && thread is null)
+        {
+            failure = Fail("This chat is no longer available. Reopen a chat before using its workspace.");
+            return null;
+        }
         Workspace workspace = WorkspaceService.ResolveForThread(user, thread);
         if (workspace is null)
         {

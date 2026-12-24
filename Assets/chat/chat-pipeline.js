@@ -122,8 +122,8 @@
             queueFollowup();
             return;
         }
-        if (llmaCodeMode.workspaceChange) {
-            llmaShowToast(translate('Wait for the workspace change to finish before sending.'), 'info');
+        if (llmaCodeMode.workspaceBlocked) {
+            llmaShowToast(llmaCodeMode.workspaceBlockMessage(), 'info');
             return;
         }
         if (llmaChatDocuments.isReading()) {

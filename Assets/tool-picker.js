@@ -420,6 +420,10 @@ async function llmaToolFormRun(tool, form) {
 // Executes the tool directly and renders it in the chat as a tool_call + tool_result pair — visually
 // identical to a model-initiated call. The backend persists it into the thread (when threadId is set).
 async function llmaRunToolDirect(tool, args) {
+    if (llmaCodeMode.workspaceBlocked) {
+        llmaShowToast(llmaCodeMode.workspaceBlockMessage(), 'info');
+        return;
+    }
     let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
     if (!release) return;
     try {

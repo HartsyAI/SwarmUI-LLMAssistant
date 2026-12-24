@@ -513,6 +513,8 @@ test('explicit conversion asks first, preserves the chat and clears its old grou
     let org = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
     expect(org.groups.find((g: any) => g.name == 'Old shelf').threads).not.toContain(id);
     expect(org.ungrouped.code).toContain(id);
+    // Code mode opens in Projects; the explicit conversion controls live in Folders.
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
     await openMenu();
     await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Chat' }).click();
     let returnDialog = llm.getByRole('dialog', { name: 'Move chat to Chat?' });

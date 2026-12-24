@@ -41,27 +41,28 @@ class LLMACodeProjects {
     }
 
     /** Start a project draft only after the existing navigation safeguards succeed. */
-    start(workspaceId) {
+    async start(workspaceId) {
         if (!llmaCodeMode.isCode || !llmaCodeMode.canUse || !llmaCodeMode.workspaces.some(workspace => workspace.id == workspaceId)) {
             llmaShowToast(translate('This project workspace is no longer available.'), 'error');
             return;
         }
-        if (LLMAState.isGenerating || llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread) {
+        if (LLMAState.isGenerating || llmaCodeMode.workspaceChanging || llmaCodeMode.creatingThread) {
             llmaShowToast(translate('Wait for the current operation to finish before starting a project chat.'), 'info');
             return;
         }
-        if (llmaAttachmentReading() || LLMAState.attachedImage || (!LLMAState.activeThreadId && llmaChatDocuments.hasPending())) {
+        if (llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.waiting(null).length) {
             llmaShowToast(translate('Send or remove the attachment before starting a project chat.'), 'info');
             return;
         }
         let input = document.getElementById('llma-input');
-        if (!LLMAState.activeThreadId && input?.value.trim()) {
+        if (!LLMAState.activeThreadId && input?.value) {
             llmaShowToast(translate('Send or clear the current draft before starting another project chat.'), 'info');
             return;
         }
         // A draft saved by another Code navigation must not be silently carried into this project.
-        let previousDraft = llmaCodeMode.drafts.get('draft:code');
-        llmaCodeMode.drafts.delete('draft:code');
+        let previousKey = `draft:code:${llmaCodeMode.pendingWorkspace || llmaCodeMode.workspaceId || 'user:default'}`;
+        let previousDraft = llmaCodeMode.drafts.get(previousKey);
+        llmaCodeMode.drafts.delete(previousKey);
         let navigation = llmaThreadNavigationVersion;
         try {
             if (LLMAState.activeAssistantId && LLMAState.assistants.some(assistant => assistant.id == LLMAState.activeAssistantId)) {
@@ -73,10 +74,14 @@ class LLMACodeProjects {
             }
         }
         finally {
-            if (previousDraft !== undefined) llmaCodeMode.drafts.set('draft:code', previousDraft);
+            if (previousDraft !== undefined) llmaCodeMode.drafts.set(previousKey, previousDraft);
         }
         if (llmaThreadNavigationVersion == navigation || LLMAState.activeThreadId) return;
-        llmaCodeMode.setWorkspace(workspaceId);
+        let draftNavigation = llmaThreadNavigationVersion;
+        if (!await llmaCodeMode.setWorkspace(workspaceId, { restoreDraft: false })) return;
+        if (llmaThreadNavigationVersion != draftNavigation || LLMAState.activeThreadId || !llmaCodeMode.isCode
+            || (llmaCodeMode.pendingWorkspace || 'user:default') != workspaceId) return;
+        llmaCodeMode.restoreDraft();
         this.collapsed.delete(workspaceId);
         llmaRenderThreadList(LLMAState.threads);
     }

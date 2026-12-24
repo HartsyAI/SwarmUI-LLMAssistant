@@ -160,6 +160,10 @@ async function llmaSetActiveLeaf(leafId, opts = {}) {
     // Every way of changing the branch comes through here (pager, sidebar, search result, Show later messages, Keep this one).
     if (llmaActions.refuseIfBusy('Stop generation before switching branches')) return;
     const threadId = LLMAState.activeThreadId;
+    if (llmaCodeMode.workspaceUnconfirmed.has(threadId)) {
+        llmaShowToast(llmaCodeMode.workspaceBlockMessage(), 'error');
+        return;
+    }
     if (llmaLeafCoordinator.users.has(threadId)) { llmaLeafCoordinator.notify(threadId); return; }
     // The same leaf can be selected again before the first request finishes.
     const navigationVersion = ++llmaThreadNavigationVersion;
@@ -545,7 +549,7 @@ function llmaBindThreadListEvents(list) {
                 }
                 return;
             }
-            if (item.dataset.id != LLMAState.activeThreadId || (llmaLeafCoordinator.unconfirmed.has(item.dataset.id) && !llmaLeafCoordinator.writes.has(item.dataset.id))) {
+            if (item.dataset.id != LLMAState.activeThreadId || llmaCodeMode.workspaceUnconfirmed.has(item.dataset.id) || (llmaLeafCoordinator.unconfirmed.has(item.dataset.id) && !llmaLeafCoordinator.writes.has(item.dataset.id))) {
                 llmaSwitchThread(item.dataset.id);
             }
             else {
@@ -1001,13 +1005,14 @@ async function llmaSwitchThread(threadId) {
         await llmaLeafCoordinator.settled(threadId);
         if (navigationVersion != llmaThreadNavigationVersion) return;
         let modeRevision = llmaCodeMode.modeRevision(threadId);
+        let workspaceRevision = llmaCodeMode.workspaceRevision(threadId);
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
         // A turn may have started while the chat was loading. Keep its live approval controls attached.
         if (LLMAState.isGenerating || navigationVersion != llmaThreadNavigationVersion) {
             return;
         }
-        if (modeRevision != llmaCodeMode.modeRevision(threadId)) {
-            // A conversion completed while this older thread snapshot was in flight.
+        if (modeRevision != llmaCodeMode.modeRevision(threadId) || workspaceRevision != llmaCodeMode.workspaceRevision(threadId)) {
+            // A conversion or workspace change started while this older snapshot was in flight.
             return await llmaSwitchThread(threadId);
         }
         const thread = result?.thread
@@ -1018,9 +1023,9 @@ async function llmaSwitchThread(threadId) {
             llmaShowToast(translate('Code mode needs the LLM Code Mode permission.'), 'error');
             return;
         }
-        llmaLeafCoordinator.unconfirmed.delete(threadId);
-
         if (!llmaCodeMode.saveDraft()) return;
+        llmaLeafCoordinator.unconfirmed.delete(threadId);
+        llmaCodeMode.workspaceUnconfirmed.delete(threadId);
 
         LLMAState.activeThreadId    = thread.id;
         LLMAState.activeThreadContextProfile = thread.contextProfile || null;
@@ -1328,6 +1333,7 @@ function llmaShowWelcome({ saveCurrent = true } = {}) {
     if (chat)    chat.style.display    = 'none';
     llmaPlaceModelPicker();
     LLMAState.activeThreadId = null;
+    llmaCodeMode.syncWorkspaceControls();
     if (saveCurrent && hadActiveThread) llmaCodeMode.restoreDraft();
     llmaSessions.onThreadLoaded(null);
     LLMAState.activeThreadAssistantId = null;
