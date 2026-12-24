@@ -44,9 +44,42 @@ public static class ChangeJournalService
         return PathSandbox.HasNoLinkBelow(user.OutputDirectory, folder) ? folder : null;
     }
 
-    /// <summary>The recorder for a chat's workspace, or null when nothing can be recorded (no chat, so a call made outside one).</summary>
+    /// <summary>
+    /// Picks a workspace's journal without moving or deleting a legacy journal. New workspaces have
+    /// separate folders, so two roots containing the same relative filename cannot share a baseline.
+    /// </summary>
+    internal static string WorkspaceFolder(string threadFolder, Workspace workspace)
+    {
+        if (threadFolder is null || workspace is null || string.IsNullOrEmpty(workspace.Id) || workspace.Id.Length > 70) return null;
+        lock (JournalLock)
+        {
+            string legacy = Path.Combine(threadFolder, JournalFile);
+            if (File.Exists(legacy) && new FileInfo(legacy).LinkTarget is null)
+            {
+                try
+                {
+                    JObject existing = JObject.Parse(File.ReadAllText(legacy));
+                    if (existing["workspace"]?.Type == JTokenType.String && existing.Value<string>("workspace") == workspace.Id) return threadFolder;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException)
+                {
+                    // Preserve damaged legacy data untouched; never replace it to start another workspace.
+                    Logs.Warning($"[LLMAssistant] Could not identify legacy change journal: {ex.Message}");
+                }
+            }
+            // Hex encoding is injective even on case-insensitive file systems, and avoids path separators.
+            string key = Convert.ToHexString(Encoding.UTF8.GetBytes(workspace.Id));
+            string folder = Path.Combine(threadFolder, "workspaces", key);
+            return PathSandbox.HasNoLinkBelow(threadFolder, folder) ? folder : null;
+        }
+    }
+
+    /// <summary>The recorder for a chat's workspace, or null when it cannot be recorded safely.</summary>
     public static ChangeRecorder RecorderFor(User user, string threadId, Workspace workspace)
-        => FolderFor(user, threadId) is not { } folder || workspace is null ? null : new ChangeRecorder(folder, workspace);
+    {
+        string folder = WorkspaceFolder(FolderFor(user, threadId), workspace);
+        return folder is null ? null : new ChangeRecorder(folder, workspace);
+    }
 
     /// <summary>Removes a chat's journal and everything saved with it.</summary>
     public static void DeleteForThread(User user, string threadId)
@@ -82,28 +115,55 @@ public static class ChangeJournalService
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    /// <summary>Reads a chat's journal for the workspace it is in. A journal made for another workspace is discarded: its paths mean something else now.</summary>
+    /// <summary>Reads a journal for its own workspace. Damaged or foreign data is never deleted or replaced.</summary>
     private static JObject Load(string folder, Workspace workspace)
     {
         string path = Path.Combine(folder, JournalFile);
+        // LinkTarget can exist even when its target does not. Do not create through a dangling link.
+        if (new FileInfo(path).LinkTarget is not null)
+        {
+            Logs.Warning("[LLMAssistant] Change journal is a link; it was left untouched.");
+            return null;
+        }
         if (File.Exists(path))
         {
             try
             {
+                if (new FileInfo(path).LinkTarget is not null)
+                {
+                    Logs.Warning("[LLMAssistant] Change journal is a link; it was left untouched.");
+                    return null;
+                }
                 JObject journal = JObject.Parse(File.ReadAllText(path));
                 // Every entry is read as an object that names its path; a journal of another shape is not one of ours.
                 if (journal["workspace"]?.ToString() == workspace.Id && journal["files"] is JObject files && files.Properties().All(p => p.Value is JObject entry && entry["path"]?.Type == JTokenType.String))
                 {
-                    return journal;
+                    // Old journals have no root identity; preserve their legacy behavior. New journals
+                    // bind the workspace ID to its real path, so reusing an ID for another root cannot
+                    // apply an unrelated baseline there.
+                    JToken rootToken = journal["workspaceRoot"];
+                    if (rootToken is not null && rootToken.Type != JTokenType.String)
+                    {
+                        Logs.Warning("[LLMAssistant] Change journal has an invalid root identity; it was left untouched.");
+                        return null;
+                    }
+                    string savedRoot = rootToken?.Value<string>();
+                    string actualRoot = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root)));
+                    if (savedRoot is null || savedRoot.Equals(actualRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        return journal;
+                    }
                 }
-                Directory.Delete(folder, recursive: true);
+                Logs.Warning("[LLMAssistant] Change journal is malformed or belongs to another workspace; it was left untouched.");
+                return null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException)
             {
-                Logs.Warning($"[LLMAssistant] Change journal unreadable, starting a new one: {ex.Message}");
+                Logs.Warning($"[LLMAssistant] Change journal unreadable; it was left untouched: {ex.Message}");
+                return null;
             }
         }
-        return new JObject { ["workspace"] = workspace.Id, ["total"] = 0L, ["files"] = new JObject() };
+        return new JObject { ["workspace"] = workspace.Id, ["workspaceRoot"] = Path.TrimEndingDirectorySeparator(PathSandbox.RealPath(Path.GetFullPath(workspace.Root))), ["total"] = 0L, ["files"] = new JObject() };
     }
 
     /// <summary>Writes the journal back.</summary>
@@ -119,6 +179,7 @@ public static class ChangeJournalService
         lock (JournalLock)
         {
             JObject journal = Load(folder, workspace);
+            if (journal is null) return;
             JObject files = (JObject)journal["files"];
             // Against the root's real place, as the path is real: a root reached through a link would otherwise give a path that climbs out.
             string relative = PathSandbox.Relative(PathSandbox.RealPath(workspace.Root), fullPath);
@@ -161,6 +222,7 @@ public static class ChangeJournalService
         lock (JournalLock)
         {
             JObject journal = Load(folder, workspace);
+            if (journal is null) return;
             if (((JObject)journal["files"])[KeyFor(PathSandbox.Relative(PathSandbox.RealPath(workspace.Root), fullPath))] is JObject entry && File.Exists(fullPath))
             {
                 entry["lastHash"] = HashFile(fullPath);
@@ -184,7 +246,7 @@ public static class ChangeJournalService
 
     /// <summary>The files the chat's tools changed that now differ from before, in path order. <paramref name="withDiff"/> adds each one's diff.</summary>
     public static List<FileChange> List(User user, string threadId, Workspace workspace, bool withDiff = false, string onlyPath = null)
-        => FolderFor(user, threadId) is { } folder ? List(folder, workspace, withDiff, onlyPath) : [];
+        => WorkspaceFolder(FolderFor(user, threadId), workspace) is { } folder ? List(folder, workspace, withDiff, onlyPath) : [];
 
     /// <summary>The same, for the journal kept in <paramref name="folder"/>.</summary>
     internal static List<FileChange> List(string folder, Workspace workspace, bool withDiff = false, string onlyPath = null)
@@ -197,6 +259,7 @@ public static class ChangeJournalService
                 return changes;
             }
             JObject journal = Load(folder, workspace);
+            if (journal is null) return changes;
             foreach (JProperty property in ((JObject)journal["files"]).Properties().OrderBy(p => p.Value["path"]?.ToString(), StringComparer.Ordinal))
             {
                 JObject entry = (JObject)property.Value;
@@ -298,7 +361,7 @@ public static class ChangeJournalService
     /// <summary>Puts a file back as it was before the chat's tools changed it, or every changed file when <paramref name="onlyPath"/> is null.
     /// A file that changed since the assistant last wrote it is left alone unless <paramref name="force"/> is set.</summary>
     public static RevertResult Revert(User user, string threadId, Workspace workspace, string onlyPath, bool force)
-        => FolderFor(user, threadId) is { } folder ? Revert(folder, workspace, onlyPath, force) : new RevertResult([], [], []);
+        => WorkspaceFolder(FolderFor(user, threadId), workspace) is { } folder ? Revert(folder, workspace, onlyPath, force) : new RevertResult([], [], []);
 
     /// <summary>The same, for the journal kept in <paramref name="folder"/>.</summary>
     internal static RevertResult Revert(string folder, Workspace workspace, string onlyPath, bool force)
@@ -311,6 +374,11 @@ public static class ChangeJournalService
                 return result;
             }
             JObject journal = Load(folder, workspace);
+            if (journal is null)
+            {
+                result.Failed.Add((onlyPath ?? "", "The change journal is unreadable or belongs to another workspace; it was left untouched."));
+                return result;
+            }
             JObject files = (JObject)journal["files"];
             foreach (JProperty property in files.Properties().ToList())
             {

@@ -167,12 +167,15 @@ public sealed class ChangeJournalTests : IDisposable
     [InlineData("\"text\"")]
     [InlineData("{}")]
     [InlineData("{\"path\":7}")]
-    public void AJournalOfAnotherShapeIsStartedAgainNotAnError(string entry)
+    public void AJournalOfAnotherShapeIsLeftUntouched(string entry)
     {
         Directory.CreateDirectory(_journalFolder);
-        File.WriteAllText(Path.Combine(_journalFolder, "journal.json"), $"{{\"workspace\":\"{_workspace.Id}\",\"total\":0,\"files\":{{\"x\":{entry}}}}}");
+        string path = Path.Combine(_journalFolder, "journal.json");
+        string raw = $"{{\"workspace\":\"{_workspace.Id}\",\"total\":0,\"files\":{{\"x\":{entry}}}}}";
+        File.WriteAllText(path, raw);
         Assert.Empty(Changes(withDiff: true));
         Assert.Empty(ChangeJournalService.Revert(_journalFolder, _workspace, onlyPath: null, force: true).Reverted);
+        Assert.Equal(raw, File.ReadAllText(path));
     }
 
     // ---- the journal --------------------------------------------------------------------------------------
@@ -319,13 +322,78 @@ public sealed class ChangeJournalTests : IDisposable
     }
 
     [Fact]
-    public async Task AJournalForAnotherWorkspaceIsDiscarded()
+    public async Task AJournalForAnotherWorkspaceIsPreserved()
     {
         await Write("a.txt", "x\n");
         Workspace other = new("user:other", "other", Path.Combine(_base, "other"), true);
         Directory.CreateDirectory(other.Root);
 
         Assert.Empty(ChangeJournalService.List(_journalFolder, other));
+        Assert.True(File.Exists(Path.Combine(_journalFolder, "journal.json")));
+        Assert.Single(Changes());
+    }
+
+    [Fact]
+    public async Task TwoWorkspacesKeepIndependentBaselinesForTheSameRelativePath()
+    {
+        Workspace first = _workspace;
+        Workspace second = new("user:second", "second", Path.Combine(_base, "second"), true);
+        Directory.CreateDirectory(second.Root);
+        string firstFile = Path.Combine(first.Root, "same.txt"), secondFile = Path.Combine(second.Root, "same.txt");
+        File.WriteAllText(firstFile, "first before\n");
+        File.WriteAllText(secondFile, "second before\n");
+        string firstJournal = ChangeJournalService.WorkspaceFolder(_journalFolder, first);
+        string secondJournal = ChangeJournalService.WorkspaceFolder(_journalFolder, second);
+        Assert.NotEqual(firstJournal, secondJournal);
+        Assert.True((await CodeWriteTool.Run(first, Args(("path", "same.txt"), ("content", "first after\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(firstJournal, first))).Value<bool>("success"));
+        Assert.True((await CodeWriteTool.Run(second, Args(("path", "same.txt"), ("content", "second after\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(secondJournal, second))).Value<bool>("success"));
+        Assert.Single(ChangeJournalService.List(firstJournal, first));
+        Assert.Single(ChangeJournalService.List(secondJournal, second));
+        Assert.Equal(["same.txt"], ChangeJournalService.Revert(firstJournal, first, null, false).Reverted);
+        Assert.Equal("first before\n", File.ReadAllText(firstFile));
+        Assert.Equal("second after\n", File.ReadAllText(secondFile));
+        Assert.Single(ChangeJournalService.List(secondJournal, second));
+        Assert.Equal(["same.txt"], ChangeJournalService.Revert(secondJournal, second, null, false).Reverted);
+        Assert.Equal("second before\n", File.ReadAllText(secondFile));
+    }
+
+    [Fact]
+    public async Task LegacyJournalRemainsUsableWhenAnotherWorkspaceIsAdded()
+    {
+        Put("a.txt", "before\n");
+        Assert.True((await Write("a.txt", "after\n", overwrite: true)).Value<bool>("success"));
+        // Simulate an older release which did not store a root identity.
+        string legacy = Path.Combine(_journalFolder, "journal.json");
+        JObject old = JObject.Parse(File.ReadAllText(legacy));
+        old.Remove("workspaceRoot");
+        File.WriteAllText(legacy, old.ToString());
+        string original = File.ReadAllText(legacy);
+        Workspace second = new("user:second", "second", Path.Combine(_base, "second"), true);
+        Directory.CreateDirectory(second.Root);
+        Assert.Equal(_journalFolder, ChangeJournalService.WorkspaceFolder(_journalFolder, _workspace));
+        string other = ChangeJournalService.WorkspaceFolder(_journalFolder, second);
+        Assert.NotEqual(_journalFolder, other);
+        Assert.True((await CodeWriteTool.Run(second, Args(("path", "x.txt"), ("content", "x")), CancellationToken.None, new ChangeRecorder(other, second))).Value<bool>("success"));
+        Assert.Equal(original, File.ReadAllText(legacy));
+        Assert.Single(Changes());
+        Assert.Single(ChangeJournalService.Revert(_journalFolder, _workspace, null, false).Reverted);
+        Assert.Equal("before\n", File.ReadAllText(Full("a.txt")));
+        Assert.Single(ChangeJournalService.List(other, second));
+    }
+
+    [Fact]
+    public async Task ReusingAWorkspaceIdForAnotherRootDoesNotApplyItsBaseline()
+    {
+        string folder = ChangeJournalService.WorkspaceFolder(_journalFolder, _workspace);
+        Put("a.txt", "original\n");
+        Assert.True((await CodeWriteTool.Run(_workspace, Args(("path", "a.txt"), ("content", "changed\n"), ("overwrite", true)), CancellationToken.None, new ChangeRecorder(folder, _workspace))).Value<bool>("success"));
+        Workspace moved = new(_workspace.Id, "moved", Path.Combine(_base, "moved"), true);
+        Directory.CreateDirectory(moved.Root);
+        string target = Path.Combine(moved.Root, "a.txt");
+        File.WriteAllText(target, "other project\n");
+        Assert.Empty(ChangeJournalService.Revert(folder, moved, null, true).Reverted);
+        Assert.Equal("other project\n", File.ReadAllText(target));
+        Assert.Single(ChangeJournalService.List(folder, _workspace));
     }
 
     [Fact]
