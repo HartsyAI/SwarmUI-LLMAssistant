@@ -59,6 +59,7 @@ async function llmaInit() {
         llmaLoadTools(),
         llmaGetSessionState(),
         llmaLoadUserProfile(),
+        llmaGroups.load(),
     ]);
     const sessionState = sessionStateResult?.status === 'fulfilled' ? (sessionStateResult.value || {}) : {};
 
@@ -90,7 +91,8 @@ async function llmaInit() {
     llmaSetupSchedulesTab();
     llmaSetupKnowledgeTab();
     llmaSetupReadiness();
-    llmaCodeMode.setup();
+    // A saved Code chat must not be shown as Chat while its permission check is still pending.
+    await llmaCodeMode.setup();
     llmaSetupAssistantPanel();
     llmaSetupSplitBars();
     llmaSetupKeyboardShortcuts();
@@ -102,7 +104,7 @@ async function llmaInit() {
     // Restore the last active thread from session state if present and still exists.
     const resumeThreadId = sessionState.activeThreadId;
     const resumeThread   = resumeThreadId && LLMAState.threads.find(t => t.id === resumeThreadId);
-    if (resumeThread) {
+    if (resumeThread && (resumeThread.mode != 'code' || llmaCodeMode.canUse)) {
         await llmaSwitchThread(resumeThreadId);
     } else {
         // Fall back: drop straight into an empty chat with the last-used assistant.
@@ -123,9 +125,32 @@ async function llmaInit() {
 // Start a fresh empty chat session with an assistant without persisting
 // a new thread to the backend. The thread is only saved when the user sends
 // their first message (see llmaSendMessage → llmaCreateThread).
-function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
+function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent = true } = {}) {
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
     if (!assistant) return;
+    const hadActiveThread = !!LLMAState.activeThreadId;
+
+    if (saveCurrent && LLMAState.isGenerating) {
+        llmaShowToast(translate('Stop generation before switching chats'), 'info');
+        return;
+    }
+    if (saveCurrent && typeof llmaAttachmentReading === 'function' && llmaAttachmentReading()) {
+        llmaShowToast(translate('Wait for the attachment to finish loading.'), 'info');
+        return;
+    }
+    if (saveCurrent && !LLMAState.activeThreadId && (LLMAState.attachedImage || llmaChatDocuments.hasPending())) {
+        llmaShowToast(translate('Send or remove the attachment before switching chats.'), 'info');
+        return;
+    }
+    // A mode switch has already saved the outgoing draft before changing its view.
+    if (saveCurrent && LLMAState.activeThreadId) {
+        if (!llmaCodeMode.saveDraft()) return;
+        let input = document.getElementById('llma-input');
+        if (input) {
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
 
     llmaInvalidateThreadNavigation();
     LLMAState.activeAssistantId = assistantId;
@@ -159,6 +184,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true } = {}) {
     llmaRenderAssistantPanel(assistantId);
     llmaRenderEmptyChatGreeting();
     llmaRewriteControls.refresh();
+    if (saveCurrent && hadActiveThread) llmaCodeMode.restoreDraft();
     if (typeof llmaRestoreInterruptedDraft === 'function') llmaRestoreInterruptedDraft();
 
     if (persist) {

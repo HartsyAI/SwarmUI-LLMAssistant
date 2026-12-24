@@ -3,7 +3,12 @@
     <aside class="llma-sidebar" id="llma-sidebar" aria-label="Chat list">
         <div class="llma-sidebar-header">
             <span class="llma-sidebar-label translate">Chats</span>
-            <button class="llma-select-toggle llma-group-toggle translate" id="llma-thread-group-toggle" type="button" title="Group chats by date, assistant or workspace">By date</button>
+            <select class="llma-select-toggle llma-group-toggle" id="llma-thread-group-toggle" aria-label="Group chats">
+                <option value="groups" class="translate">My groups</option>
+                <option value="date" class="translate" selected>By date</option>
+                <option value="assistant" class="translate">By assistant</option>
+                <option value="workspace" class="translate">By workspace</option>
+            </select>
             <button class="llma-select-toggle translate" id="llma-thread-select-toggle" type="button" title="Select several chats to delete them" aria-pressed="false">Select</button>
         </div>
         <div class="llma-search-wrap">
@@ -22,6 +27,7 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 3"/></svg>
             <span class="translate">Tasks</span><span id="llma-task-alerts" class="badge text-bg-warning ms-auto" aria-live="polite"></span>
         </button>
+        <button type="button" class="llma-group-new translate" id="llma-group-new">+ New group</button>
         <!-- Bulk action bar — shown only while select mode is on and at least one chat is checked. -->
         <div class="llma-bulk-bar" id="llma-bulk-bar" style="display:none;" aria-live="polite">
             <input type="checkbox" class="llma-bulk-all" id="llma-bulk-all" aria-label="Select all chats">

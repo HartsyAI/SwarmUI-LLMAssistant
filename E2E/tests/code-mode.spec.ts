@@ -2,6 +2,8 @@ import { test, expect, send, lastAssistant, setScenarios, mockRequests, api, tur
 import type { Page } from '@playwright/test';
 import os from 'node:os';
 
+test.setTimeout(120_000);
+
 // Code mode in the interface: the Chat / Code switch, the workspace picker, the Workspace panel (files and tasks), diff rows in the transcript,
 // the plan card and the chat list's code badge. A chat in code mode brings the code tools itself, so most specs leave every assistant's tool list alone.
 
@@ -40,7 +42,7 @@ test('the Code segment is on for a user who may use it, and switching shows the 
     await expect(llm.locator('#llma-workspace-select')).toBeHidden();
 });
 
-test('a chat started in Code mode is saved as one and shows in the list with a badge, and the only Code control is the mode switch', async ({ llm }) => {
+test('the mode switch shows only chats of that mode', async ({ llm }) => {
     await setScenarios([{ match: 'plain', rounds: [{ text: 'Plain reply.' }] }, { match: 'coding', rounds: [{ text: 'Code reply.' }] }]);
     await send(llm, 'plain');
     await expect(lastAssistant(llm)).toContainText('Plain reply.');
@@ -51,15 +53,46 @@ test('a chat started in Code mode is saved as one and shows in the list with a b
 
     let threads = (await api(llm, 'LLMAssistantGetThreads')).threads as any[];
     expect(threads.map(t => t.mode).sort()).toEqual(['chat', 'code']);
+    let chatId = threads.find(t => t.mode == 'chat').id;
+    let codeId = threads.find(t => t.mode == 'code').id;
     let items = llm.locator('.llma-thread-item');
-    await expect(items).toHaveCount(2);
+    await expect(items).toHaveCount(1);
     await expect(llm.locator('.llma-thread-item .llma-thread-mode-badge')).toHaveCount(1);
-
-    // The chat list has no kind filter of its own: both kinds are listed, told apart by the badge.
-    await expect(llm.locator('#llma-sidebar').getByRole('radio')).toHaveCount(0);
-    await expect(llm.locator('#llma-sidebar').getByText('Code', { exact: true })).toHaveCount(0);
-    // The badge is on the chat that is open, which is the coding one.
     await expect(llm.locator('.llma-thread-item.active .llma-thread-mode-badge')).toHaveText('code');
+    await expect(llm.locator(`.llma-thread-item[data-id="${codeId}"]`)).toBeVisible();
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    await expect(items).toHaveCount(1);
+    await expect(llm.locator(`.llma-thread-item[data-id="${chatId}"]`)).toBeVisible();
+});
+
+test('a saved Code chat is not shown as Chat when Code permission is unavailable', async ({ llm }) => {
+    await setScenarios([{ match: 'private code marker', rounds: [{ text: 'Private code reply.' }] }]);
+    await goCode(llm);
+    await send(llm, 'private code marker');
+    await expect(lastAssistant(llm)).toContainText('Private code reply.');
+    let codeId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await reopen(llm);
+    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    await expect(llm.locator('#llma-messages')).toContainText('private code marker');
+    expect((await api(llm, 'LLMAssistantSetSessionState', { state: { activeThreadId: codeId } })).success).toBe(true);
+    // Simulate a later permission change; the server's Code-mode permission remains authoritative in production.
+    await llm.route('**/API/LLMAssistantGetWorkspaces', route => route.fulfill({ json: { canUseCode: false, canManageRoots: false, workspaces: [] } }));
+    try {
+        await reopen(llm);
+        await expect(llm.locator('#llma-input')).toBeVisible();
+        await expect(llm.locator('#llma-mode-code')).toBeDisabled();
+        await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+        await expect(llm.locator('.llma-thread-item')).toHaveCount(0);
+        await expect(llm.locator('#llma-messages')).not.toContainText('private code marker');
+        await llm.evaluate(id => (0, eval)('llmaSwitchThread')(id), codeId);
+        await expect(llm.locator('.llma-toast')).toContainText('Code mode needs the LLM Code Mode permission');
+        await expect(llm.locator('#llma-messages')).not.toContainText('private code marker');
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: codeId })).thread.mode).toBe('code');
+        expect((await api(llm, 'LLMAssistantGetSessionState')).state.activeThreadId).toBe(codeId);
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetWorkspaces');
+    }
 });
 
 test('a new coding chat keeps its displayed workspace through first-message approval', async ({ llm }, testInfo) => {
@@ -228,24 +261,497 @@ test('failed creation after switching chats keeps the unsent draft out of the ot
     await expect(llm.locator('#llma-input')).toHaveValue('failed draft');
 });
 
-test('opening a chat takes the mode, workspace panel and approval of that chat, and the mode of a chat can be changed and is kept', async ({ llm }) => {
+test('switching modes leaves the old chat unchanged and keeps its unsent text', async ({ llm }) => {
     await setScenarios([{ match: 'hello', rounds: [{ text: 'Hi.' }] }]);
     await send(llm, 'hello');
     await expect(lastAssistant(llm)).toContainText('Hi.');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.mode).toBe('chat');
 
+    await llm.locator('#llma-input').fill('unsent chat text');
     await goCode(llm);
-    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.mode).toBe('code');
-    await reopen(llm);
-    await llm.locator('.llma-thread-item').first().click();
-    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.mode).toBe('chat');
+    await expect(llm.locator('#llma-input')).toHaveValue('');
     await expect(llm.locator('#llma-workspace-select')).toBeVisible();
-
+    await llm.locator('#llma-input').fill('unsent code text');
     await llm.locator('label[for="llma-mode-chat"]').click();
-    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.mode).toBe('chat');
+    await llm.locator(`.llma-thread-item[data-id="${threadId}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-input')).toHaveValue('unsent chat text');
+    await goCode(llm);
+    await expect(llm.locator('#llma-input')).toHaveValue('unsent code text');
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.mode).toBe('chat');
     // The server refuses an unknown mode.
     expect((await api(llm, 'LLMAssistantSetThreadMode', { threadId, mode: 'agent' })).success).toBe(false);
+});
+
+test('new chat and assistant selection preserve an open chat draft', async ({ llm }) => {
+    await setScenarios([{ match: 'draft hello', rounds: [{ text: 'Ready.' }] }]);
+    await send(llm, 'draft hello');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let id = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let row = llm.locator(`.llma-thread-item[data-id="${id}"] .llma-thread-name`);
+    await llm.locator('#llma-input').fill('keep this draft');
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('');
+    await row.click();
+    await expect(llm.locator('#llma-input')).toHaveValue('keep this draft');
+    await llm.locator('#llma-new-thread-btn').click();
+    await llm.locator('#llma-input').fill('new chat draft');
+    await row.click();
+    await expect(llm.locator('#llma-input')).toHaveValue('keep this draft');
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('new chat draft');
+    await row.click();
+    await expect(llm.locator('#llma-input')).toHaveValue('keep this draft');
+    let switchAssistant = llm.locator('#llma-panel-inner [data-action="switch"]');
+    if (!await switchAssistant.isVisible()) await llm.locator('#llma-asst-toggle').click();
+    await switchAssistant.click();
+    await llm.locator('.llma-asst-card[data-assistant-id="default"]').click();
+    await expect(llm.locator('#llma-input')).toHaveValue('new chat draft');
+    await row.click();
+    await expect(llm.locator('#llma-input')).toHaveValue('keep this draft');
+});
+
+test('message search and its counts follow the selected mode', async ({ llm }) => {
+    await setScenarios([{ match: 'quokka', rounds: [{ text: 'Found it.' }] }]);
+    await send(llm, 'quokka in the chat');
+    await expect(lastAssistant(llm)).toContainText('Found it.');
+    let chatId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await goCode(llm);
+    await send(llm, 'quokka in the code session');
+    await expect(lastAssistant(llm)).toContainText('Found it.');
+    let codeId = (await api(llm, 'LLMAssistantGetThreads')).threads.find((t: any) => t.id != chatId).id;
+    await api(llm, 'LLMAssistantRenameThread', { threadId: chatId, title: 'Regular notes' });
+    await api(llm, 'LLMAssistantRenameThread', { threadId: codeId, title: 'Workspace notes' });
+    await reopen(llm);
+    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    await llm.locator('#llma-thread-search').fill('quokka');
+    await expect(llm.locator('.llma-search-status')).toHaveText('1 chat');
+    await expect(llm.locator('.llma-thread-item')).toHaveCount(1);
+    await expect(llm.locator(`.llma-thread-item[data-id="${codeId}"]`)).toBeVisible();
+    let release!: () => void;
+    let delayed = new Promise<void>(resolve => { release = resolve; });
+    let reached = false;
+    await llm.route('**/API/LLMAssistantSearchThreads', async route => {
+        if (route.request().postDataJSON().mode == 'code') {
+            reached = true;
+            await delayed;
+        }
+        await route.continue();
+    });
+    let oldResponse = llm.waitForResponse(r => r.url().includes('LLMAssistantSearchThreads')
+        && r.request().postDataJSON().mode == 'code' && r.request().postDataJSON().query == 'quok');
+    try {
+        await llm.locator('#llma-thread-search').fill('quok');
+        await expect.poll(() => reached).toBe(true);
+        await llm.locator('label[for="llma-mode-chat"]').click();
+        await expect(llm.locator('.llma-search-status')).toHaveText('1 chat');
+        await expect(llm.locator('.llma-thread-item')).toHaveCount(1);
+        await expect(llm.locator(`.llma-thread-item[data-id="${chatId}"]`)).toBeVisible();
+    }
+    finally {
+        release();
+    }
+    await oldResponse;
+    await llm.unroute('**/API/LLMAssistantSearchThreads');
+    await expect(llm.locator(`.llma-thread-item[data-id="${chatId}"]`)).toBeVisible();
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: codeId })).thread.mode).toBe('code');
+});
+
+test('a mode switch cannot interrupt a generating chat or carry a draft attachment away', async ({ llm }) => {
+    test.setTimeout(120_000);
+    await setScenarios([{ match: 'slow hello', rounds: [{ text: 'Finished.', delayMs: 30000 }] }]);
+    await send(llm, 'slow hello');
+    await expect(llm.locator('#llma-stop-btn')).toBeVisible();
+    let busyId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.evaluate(id => (0, eval)('llmaCodeMode').convertThread(id), busyId);
+    await expect(llm.locator('.llma-toast')).toContainText('Stop generation before moving this chat');
+    await expect(llm.locator('.llma-mode-dialog')).toHaveCount(0);
+    await codeSwitch(llm).click();
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    await expect(lastAssistant(llm)).toContainText('Finished.', { timeout: 45_000 });
+    await llm.locator('#llma-new-thread-btn').click();
+    await llm.locator('#llma-attach-file').setInputFiles({ name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('private draft') });
+    await expect(llm.locator('#llma-document-chips')).toContainText('draft.txt');
+    await codeSwitch(llm).click();
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    await expect(llm.locator('#llma-document-chips')).toContainText('draft.txt');
+});
+
+test('an image still being read cannot be sent or carried into another mode', async ({ llm }) => {
+    await setScenarios([{ match: 'image alpha', rounds: [{ text: 'Alpha reply.' }] }, { match: 'image beta', rounds: [{ text: 'Beta reply.' }] }]);
+    await send(llm, 'image alpha');
+    await expect(lastAssistant(llm)).toContainText('Alpha reply.');
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
+    await send(llm, 'image beta');
+    await expect(lastAssistant(llm)).toContainText('Beta reply.');
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
+    let activeId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let other = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Other chat', mode: 'chat' });
+    await llm.evaluate(() => (0, eval)('llmaLoadThreads')());
+    await llm.evaluate(() => {
+        let original = (window as any).llmaFileToBase64;
+        (window as any).llmaFileToBase64 = (file: File) => new Promise(resolve => {
+            (window as any).finishImageRead = () => original(file).then(resolve);
+        });
+    });
+    let png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await llm.locator('#llma-attach-file').setInputFiles({ name: 'pending.png', mimeType: 'image/png', buffer: png });
+    await expect.poll(() => llm.evaluate(() => typeof (window as any).finishImageRead)).toBe('function');
+    await codeSwitch(llm).click();
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    await expect(llm.locator('.llma-toast')).toContainText('Wait for the attachment');
+    let firstReply = llm.locator('#llma-messages .llma-msg-row.assistant').first();
+    await firstReply.hover();
+    await firstReply.locator('.llma-msg-actions').getByRole('button', { name: 'Branch from here', exact: true }).click();
+    await expect(llm.locator('#llma-messages .llma-msg-row')).toHaveCount(4);
+    await llm.locator(`.llma-thread-item[data-id="${other.thread.id}"] .llma-thread-name`).click();
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: activeId })).thread.messages).toHaveLength(4);
+    await expect(llm.locator('#llma-messages')).toContainText('Beta reply.');
+    await llm.locator('#llma-input').fill('do not send yet');
+    await llm.locator('#llma-input').press('Enter');
+    await expect(llm.locator('#llma-input')).toHaveValue('do not send yet');
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: activeId })).thread.messages).toHaveLength(4);
+    await llm.evaluate(() => (window as any).finishImageRead());
+    await expect(llm.locator('#llma-attachment-preview img')).toBeVisible();
+    await llm.locator('.llma-attachment-remove').click();
+    await goCode(llm);
+    await expect(llm.locator('#llma-input')).toHaveValue('');
+});
+
+test('switching modes clears bulk selection instead of retaining hidden chats', async ({ llm }) => {
+    await setScenarios([{ match: 'selection', rounds: [{ text: 'Ready.' }] }]);
+    await send(llm, 'selection chat');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let chatId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await goCode(llm);
+    await send(llm, 'selection code');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    await llm.locator('#llma-thread-select-toggle').click();
+    await llm.locator(`.llma-thread-item[data-id="${chatId}"] .llma-thread-checkbox`).check();
+    await expect(llm.locator('#llma-bulk-bar')).toBeVisible();
+    await goCode(llm);
+    await expect(llm.locator('#llma-thread-select-toggle')).toHaveAttribute('aria-pressed', 'false');
+    await expect(llm.locator('#llma-bulk-bar')).toBeHidden();
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    await llm.locator('#llma-thread-select-toggle').click();
+    await expect(llm.locator(`.llma-thread-item[data-id="${chatId}"] .llma-thread-checkbox`)).not.toBeChecked();
+    expect((await api(llm, 'LLMAssistantGetThreads')).threads.some((t: any) => t.id == chatId)).toBe(true);
+});
+
+test('an attachment in a new draft is not carried into another new chat or assistant', async ({ llm }) => {
+    await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Existing', mode: 'chat' });
+    await llm.evaluate(() => (0, eval)('llmaLoadThreads')());
+    await llm.locator('#llma-input').fill('draft with attachment');
+    await llm.locator('#llma-attach-file').setInputFiles({ name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('draft document') });
+    await expect(llm.locator('#llma-document-chips')).toContainText('draft.txt');
+    await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('.llma-toast')).toContainText('Send or remove the attachment');
+    await expect(llm.locator('#llma-input')).toHaveValue('draft with attachment');
+    let switchAssistant = llm.locator('#llma-panel-inner [data-action="switch"]');
+    if (!await switchAssistant.isVisible()) await llm.locator('#llma-asst-toggle').click();
+    await switchAssistant.click();
+    await expect(llm.locator('#llma-welcome')).toBeHidden();
+    await expect(llm.locator('#llma-document-chips')).toContainText('draft.txt');
+});
+
+test('an imported chat opens in Chat mode even when imported from Code mode', async ({ llm }) => {
+    await goCode(llm);
+    await llm.locator('#llma-import-file').setInputFiles({
+        name: 'import.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ title: 'Imported chat', messages: [{ role: 'user', content: 'Imported text' }] }))
+    });
+    await llm.locator('#llma-import-confirm').click();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('Imported chat');
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    await expect(llm.locator('.llma-thread-item')).toContainText('Imported chat');
+    let thread = (await api(llm, 'LLMAssistantGetThreads')).threads.find((t: any) => t.title == 'Imported chat');
+    expect(thread.mode).toBe('chat');
+});
+
+test('explicit conversion asks first, preserves the chat and clears its old group placement', async ({ llm }) => {
+    await setScenarios([{ match: 'conversion hello', rounds: [{ text: 'Ready.' }] }]);
+    await send(llm, 'conversion hello');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let id = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await setMode(llm, 'ask');
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.approvalMode).toBe('ask');
+    await llm.evaluate(id => { let mode = (0, eval)('llmaCodeMode'); mode.canUse = false; mode.convertThread(id); }, id);
+    await expect(llm.locator('.llma-toast')).toContainText('Code mode needs the LLM Code Mode permission');
+    await expect(llm.locator('.llma-mode-dialog')).toHaveCount(0);
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.mode).toBe('chat');
+    await llm.evaluate(() => { (0, eval)('llmaCodeMode').canUse = true; });
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.locator('#llma-group-new').click();
+    await llm.getByRole('textbox', { name: 'Group name' }).fill('Old shelf');
+    await llm.getByRole('button', { name: 'Save group' }).click();
+    let row = llm.locator(`.llma-thread-item[data-id="${id}"]`);
+    let openMenu = async () => {
+        await row.getByRole('button', { name: 'Organize chat' }).click();
+    };
+    await openMenu();
+    await llm.locator(`.llma-chat-organize[data-id="${id}"] select`).selectOption({ label: 'Group: Old shelf' });
+    await expect(llm.locator('.llma-custom-group').filter({ hasText: 'Old shelf' }).locator(`.llma-thread-item[data-id="${id}"]`)).toBeVisible();
+    await openMenu();
+    await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+    await expect(dialog).toContainText('existing approval setting');
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.mode).toBe('chat');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.mode).toBe('chat');
+    await openMenu();
+    await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    await dialog.getByRole('button', { name: 'Move to Code' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    await expect(row).toBeVisible();
+    let moved = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+    expect(moved.mode).toBe('code');
+    expect(moved.approvalMode).toBe('ask');
+    expect(moved.messages.some((m: any) => m.content == 'conversion hello')).toBe(true);
+    let org = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    expect(org.groups.find((g: any) => g.name == 'Old shelf').threads).not.toContain(id);
+    expect(org.ungrouped.code).toContain(id);
+    await openMenu();
+    await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Chat' }).click();
+    let returnDialog = llm.getByRole('dialog', { name: 'Move chat to Chat?' });
+    await returnDialog.getByRole('button', { name: 'Move to Chat' }).click();
+    await expect(returnDialog).toBeHidden();
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    let returned = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    expect(returned.groups.find((g: any) => g.name == 'Old shelf').threads).not.toContain(id);
+    expect(returned.ungrouped.chat).toContain(id);
+});
+
+test('moving an inactive chat does not navigate away from the chat being read', async ({ llm }) => {
+    let a = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Keep reading', mode: 'chat' });
+    let b = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Move separately', mode: 'chat' });
+    await reopen(llm);
+    await llm.locator(`.llma-thread-item[data-id="${a.thread.id}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('Keep reading');
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+    await llm.locator(`.llma-chat-organize[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    await llm.getByRole('dialog', { name: 'Move chat to Code?' }).getByRole('button', { name: 'Move to Code' }).click();
+    await expect(llm.getByRole('dialog', { name: 'Move chat to Code?' })).toBeHidden();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('Keep reading');
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
+    await goCode(llm);
+    await expect(llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`)).toBeVisible();
+});
+
+test('conversion reports when the chat moved but its group could not be updated', async ({ llm }) => {
+    let created = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Group failure', mode: 'chat' });
+    await reopen(llm);
+    await llm.locator(`.llma-thread-item[data-id="${created.thread.id}"] .llma-thread-name`).click();
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.route('**/API/LLMAssistantOrganizeChats', route => route.fulfill({ json: { success: false, error: 'Group save failed' } }));
+    try {
+        await llm.locator(`.llma-thread-item[data-id="${created.thread.id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+        await llm.locator(`.llma-chat-organize[data-id="${created.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+        await llm.getByRole('dialog', { name: 'Move chat to Code?' }).getByRole('button', { name: 'Move to Code' }).click();
+        await expect(llm.locator('.llma-toast')).toContainText('group could not be updated');
+        await expect(llm.locator('#llma-mode-code')).toBeChecked();
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: created.thread.id })).thread.mode).toBe('code');
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantOrganizeChats');
+    }
+});
+
+test('a chat becoming active during conversion adopts its new mode', async ({ llm }) => {
+    let a = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'First chat', mode: 'chat' });
+    let b = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Moving chat', mode: 'chat' });
+    await reopen(llm);
+    await llm.locator(`.llma-thread-item[data-id="${a.thread.id}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('First chat');
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    let allowGet!: () => void;
+    let allowSet!: () => void;
+    let holdGet = new Promise<void>(resolve => { allowGet = resolve; });
+    let holdSet = new Promise<void>(resolve => { allowSet = resolve; });
+    let gotOldThread = false;
+    let modeSaved = false;
+    await llm.route('**/API/LLMAssistantGetThread', async route => {
+        if (!gotOldThread && route.request().postDataJSON().threadId == b.thread.id) {
+            let response = await route.fetch();
+            gotOldThread = true;
+            await holdGet;
+            await route.fulfill({ response });
+        }
+        else await route.continue();
+    });
+    await llm.route('**/API/LLMAssistantSetThreadMode', async route => {
+        let response = await route.fetch();
+        modeSaved = true;
+        await holdSet;
+        await route.fulfill({ response });
+    });
+    try {
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"] .llma-thread-name`).click();
+        await expect.poll(() => gotOldThread).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+        await llm.locator(`.llma-chat-organize[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+        let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+        await dialog.getByRole('button', { name: 'Move to Code' }).click();
+        await expect.poll(() => modeSaved).toBe(true);
+        allowGet();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('First chat');
+        allowSet();
+        await expect(dialog).toBeHidden();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('Moving chat');
+        await expect(llm.locator('#llma-mode-code')).toBeChecked();
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
+    }
+    finally {
+        allowGet();
+        allowSet();
+        await llm.unroute('**/API/LLMAssistantGetThread');
+        await llm.unroute('**/API/LLMAssistantSetThreadMode');
+    }
+});
+
+test('a stale thread response is retried after the chat changes mode', async ({ llm }) => {
+    let a = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Current chat', mode: 'chat' });
+    let b = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Slow chat', mode: 'chat' });
+    await reopen(llm);
+    await llm.locator(`.llma-thread-item[data-id="${a.thread.id}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('Current chat');
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    let releaseGet!: () => void;
+    let held = new Promise<void>(resolve => { releaseGet = resolve; });
+    let oldResponseReady = false;
+    await llm.route('**/API/LLMAssistantGetThread', async route => {
+        if (!oldResponseReady && route.request().postDataJSON().threadId == b.thread.id) {
+            let response = await route.fetch();
+            oldResponseReady = true;
+            await held;
+            await route.fulfill({ response });
+        }
+        else await route.continue();
+    });
+    try {
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"] .llma-thread-name`).click();
+        await expect.poll(() => oldResponseReady).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+        await llm.locator(`.llma-chat-organize[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+        let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+        await dialog.getByRole('button', { name: 'Move to Code' }).click();
+        await expect(dialog).toBeHidden();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('Current chat');
+        releaseGet();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('Slow chat');
+        await expect(llm.locator('#llma-mode-code')).toBeChecked();
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
+    }
+    finally {
+        releaseGet();
+        await llm.unroute('**/API/LLMAssistantGetThread');
+    }
+});
+
+test('a lost conversion response reconciles before adopting an older thread read', async ({ llm }) => {
+    let a = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Current chat', mode: 'chat' });
+    let b = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Ambiguous chat', mode: 'chat' });
+    await reopen(llm);
+    await llm.locator(`.llma-thread-item[data-id="${a.thread.id}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-thread-title')).toHaveText('Current chat');
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    let releaseGet!: () => void;
+    let held = new Promise<void>(resolve => { releaseGet = resolve; });
+    let oldResponseReady = false;
+    await llm.route('**/API/LLMAssistantGetThread', async route => {
+        if (!oldResponseReady && route.request().postDataJSON().threadId == b.thread.id) {
+            let response = await route.fetch();
+            oldResponseReady = true;
+            await held;
+            await route.fulfill({ response });
+        }
+        else await route.continue();
+    });
+    await llm.route('**/API/LLMAssistantSetThreadMode', async route => {
+        await route.fetch(); // The write commits, but the client receives an error instead of the response.
+        await route.fulfill({ json: { success: false, error: 'Response lost' } });
+    });
+    try {
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"] .llma-thread-name`).click();
+        await expect.poll(() => oldResponseReady).toBe(true);
+        await llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+        await llm.locator(`.llma-chat-organize[data-id="${b.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+        let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+        await dialog.getByRole('button', { name: 'Move to Code' }).click();
+        await expect(dialog).toBeHidden();
+        releaseGet();
+        await expect(llm.locator('#llma-thread-title')).toHaveText('Ambiguous chat');
+        await expect(llm.locator('#llma-mode-code')).toBeChecked();
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
+    }
+    finally {
+        releaseGet();
+        await llm.unroute('**/API/LLMAssistantGetThread');
+        await llm.unroute('**/API/LLMAssistantSetThreadMode');
+    }
+});
+
+test('an unconfirmed conversion blocks sending until the chat is reopened', async ({ llm }) => {
+    await setScenarios([{ match: 'start unconfirmed', rounds: [{ text: 'Ready.' }] }]);
+    await send(llm, 'start unconfirmed');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    let id = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.route('**/API/LLMAssistantSetThreadMode', async route => {
+        await route.fetch();
+        await route.fulfill({ json: { success: false, error: 'Response lost' } });
+    });
+    await llm.route('**/API/LLMAssistantGetThread', route => route.fulfill({ json: { success: false, error: 'Read unavailable' } }));
+    try {
+        await llm.locator(`.llma-thread-item[data-id="${id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+        await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+        let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+        await dialog.getByRole('button', { name: 'Move to Code' }).click();
+        await expect(dialog).toBeHidden();
+        await expect(llm.locator('.llma-toast')).toContainText('Could not confirm the chat mode');
+        await llm.locator('#llma-input').fill('must not send');
+        await llm.locator('#llma-send-btn').click();
+        await expect(llm.locator('.llma-toast')).toContainText('Could not confirm the chat');
+        expect(await llm.evaluate(id => (0, eval)('llmaLeafCoordinator').unconfirmed.has(id), id)).toBe(true);
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetThread');
+        await llm.unroute('**/API/LLMAssistantSetThreadMode');
+    }
+    await llm.locator(`.llma-thread-item[data-id="${id}"] .llma-thread-name`).click();
+    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    expect(await llm.evaluate(id => (0, eval)('llmaLeafCoordinator').unconfirmed.has(id), id)).toBe(false);
+    await expect(llm.locator('#llma-input')).toHaveValue('must not send');
+});
+
+test('conversion warns about linked tasks and leaves their definition unchanged', async ({ llm }) => {
+    await setScenarios([{ match: 'linked source', rounds: [{ text: 'Ready.' }] }]);
+    await send(llm, 'linked source');
+    await expect(lastAssistant(llm)).toContainText('Ready.');
+    await expect(llm.locator('#llma-send-btn')).toBeVisible();
+    let id = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+    let saved = await api(llm, 'LLMAssistantSaveSchedule', { schedule: {
+        title: 'Linked task', prompt: 'linked work', assistantId: 'default', model: 'mock-model', enabled: false, toolIds: [],
+        task: { mode: 'linked', threadId: id, triggers: [{ kind: 'manual' }] }
+    } });
+    expect(saved.success, JSON.stringify(saved)).toBe(true);
+    let before = (await api(llm, 'LLMAssistantGetSchedules')).schedules.find((s: any) => s.id == saved.id);
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.locator(`.llma-thread-item[data-id="${id}"]`).getByRole('button', { name: 'Organize chat' }).click();
+    await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+    await expect(dialog).toContainText('scheduled tasks may continue');
+    await dialog.getByRole('button', { name: 'Move to Code' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(llm.locator('#llma-mode-code')).toBeChecked();
+    let after = (await api(llm, 'LLMAssistantGetSchedules')).schedules.find((s: any) => s.id == saved.id);
+    expect(after.task).toEqual(before.task);
+    expect(after.enabled).toBe(before.enabled);
+    expect(after.toolIds).toEqual(before.toolIds);
 });
 
 test('a chat in Code mode brings the code tools, and a chat in Chat mode does not', async ({ llm }) => {

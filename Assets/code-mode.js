@@ -10,6 +10,10 @@ class LLMACodeMode {
     constructor() {
         /** The mode of the chat showing (or, with no chat yet, of the next one): 'chat' or 'code'. */
         this.mode = 'chat';
+        /** Unsent composer text, keyed by chat or by the mode of an unsaved draft. */
+        this.drafts = new Map();
+        /** Mode change intents, used to invalidate older in-flight thread reads. */
+        this.modeRevisions = new Map();
         /** The mode the chat showing has saved. It can be 'code' before the permission is known (a chat restored at start-up), so it is kept apart from <c>mode</c>. */
         this.savedMode = 'chat';
         /** Whether the user holds llm_code_mode. */
@@ -81,12 +85,18 @@ class LLMACodeMode {
         document.getElementById('llma-plan-accept')?.addEventListener('click', () => this.acceptPlan());
         document.getElementById('llma-plan-keep')?.addEventListener('click', () => this.hidePlanCard());
         await this.loadWorkspaces();
+        let oldMode = this.mode;
         // A chat restored while the permission was still unknown: now that it is, a code chat is a code chat.
         if (this.canUse && this.savedMode == 'code' && LLMAState.activeThreadId) {
             this.mode = 'code';
             this.refreshChanges();
         }
         this.apply();
+        if (oldMode != this.mode) {
+            if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
+            llmaLibrary.onModeChanged();
+            llmaRenderThreadList(LLMAState.threads);
+        }
     }
 
     /** Asks the server which workspaces the user may use, and whether code mode is open to them at all. */
@@ -108,35 +118,209 @@ class LLMACodeMode {
         return this.mode == 'code';
     }
 
-    /** Switches mode. With a chat open the choice is saved on it; with none it applies to the next chat. */
+    /** A chat without an explicit mode is an ordinary chat (including older saved chats). */
+    matchesMode(thread) {
+        return (thread?.mode == 'code' ? 'code' : 'chat') == this.mode;
+    }
+
+    /** Remember which composer text belongs to the chat or unsaved draft being left. */
+    draftKey() {
+        return LLMAState.activeThreadId ? `thread:${LLMAState.activeThreadId}` : `draft:${this.mode}`;
+    }
+
+    /** Save text before navigating. Media is global to the composer, so do not silently carry it to a different chat. */
+    saveDraft() {
+        if (typeof llmaAttachmentReading === 'function' && llmaAttachmentReading()) {
+            llmaShowToast(translate('Wait for the attachment to finish loading.'), 'info');
+            return false;
+        }
+        if (LLMAState.attachedImage || (!LLMAState.activeThreadId && llmaChatDocuments.hasPending())) {
+            llmaShowToast(translate('Send or remove the attachment before switching chats.'), 'info');
+            return false;
+        }
+        let input = document.getElementById('llma-input');
+        if (input) {
+            let key = this.draftKey();
+            if (input.value) this.drafts.set(key, input.value);
+            else this.drafts.delete(key);
+        }
+        return true;
+    }
+
+    /** Restore only the text saved for the chat or unsaved draft now showing. */
+    restoreDraft() {
+        let input = document.getElementById('llma-input');
+        if (input) {
+            let key = this.draftKey();
+            input.value = this.drafts.get(key) || '';
+            this.drafts.delete(key);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
+    /** Switch the view and start a draft in that mode without changing the saved mode of the chat being left. */
     async setMode(mode, persist) {
         if (mode == 'code' && !this.canUse) {
             llmaShowToast(translate('Code mode needs the LLM Code Mode permission.'), 'error');
             this.apply();
             return;
         }
+        if (mode == this.mode) {
+            this.apply();
+            return;
+        }
+        if (LLMAState.isGenerating) {
+            llmaShowToast(translate('Stop generation before switching chats'), 'info');
+            this.apply();
+            return;
+        }
+        if (!this.saveDraft()) {
+            this.apply();
+            return;
+        }
+        if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
         this.mode = mode;
+        this.savedMode = mode;
+        llmaLibrary.onModeChanged();
         if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         if (mode == 'code' && LLMAState.approvalMode == 'auto') {
             // A coding session starts careful: changes and commands ask first. The user can pick Auto or Plan.
-            llmaSetApprovalMode('ask', persist);
+            llmaSetApprovalMode('ask', false);
+        }
+        let input = document.getElementById('llma-input');
+        if (input) {
+            input.value = '';
+        }
+        if (LLMAState.activeAssistantId && LLMAState.assistants.some(a => a.id == LLMAState.activeAssistantId)) {
+            llmaStartChatWithAssistant(LLMAState.activeAssistantId, { persist: false, saveCurrent: false });
+        }
+        else {
+            llmaShowWelcome({ saveCurrent: false });
+        }
+        // Starting a draft can restore text from an interrupted send. Keep it in addition to this mode's draft.
+        let interrupted = input?.value || '';
+        this.restoreDraft();
+        if (input && interrupted) {
+            input.value = input.value ? `${input.value}\n${interrupted}` : interrupted;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
         }
         this.apply();
+        llmaRenderThreadList(LLMAState.threads);
         if (mode == 'code' && persist) {
             this.openPanel();
         }
-        if (mode == 'code' && LLMAState.activeThreadId) {
-            this.refreshChanges();
+    }
+
+    /** Why a chat cannot be explicitly moved between modes, or an empty string when it can. */
+    conversionError(thread, target) {
+        if (!thread || !['chat', 'code'].includes(target)) return translate('Chat not found.');
+        if (target == 'code' && !this.canUse) return translate('Code mode needs the LLM Code Mode permission.');
+        if (thread.parentThreadId || thread.scheduleId || thread.taskRunId || LLMAState.threads.some(t => t.parentThreadId == thread.id)) {
+            return translate('A chat with sessions or a scheduled run cannot be moved between modes.');
         }
-        if (persist && LLMAState.activeThreadId) {
-            let threadId = LLMAState.activeThreadId;
-            let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSetThreadMode', { threadId: LLMAState.activeThreadId, mode: mode }), translate('Could not change the mode of this chat'));
-            let meta = LLMAState.threads.find(t => t.id == threadId);
-            if (reply && meta) {
-                meta.mode = mode;
-                llmaRenderThreadList(LLMAState.threads);
+        if (thread.id == LLMAState.activeThreadId && LLMAState.isGenerating) return translate('Stop generation before moving this chat.');
+        if (thread.id == LLMAState.activeThreadId && this.workspaceChange) return translate('Wait for the workspace change to finish before moving this chat.');
+        if (llmaSessions.isActive(thread.sessionStatus)) return translate('Stop the session before moving this chat.');
+        return '';
+    }
+
+    /** Version of a chat's locally started mode changes. */
+    modeRevision(threadId) {
+        return this.modeRevisions.get(threadId) || 0;
+    }
+
+    /** Confirm and explicitly change one saved chat's mode, leaving its approval policy and workspace unchanged. */
+    convertThread(threadId) {
+        let thread = LLMAState.threads.find(t => t.id == threadId);
+        let source = thread?.mode == 'code' ? 'code' : 'chat';
+        let target = source == 'code' ? 'chat' : 'code';
+        let reason = this.conversionError(thread, target);
+        if (reason) { llmaShowToast(reason, 'info'); return; }
+        if (document.querySelector('.llma-mode-dialog')) return;
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog llma-mode-dialog';
+        let heading = target == 'code' ? translate('Move chat to Code?') : translate('Move chat to Chat?');
+        let explanation = target == 'code'
+            ? translate('Future turns in Code mode may use workspace tools. This chat keeps its existing approval setting: Auto may run changes without asking. Existing sessions and scheduled tasks may continue with their own mode and tools; stop them separately.')
+            : translate('Future turns in Chat mode do not automatically receive Code mode workspace tools. This chat keeps its saved workspace and approval setting. Existing sessions and scheduled tasks may continue with their own mode and tools; stop them separately.');
+        dialog.setAttribute('aria-label', heading);
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${llmaEscapeHtml(heading)}</h5>`
+            + `<p>${llmaEscapeHtml(thread.title || translate('Untitled'))}</p><p>${llmaEscapeHtml(explanation)}</p>`
+            + `<div role="alert" class="text-danger"></div><div class="d-flex justify-content-end gap-2">`
+            + `<button class="basic-button" type="button">${translate('Cancel')}</button>`
+            + `<button class="basic-button btn-primary" type="submit">${translate(target == 'code' ? 'Move to Code' : 'Move to Chat')}</button></div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let submit = form.querySelector('[type=submit]');
+        let cancel = form.querySelector('[type=button]');
+        let error = form.querySelector('[role=alert]');
+        cancel.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        dialog.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+        form.onsubmit = async event => {
+            event.preventDefault();
+            thread = LLMAState.threads.find(t => t.id == threadId);
+            reason = this.conversionError(thread, target);
+            if (!reason && (thread?.mode == 'code' ? 'code' : 'chat') != source) reason = translate('This chat changed mode. Try again.');
+            if (reason) { error.textContent = reason; return; }
+            if (threadId == LLMAState.activeThreadId && !this.saveDraft()) return;
+            let release = llmaLeafCoordinator.acquire(threadId);
+            if (!release) return;
+            submit.disabled = cancel.disabled = true;
+            let confirmedMode = target;
+            let failure = '';
+            // Invalidate reads started before this intent, including when the response is lost after commit.
+            this.modeRevisions.set(threadId, this.modeRevision(threadId) + 1);
+            try {
+                let reply = await llmaRequest('LLMAssistantSetThreadMode', { threadId, mode: target });
+                if (!reply?.success) throw new Error(reply?.error || translate('Could not move this chat.'));
             }
-        }
+            catch (ex) {
+                failure = llmaShortError(ex) || translate('Could not move this chat.');
+                llmaLeafCoordinator.unconfirmed.add(threadId);
+                try {
+                    let reply = await llmaRequest('LLMAssistantGetThread', { threadId });
+                    let current = typeof reply?.thread == 'string' ? JSON.parse(reply.thread) : reply?.thread;
+                    if (!current || current.id != threadId || !['chat', 'code', undefined, null, ''].includes(current.mode)) throw new Error('Chat unavailable');
+                    confirmedMode = current.mode == 'code' ? 'code' : 'chat';
+                    llmaLeafCoordinator.unconfirmed.delete(threadId);
+                }
+                catch {
+                    confirmedMode = null;
+                }
+            }
+            finally { release(); }
+            if (!confirmedMode) {
+                dialog.close();
+                llmaShowToast(translate('Could not confirm the chat mode. Reopen this chat before continuing.'), 'error');
+                return;
+            }
+            // Keep the index's visible mode in step until the authoritative list refresh arrives.
+            let row = LLMAState.threads.find(t => t.id == threadId);
+            if (row) row.mode = confirmedMode;
+            let version = llmaThreadNavigationVersion;
+            let wasActive = LLMAState.activeThreadId == threadId;
+            // The server has changed this chat even if a later refresh fails: keep the visible mode honest immediately.
+            if (wasActive && version == llmaThreadNavigationVersion && LLMAState.activeThreadId == threadId) {
+                if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
+                this.mode = this.savedMode = confirmedMode;
+                llmaLibrary.onModeChanged();
+                this.apply();
+                if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
+            }
+            let organized = confirmedMode == target
+                ? await llmaGroups.change({ action: 'moveChat', threadId, mode: target, groupId: null, beforeThreadId: null }, { notify: false })
+                : true;
+            await llmaLoadThreads();
+            await llmaGroups.load();
+            if (wasActive && version == llmaThreadNavigationVersion && LLMAState.activeThreadId == threadId) {
+                await llmaSwitchThread(threadId);
+            }
+            dialog.close();
+            llmaShowToast(confirmedMode != target ? failure : organized ? translate('Chat mode changed.') : translate('Chat mode changed, but its group could not be updated.'), confirmedMode != target || !organized ? 'error' : 'info');
+        };
+        dialog.showModal();
+        cancel.focus();
     }
 
     /** Opens the right panel when it is collapsed (as the split bar's button does, so the choice sticks): choosing Code mode is asking to see the workspace. */
@@ -160,10 +344,15 @@ class LLMACodeMode {
 
     /** Called when a chat is loaded or created: its mode, workspace and task list become what shows. */
     onThreadLoaded(thread) {
+        let oldMode = this.mode;
         this.invalidateWorkspace();
         this.pendingWorkspace = '';
         this.savedMode = thread?.mode == 'code' ? 'code' : 'chat';
         this.mode = this.savedMode == 'code' && this.canUse ? 'code' : 'chat';
+        if (oldMode != this.mode) {
+            if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
+            llmaLibrary.onModeChanged();
+        }
         this.workspaceId = thread?.workspace || '';
         this.todos = Array.isArray(thread?.todos) ? thread.todos : [];
         this.listings.clear();
@@ -178,6 +367,7 @@ class LLMACodeMode {
         this.live.clear();
         this.hidePlanCard();
         this.apply();
+        if (typeof llmaUpdateToolApprovalAvailability === 'function') llmaUpdateToolApprovalAvailability();
         if (this.isCode) {
             this.refreshChanges(thread?.id);
         }

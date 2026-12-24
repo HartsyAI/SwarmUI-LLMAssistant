@@ -196,13 +196,13 @@ test('a pinned chat is listed first under Pinned, stays there after a reload, an
     expect(await names(llm)).toEqual(['Bravo chat', 'Alpha chat', 'Charlie chat']);
 
     // Grouping by assistant keeps pinned chats on top.
-    await llm.locator('#llma-thread-group-toggle').click();
+    await llm.locator('#llma-thread-group-toggle').selectOption('assistant');
     expect((await names(llm)).slice(0, 2)).toEqual(['Bravo chat', 'Alpha chat']);
     await expect(llm.locator('.llma-thread-group-label').first()).toHaveText('Pinned');
-    await llm.locator('#llma-thread-group-toggle').click();
+    await llm.locator('#llma-thread-group-toggle').selectOption('workspace');
 
-    await expect(llm.locator('#llma-thread-group-toggle')).toHaveText('By workspace');
-    await llm.locator('#llma-thread-group-toggle').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('workspace');
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
 
     // Unpin both: back in date order, no Pinned group.
     for (let title of ['Bravo chat', 'Alpha chat']) {
