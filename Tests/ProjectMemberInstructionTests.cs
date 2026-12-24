@@ -1,6 +1,8 @@
 using System.IO;
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Tools;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using LiteDB;
 using Newtonsoft.Json.Linq;
@@ -13,6 +15,12 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class ProjectMemberInstructionTests
 {
+    private sealed class CustomWorkspaceTool : CodeToolBase
+    {
+        public override string HandlerId => "instruction_extension_handler";
+        public override Task<JObject> Execute(ToolExecutionContext context) => Task.FromResult(new JObject { ["success"] = true });
+    }
+
     [Fact]
     public void EachAuthorizedMemberHasLabeledGuidanceAndTheWholeBlockIsBounded()
     {
@@ -53,6 +61,10 @@ public class ProjectMemberInstructionTests
             JObject thread = new() { ["mode"] = "code", ["workspace"] = "user:member00", ["projectId"] = project["id"], ["projectRevision"] = project["revision"] };
             thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
             JObject[] tools = [new JObject { ["handlerId"] = ToolConstants.CodeRead }];
+            ToolRegistryService.RegisterHandler(new CustomWorkspaceTool());
+            JObject[] customAlias = [new JObject { ["id"] = "custom_alias", ["handlerId"] = "instruction_extension_handler" }];
+            Assert.True(ProjectInstructionsService.HasCodeTool(customAlias));
+            Assert.True(ProjectInstructionsService.HasCodeTool([new JObject { ["id"] = "todo_alias", ["handlerId"] = ToolConstants.CodeTodo }]));
             // Imported/legacy chats may explicitly carry JSON null rather than omit the project field.
             JObject legacy = ThreadStorageService.CreateThread(user, "default", "Legacy", "code", "user:member00");
             legacy = ThreadStorageService.Mutate(user, legacy.Value<string>("id"), current => { current["projectId"] = JValue.CreateNull(); return true; });
@@ -65,6 +77,9 @@ public class ProjectMemberInstructionTests
             Assert.Null(WorkspaceService.ResolveForThread(user, malformed));
             Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, malformed, tools));
             string result = ProjectInstructionsService.Append("BASE", user, thread, tools);
+            string customResult = ProjectInstructionsService.Append("BASE", user, thread, customAlias);
+            Assert.Contains("MEMBER-00-RULE", customResult);
+            Assert.Contains("LOCAL-01-RULE", customResult);
             Assert.True(result.Length <= "BASE\n\n".Length + ProjectInstructionsService.MaxProjectChars);
             Assert.Contains("apply only to the workspace ID", result);
             for (int i = 0; i < 16; i++)

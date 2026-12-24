@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 
@@ -114,7 +115,8 @@ public static class ProjectInstructionsService
 
     /// <summary>Whether any of the tools a chat is given is a code tool.</summary>
     public static bool HasCodeTool(IEnumerable<JObject> enabledTools)
-        => enabledTools.Any(tool => ToolConstants.CodeIds.Contains(tool["handlerId"]?.ToString() ?? ""));
+        => enabledTools.Any(tool => ToolConstants.CodeIds.Contains(tool["handlerId"]?.ToString() ?? "")
+            || ToolRegistryService.GetHandler(tool["handlerId"]?.ToString()) is CodeToolBase);
 
     /// <summary>The system prompt with the workspace's instructions added after it, when this chat has a code tool and the user holds <c>llm_code_mode</c>.
     /// Otherwise the prompt is returned as it is.</summary>
