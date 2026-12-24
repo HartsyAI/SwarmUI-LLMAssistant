@@ -171,14 +171,12 @@ class LLMACodeProjects {
                 let currentProject = this.projects.find(item => item.id == project.id);
                 llmaRenderThreadList(LLMAState.threads);
                 if (!this.loaded || !currentProject || llmaCodeMode.project?.id != project.id) return;
-                let labels = currentProject.members.map(member => llmaCodeMode.workspaces.find(item => item.id == member.workspaceId)?.label || member.workspaceId);
-                if (!confirm(`${translate('Update this chat to these project folders?')}\n\n${labels.join('\n')}`)) return;
                 let current = llmaCodeMode.workspaceId || 'user:default';
                 if (!currentProject.members.some(member => member.workspaceId == current)) {
                     llmaShowToast(translate('Select an available project folder to refresh this chat.'), 'info');
                     return;
                 }
-                llmaCodeMode.setWorkspace(current);
+                llmaCodeMode.setWorkspace(current, { confirmProject: true });
             });
             section.querySelector('.llma-project-new')?.addEventListener('click', () => {
                 let workspace = project ? project.members.find(member => llmaCodeMode.workspaces.some(item => item.id == member.workspaceId))?.workspaceId : id.slice('workspace:'.length);

@@ -779,7 +779,7 @@ class LLMACodeMode {
     }
 
     /** Points the chat at a workspace (or remembers it for the chat that is about to be made). */
-    async setWorkspace(id, { restoreDraft = true } = {}) {
+    async setWorkspace(id, { restoreDraft = true, confirmProject = false } = {}) {
         if (this.creatingThread) {
             llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
             return false;
@@ -814,7 +814,7 @@ class LLMACodeMode {
         if (!release) { this.fillPicker(); return false; }
         this.workspaceRevisions.set(threadId, this.workspaceRevision(threadId) + 1);
         this.workspaceChangeThread = threadId;
-        this.workspaceChange = this.saveWorkspace(threadId, id);
+        this.workspaceChange = this.saveWorkspace(threadId, id, confirmProject);
         this.fillPicker();
         this.syncWorkspaceControls();
         try {
@@ -830,7 +830,7 @@ class LLMACodeMode {
     }
 
     /** Serialize writes so the last selection and the server agree, even when responses are delayed. */
-    async saveWorkspace(threadId, id) {
+    async saveWorkspace(threadId, id, confirmProject = false) {
         let requested = id || 'user:default';
         let actual = null;
         let failure = '';
@@ -853,7 +853,7 @@ class LLMACodeMode {
                 expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0 });
             if (!preview?.success || !preview.scopeCandidate) throw new Error(preview?.error || translate('Could not inspect the target workspace.'));
             if (threadId != LLMAState.activeThreadId) return false;
-            if (preview.requiresConfirmation) {
+            if (preview.requiresConfirmation || confirmProject || (project && project.revision != actualProject?.revision)) {
                 if (!Array.isArray(preview.folders) || !preview.folders.length || preview.folders.some(folder => !folder.path))
                     throw new Error(translate('A target project folder is unavailable.'));
                 let folders = preview.folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
