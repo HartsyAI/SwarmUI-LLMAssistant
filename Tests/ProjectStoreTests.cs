@@ -220,6 +220,16 @@ public class ProjectStoreTests
             string projectId = project.Value<string>("id");
             JObject chat = ThreadStorageService.CreateThread(user, "default", "Project", "code", "user:one", projectId, 1);
             string threadId = chat.Value<string>("id");
+            Workspace firstRoot = WorkspaceService.Resolve(user, "user:one"), secondRoot = WorkspaceService.Resolve(user, "user:two");
+            File.WriteAllText(Path.Combine(firstRoot.Root, "same.txt"), "first workspace");
+            File.WriteAllText(Path.Combine(secondRoot.Root, "same.txt"), "second workspace");
+            JObject firstFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:one");
+            JObject secondFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:two");
+            Assert.Contains("first workspace", firstFile.Value<string>("content"));
+            Assert.Contains("second workspace", secondFile.Value<string>("content"));
+            Assert.Equal("user:two", secondFile.Value<string>("workspaceId"));
+            JObject foreignFile = await WorkspaceEndpoints.LLMAssistantReadWorkspaceFile(session, threadId, "same.txt", expectedWorkspace: "user:one", workspaceId: "user:foreign");
+            Assert.False(foreignFile.Value<bool>("success"));
             using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true))
             {
                 Assert.NotNull(lease);

@@ -66,6 +66,11 @@ public abstract class CodeToolBase : ToolHandler
             }
             (Workspace member, string error) = ProjectStore.ResolveMember(user, projectId, selected, revision);
             if (member is null) failure = Fail(error);
+            else if (WorkspaceService.ResolveForThread(user, thread) is null)
+            {
+                failure = Fail("This chat's project workspace is unavailable or changed. Refresh the project binding.");
+                return null;
+            }
             return member;
         }
         Workspace workspace = WorkspaceService.ResolveForThread(user, thread);
