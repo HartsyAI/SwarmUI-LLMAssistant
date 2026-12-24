@@ -808,7 +808,7 @@ class LLMACodeMode {
     }
 
     /** Points the chat at a workspace (or remembers it for the chat that is about to be made). */
-    async setWorkspace(id, { restoreDraft = true, confirmProject = false } = {}) {
+    async setWorkspace(id, { restoreDraft = true, confirmProject = false, detachProject = false } = {}) {
         if (this.creatingThread) {
             llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
             return false;
@@ -843,7 +843,7 @@ class LLMACodeMode {
         if (!release) { this.fillPicker(); return false; }
         this.workspaceRevisions.set(threadId, this.workspaceRevision(threadId) + 1);
         this.workspaceChangeThread = threadId;
-        this.workspaceChange = this.saveWorkspace(threadId, id, confirmProject);
+        this.workspaceChange = this.saveWorkspace(threadId, id, confirmProject, detachProject);
         this.fillPicker();
         this.syncWorkspaceControls();
         try {
@@ -858,8 +858,39 @@ class LLMACodeMode {
         }
     }
 
+    /** Choose a standalone workspace without deleting the project chat or its files. */
+    detachProjectDialog() {
+        let threadId = LLMAState.activeThreadId;
+        if (!threadId || !this.project || document.querySelector('.llma-detach-project-dialog')) return;
+        if (!this.workspaces.length) { llmaShowToast(translate('No workspace is available.'), 'error'); return; }
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog llma-detach-project-dialog';
+        let options = this.workspaces.map(workspace => `<option value="${llmaEscapeHtml(workspace.id)}">${llmaEscapeHtml(workspace.label)} (${llmaEscapeHtml(workspace.id)})</option>`).join('');
+        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Detach this chat from its project?')}</h5>`
+            + `<p>${translate('The conversation and files stay in place. Choose one workspace for future code tasks; its folder will be shown for confirmation.')}</p>`
+            + `<label>${translate('Standalone workspace')}<select class="form-select" name="workspace">${options}</select></label>`
+            + `<div class="d-flex gap-2 justify-content-end"><button type="button" class="basic-button llma-detach-cancel">${translate('Cancel')}</button>`
+            + `<button type="submit" class="basic-button btn-primary">${translate('Review and detach')}</button></div></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let select = form.querySelector('[name=workspace]');
+        if (this.workspaces.some(workspace => workspace.id == this.workspaceId)) select.value = this.workspaceId;
+        form.querySelector('.llma-detach-cancel').onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (threadId != LLMAState.activeThreadId) { dialog.close(); return; }
+            let submit = form.querySelector('[type=submit]');
+            submit.disabled = true;
+            let done = await this.setWorkspace(select.value, { confirmProject: true, detachProject: true });
+            submit.disabled = false;
+            if (done || threadId != LLMAState.activeThreadId) dialog.close();
+        };
+        dialog.showModal();
+    }
+
     /** Serialize writes so the last selection and the server agree, even when responses are delayed. */
-    async saveWorkspace(threadId, id, confirmProject = false) {
+    async saveWorkspace(threadId, id, confirmProject = false, detachProject = false) {
         let requested = id || 'user:default';
         let actual = null;
         let failure = '';
@@ -875,11 +906,11 @@ class LLMACodeMode {
             return value;
         };
         try {
-            if (this.project && !project) throw new Error(translate('This project is unavailable.'));
+            if (this.project && !project && !detachProject) throw new Error(translate('This project is unavailable.'));
             let sourceWorkspace = this.workspaceId || 'user:default';
             let sourceScope = this.scopeToken;
             let preview = await llmaRequest('LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: requested, expectedWorkspace: sourceWorkspace,
-                expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0 });
+                expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0, detachProject });
             if (!preview?.success || !preview.scopeCandidate) throw new Error(preview?.error || translate('Could not inspect the target workspace.'));
             if (threadId != LLMAState.activeThreadId) return false;
             if (preview.requiresConfirmation || confirmProject || (project && project.revision != actualProject?.revision)) {
@@ -888,23 +919,31 @@ class LLMACodeMode {
                 let folders = preview.folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
                 if (!confirm(`${translate('Confirm the target folders for this chat:')}\n\n${folders}`)) return false;
             }
-            let result = project
+            let result = detachProject
+                ? await llmaRequest('LLMAssistantDetachThreadProject', { threadId, expectedProjectId: actualProject?.id, workspaceId: requested,
+                    expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate })
+                : project
                 ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate })
                 : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate });
             if (!result?.success) {
                 failure = result?.error || translate('Workspace assignment failed');
             }
             else {
-                let updated = project ? (typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread) : null;
-                if (project && (!updated || updated.id != threadId || updated.projectId != project.id || updated.projectRevision != project.revision)) throw new Error('Missing project confirmation');
-                if (!project && !Object.prototype.hasOwnProperty.call(result, 'workspace')) throw new Error('Missing workspace confirmation');
-                actual = workspaceValue(project ? updated.workspace : result.workspace);
+                let updated = project || detachProject ? (typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread) : null;
+                if (detachProject && (!updated || updated.id != threadId || updated.projectId)) throw new Error('Missing detach confirmation');
+                if (!detachProject && project && (!updated || updated.id != threadId || updated.projectId != project.id || updated.projectRevision != project.revision)) throw new Error('Missing project confirmation');
+                if (!project && !detachProject && !Object.prototype.hasOwnProperty.call(result, 'workspace')) throw new Error('Missing workspace confirmation');
+                actual = workspaceValue(project || detachProject ? updated.workspace : result.workspace);
                 if (actual != requested) { actual = null; uncertain = true; }
-                if (project && actual != null) {
+                if (detachProject && actual != null) {
+                    actualProject = null;
+                    projectConfirmed = true;
+                }
+                else if (project && actual != null) {
                     actualProject = { id: updated.projectId, revision: updated.projectRevision };
                     projectConfirmed = true;
                 }
-                if (actual != null) actualScope = project ? updated.scopeToken : result.scopeToken;
+                if (actual != null) actualScope = project || detachProject ? updated.scopeToken : result.scopeToken;
                 if (actual != null && (typeof actualScope != 'string' || !actualScope)) {
                     actual = null;
                     throw new Error('Missing workspace scope confirmation');
@@ -924,7 +963,8 @@ class LLMACodeMode {
                 if (!thread || thread.id != threadId) throw new Error('Chat unavailable');
                 actual = workspaceValue(thread.workspace);
                 actualProject = thread.projectId ? { id: thread.projectId, revision: thread.projectRevision } : null;
-                if (project) projectConfirmed = thread.projectId == project.id && thread.projectRevision == project.revision;
+                if (detachProject) projectConfirmed = !thread.projectId;
+                else if (project) projectConfirmed = thread.projectId == project.id && thread.projectRevision == project.revision;
                 actualScope = thread.scopeToken || null;
                 // A transport failure may mean the write is still in flight even if this read is older.
                 if (uncertain && (actual != requested || !actualScope || actualScope == previousScope)) actual = null;
@@ -941,7 +981,7 @@ class LLMACodeMode {
         if (actual != requested || !projectConfirmed) llmaShowToast(failure || translate('Could not change the workspace.'), 'error');
         if (threadId != LLMAState.activeThreadId) {
             let meta = LLMAState.threads.find(t => t.id == threadId);
-            if (meta) { meta.workspace = actualId; meta.projectRevision = actualProject?.revision; llmaRenderThreadList(LLMAState.threads); }
+            if (meta) { meta.workspace = actualId; meta.projectId = actualProject?.id; meta.projectRevision = actualProject?.revision; llmaRenderThreadList(LLMAState.threads); }
             return actual == requested && projectConfirmed;
         }
         {
@@ -955,6 +995,7 @@ class LLMACodeMode {
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {
                 meta.workspace = actualId;
+                meta.projectId = actualProject?.id;
                 meta.projectRevision = actualProject?.revision;
                 llmaRenderThreadList(LLMAState.threads);
             }
@@ -997,6 +1038,7 @@ class LLMACodeMode {
             + `<li class="nav-item"><button type="button" class="nav-link${open('terminal')}" data-code-tab="terminal"${current('terminal')}>${translate('Terminal')}${badge(this.bashCalls().length)}</button></li>`
             + `<li class="nav-item"><button type="button" class="nav-link${open('tasks')}" data-code-tab="tasks"${current('tasks')}>${translate('Tasks')}${badge(this.todos.length)}</button></li>`
             + (LLMAState.activeThreadId && !this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-review-workspace" title="${translate('Review this chat’s workspace')}">${translate('Review folder')}</button></li>` : '')
+            + (LLMAState.activeThreadId && this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-detach-project">${translate('Detach project')}</button></li>` : '')
             + `<li class="nav-item ms-auto"><button type="button" class="basic-button llma-wide-toggle" aria-label="${translate('Expand workspace')}" aria-pressed="${document.getElementById('llma-container').classList.contains('llma-wide')}">&#x2194;</button></li>`
             + `<li class="nav-item"><button type="button" class="btn btn-sm llma-code-refresh" title="${refresh}" aria-label="${refresh}">&#x21BB;</button></li>`
             + '</ul>' + (this.sharedOutputWorkspaces ? `<div class="llma-shared-output-warning small p-2" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</div>` : '')
@@ -1016,6 +1058,7 @@ class LLMACodeMode {
         };
         inner.querySelector('.llma-code-refresh').addEventListener('click', () => this.reload());
         inner.querySelector('.llma-review-workspace')?.addEventListener('click', () => this.setWorkspace(this.workspaceId || 'user:default', { confirmProject: true }));
+        inner.querySelector('.llma-detach-project')?.addEventListener('click', () => this.detachProjectDialog());
         if (focused) {
             inner.querySelector(`[data-code-tab="${focused}"]`)?.focus();
         }

@@ -615,6 +615,24 @@ public static class ThreadStorageService
         }
     }
 
+    /// <summary>Detach a chat from its project without changing its messages or workspace files.</summary>
+    internal static JObject DetachProject(User user, string threadId, string expectedProject, string expectedScope, string workspaceId, string scopeToken)
+    {
+        lock (ThreadWriteLock)
+        {
+            JObject thread = GetThread(user, threadId);
+            if (thread is null || thread["taskRunId"] is not null || thread.Value<string>("projectId") != expectedProject
+                || thread.Value<string>("scopeToken") != expectedScope) return null;
+            thread.Remove("projectId");
+            thread.Remove("projectRevision");
+            thread["workspace"] = workspaceId;
+            thread["scopeToken"] = scopeToken;
+            InvalidateChecks(thread);
+            SaveThread(user, thread);
+            return thread;
+        }
+    }
+
     /// <summary>Persist the invalidation across reloads, including checks on other branches of this chat.</summary>
     public static void InvalidateChecks(User user, string threadId)
     {

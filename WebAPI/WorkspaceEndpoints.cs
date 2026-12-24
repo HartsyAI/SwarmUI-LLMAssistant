@@ -12,7 +12,7 @@ public static class WorkspaceEndpoints
 {
     /// <summary>Shows the exact target roots for a workspace change without changing the chat.</summary>
     public static Task<JObject> LLMAssistantPreviewWorkspaceBinding(Session session, string threadId, string workspaceId,
-        string expectedWorkspace, string expectedScope, long expectedProjectRevision = 0)
+        string expectedWorkspace, string expectedScope, long expectedProjectRevision = 0, bool detachProject = false)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code mode is not available." });
@@ -24,7 +24,13 @@ public static class WorkspaceEndpoints
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This is not a Code chat." });
         workspaceId = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
         string projectId = thread.Value<string>("projectId");
-        if (projectId is not null)
+        if (detachProject)
+        {
+            if (string.IsNullOrEmpty(projectId)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is not bound to a project." });
+            thread.Remove("projectId");
+            thread.Remove("projectRevision");
+        }
+        if (!detachProject && projectId is not null)
         {
             (Workspace target, string failure) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
             if (target is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = failure });
@@ -35,7 +41,7 @@ public static class WorkspaceEndpoints
         thread["workspace"] = workspaceId;
         thread.Remove("scopeToken");
         WorkspaceScope.ForClient(session.User, thread);
-        return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = WorkspaceScope.NeedsRootConfirmation(session.User, thread),
+        return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = detachProject || WorkspaceScope.NeedsRootConfirmation(session.User, thread),
             ["scopeCandidate"] = thread["scopeCandidate"], ["folders"] = thread["scopeCandidateFolders"] });
     }
     /// <summary>After explicit user confirmation, binds an older Code chat to its current project and workspace roots.</summary>
