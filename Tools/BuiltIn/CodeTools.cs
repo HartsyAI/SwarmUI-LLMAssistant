@@ -11,6 +11,17 @@ namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 /// <summary>What the code tools have in common: finding the chat's workspace, keeping paths inside it, and the shape of an error.</summary>
 public abstract class CodeToolBase : ToolHandler
 {
+    /// <summary>Also advertise the member selector on definitions saved before projects existed.</summary>
+    public override JObject EnrichForUser(JObject toolDef, Session session, string assistantId = null)
+    {
+        if (this is CodeTodoTool) return toolDef;
+        JObject copy = (JObject)toolDef.DeepClone();
+        if (copy["parameters"] is JObject schema && schema["properties"] is JObject properties)
+        {
+            properties["workspaceId"] = new JObject { ["type"] = "string", ["description"] = "Project workspace ID; required when the project has multiple workspaces." };
+        }
+        return copy;
+    }
     /// <summary>The largest file the tools will read or change.</summary>
     public const long MaxFileBytes = 20L * 1024 * 1024;
 
@@ -22,7 +33,7 @@ public abstract class CodeToolBase : ToolHandler
 
     /// <summary>The workspace the call works in: the chat's own, or the user's default when the chat has none (or the call was not made from a chat).
     /// Returns null with the failure to give back when there is none the user may use.</summary>
-    protected static Workspace GetWorkspace(ToolExecutionContext ctx, out JObject failure)
+    internal static Workspace GetWorkspace(ToolExecutionContext ctx, out JObject failure)
     {
         failure = null;
         User user = ctx.Session?.User;
@@ -39,7 +50,30 @@ public abstract class CodeToolBase : ToolHandler
             failure = Fail("This chat is no longer available. Reopen a chat before using its workspace.");
             return null;
         }
+        if (ctx.Args?["workspaceId"] is JToken requested && requested.Type != JTokenType.String)
+        {
+            failure = Fail("workspaceId must be a workspace ID string.");
+            return null;
+        }
+        string projectId = thread?["projectId"]?.Type == JTokenType.String ? thread.Value<string>("projectId") : null;
+        string selected = ctx.Args?["workspaceId"]?.Type == JTokenType.String ? ctx.Args.Value<string>("workspaceId") : null;
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            if (thread["projectRevision"]?.Type != JTokenType.Integer || !long.TryParse(thread["projectRevision"].ToString(), out long revision) || revision < 1)
+            {
+                failure = Fail("This chat's project binding is invalid. Open a new project chat.");
+                return null;
+            }
+            (Workspace member, string error) = ProjectStore.ResolveMember(user, projectId, selected, revision);
+            if (member is null) failure = Fail(error);
+            return member;
+        }
         Workspace workspace = WorkspaceService.ResolveForThread(user, thread);
+        if (!string.IsNullOrEmpty(selected) && workspace?.Id != selected)
+        {
+            failure = Fail("That workspace is not the workspace of this chat.");
+            return null;
+        }
         if (workspace is null)
         {
             failure = Fail("This chat's workspace is not available (it was removed, or you may no longer use it). Pick another workspace for the chat.");
@@ -233,6 +267,10 @@ public sealed class CodeWriteTool : CodeToolBase
         {
             return Task.FromResult(failure);
         }
+        if (!string.IsNullOrEmpty(ctx.ThreadId) && ChangeJournalService.Availability(ctx.Session.User, ctx.ThreadId, workspace) is string journalError)
+        {
+            return Task.FromResult(Fail(journalError));
+        }
         return Run(workspace, ctx.Args, ctx.Ct, ChangeJournalService.RecorderFor(ctx.Session?.User, ctx.ThreadId, workspace));
     }
 
@@ -342,6 +380,10 @@ public sealed class CodeEditTool : CodeToolBase
         if (workspace is null)
         {
             return Task.FromResult(failure);
+        }
+        if (!string.IsNullOrEmpty(ctx.ThreadId) && ChangeJournalService.Availability(ctx.Session.User, ctx.ThreadId, workspace) is string journalError)
+        {
+            return Task.FromResult(Fail(journalError));
         }
         return Run(workspace, ctx.Args, ctx.Ct, ChangeJournalService.RecorderFor(ctx.Session?.User, ctx.ThreadId, workspace));
     }

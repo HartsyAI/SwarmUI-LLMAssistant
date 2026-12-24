@@ -28,4 +28,24 @@ public static class ProjectEndpoints
             ? new JObject { ["success"] = true, ["project"] = project }
             : new JObject { ["success"] = false, ["error"] = error });
     }
+
+    /// <summary>Explicitly refreshes a project chat to an observed revision and selected authorized primary workspace.</summary>
+    public static Task<JObject> LLMAssistantRefreshThreadProject(Session session, string threadId, string projectId, long expectedProjectRevision, string workspaceId, string expectedWorkspace)
+    {
+        if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code projects are not available to this user." });
+        if (string.IsNullOrEmpty(projectId) || string.IsNullOrEmpty(workspaceId) || expectedProjectRevision < 1)
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Choose a project, current revision and workspace." });
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string leaseError);
+        if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = leaseError });
+        lock (SettingsService.SettingsLock)
+        {
+            (Workspace workspace, string error) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
+            if (workspace is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
+            JObject thread = ThreadStorageService.RefreshProject(session.User, threadId, projectId, expectedProjectRevision, expectedWorkspace, workspace.Id);
+            return Task.FromResult(thread is null
+                ? new JObject { ["success"] = false, ["error"] = "The chat or its project workspace changed. Refresh and try again." }
+                : new JObject { ["success"] = true, ["thread"] = thread });
+        }
+    }
 }

@@ -1,3 +1,4 @@
+using System.IO;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using Hartsy.Extensions.LLMAssistant.Services.Hooks;
@@ -166,6 +167,22 @@ public static class ToolExecutorService
             {
                 return Error(handlerError);
             }
+            Workspace selectedWorkspace = null;
+            string grantScope = null;
+            string selectedRoot = null;
+            if (handler is Tools.BuiltIn.CodeToolBase && handler is not Tools.BuiltIn.CodeTodoTool)
+            {
+                ToolExecutionContext scope = new() { Args = args ?? new JObject(), Session = session, ThreadId = threadId };
+                selectedWorkspace = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
+                if (selectedWorkspace is null) return scopeFailure;
+                // The exact member is part of the approval request, even for a single-root project.
+                args ??= new JObject();
+                args["workspaceId"] = selectedWorkspace.Id;
+                selectedRoot = PathSandbox.RealPath(Path.GetFullPath(selectedWorkspace.Root));
+                JObject scopedThread = string.IsNullOrEmpty(threadId) ? null : ThreadStorageService.GetThread(session.User, threadId);
+                grantScope = new JArray(selectedWorkspace.Id, selectedRoot,
+                    scopedThread?["projectId"]?.DeepClone(), scopedThread?["projectRevision"]?.DeepClone()).ToString(Newtonsoft.Json.Formatting.None);
+            }
             // Approval: ask the user (or refuse, in plan mode) before anything that changes something. Placed after permissions, so a user who may
             // not run the tool is never asked, and before the rate limit, so a refused call does not use up the budget. Waiting here is not
             // part of the tool's own timeout, which starts below.
@@ -177,13 +194,21 @@ public static class ToolExecutorService
                 {
                     forceAsk |= taskTool.NeedsApproval(session?.User, threadId, args, gate);
                 }
-                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool));
+                JObject refusal = await gate.CheckAsync(toolId, callRisk, args, callId, ct, forceAsk || callRisk != handler.RiskFor(tool), grantScope);
                 unapproved = false;
                 if (refusal is not null)
                 {
                     AuditLogService.RecordToolCall(handlerId, toolId, session?.User, assistantId, threadId, args, refusal);
                     return refusal;
                 }
+            }
+            if (selectedWorkspace is not null)
+            {
+                ToolExecutionContext scope = new() { Args = args, Session = session, ThreadId = threadId };
+                Workspace current = Tools.BuiltIn.CodeToolBase.GetWorkspace(scope, out JObject scopeFailure);
+                if (current is null) return scopeFailure;
+                if (current.Id != selectedWorkspace.Id || !string.Equals(PathSandbox.RealPath(Path.GetFullPath(current.Root)), selectedRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    return Error("The workspace changed while approval was pending. Please try again.");
             }
             // Per-user-per-hour rate limit. Applied AFTER perms so a permission-denied caller
             // doesn't poison their own rate budget. No-op for handlers without a default limit
@@ -228,6 +253,7 @@ public static class ToolExecutorService
             {
                 result["success"] = true;
             }
+            if (selectedWorkspace is not null) result["workspaceId"] = selectedWorkspace.Id;
             // Post hooks see the finished result and can add notes to it. A note travels with the result, so the model reads it next round.
             if (hooks is { IsEmpty: false })
             {

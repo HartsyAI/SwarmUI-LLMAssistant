@@ -16,6 +16,37 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ThreadWorkspaceCreationTests
 {
     [Fact]
+    public void Project_binding_is_saved_with_the_first_thread_and_index_and_cannot_be_switched_as_a_legacy_workspace()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = "project-chat-" + Guid.NewGuid().ToString("N") };
+        user.SessionHandlerSource = handler;
+        user.MayCreateSessions = true;
+        bool previous = Program.NoPersist;
+        Program.NoPersist = false;
+        try
+        {
+            string project = Guid.NewGuid().ToString("N");
+            JObject thread = ThreadStorageService.CreateThread(user, "default", "Project", "code", "user:one", project, 3);
+            string id = thread.Value<string>("id");
+            JObject saved = ThreadStorageService.GetThread(user, id);
+            JObject row = Assert.Single(ThreadStorageService.GetThreadIndex(user).OfType<JObject>());
+            foreach (JObject value in new[] { thread, saved, row })
+            {
+                Assert.Equal(project, value.Value<string>("projectId"));
+                Assert.Equal(3, value.Value<long>("projectRevision"));
+                Assert.Equal("user:one", value.Value<string>("workspace"));
+            }
+            Assert.Null(ThreadStorageService.SetWorkspace(user, id, "user:other"));
+            Assert.Equal("user:one", ThreadStorageService.GetThread(user, id).Value<string>("workspace"));
+        }
+        finally { Program.NoPersist = previous; }
+    }
+    [Fact]
     public void Create_saves_requested_workspace_on_thread_and_index_without_followup_mutation()
     {
         using LiteDatabase db = new(new MemoryStream());

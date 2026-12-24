@@ -164,6 +164,8 @@ public static class ProjectStore
         if (Program.NoPersist) return (null, "Code projects cannot be saved while SwarmUI is running with --no_persist.");
         if (!Allowed(user)) return (null, "Code projects are not available to this user.");
         if (command is null) return (null, "Choose a project operation.");
+        using IDisposable change = WorkspaceOperationCoordinator.TryBeginRootChange();
+        if (change is null) return (null, "A workspace is in use. Wait for active work to finish before changing projects.");
         // The allowlist must be read before DBLock: shared settings use GenericDataCache's lock -> DBLock.
         lock (SettingsService.SettingsLock)
         {

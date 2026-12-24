@@ -1,6 +1,9 @@
 using System.Runtime.CompilerServices;
+using System.IO;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
+using Hartsy.Extensions.LLMAssistant.Tools;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using LiteDB;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -153,5 +156,98 @@ public class ProjectStoreTests
             Assert.Null(allowed.GetGenericData(ThreadStorageService.DataName, ProjectStore.DataKey));
         }
         finally { Program.NoPersist = noPersist; }
+    }
+
+    [Fact]
+    public async Task Project_tools_reject_ambiguous_foreign_and_stale_scope_before_accessing_any_workspace()
+    {
+        using LiteDatabase database = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = database.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = MakeUser(handler, "project-scope-" + Guid.NewGuid().ToString("N"));
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        bool noPersist = Program.NoPersist;
+        Program.NoPersist = false;
+        try
+        {
+            JObject data = Empty();
+            JObject project = ProjectStore.Apply(data, Create("Test", Members(("one", "user:one"), ("two", "user:two"))), ["user:one", "user:two"]).Project;
+            user.SaveGenericData(ThreadStorageService.DataName, ProjectStore.DataKey, data.ToString());
+            string id = project.Value<string>("id");
+            JObject thread = ThreadStorageService.CreateThread(user, "default", "Scoped", "code", "user:one", id, 1);
+            ToolExecutionContext context = new() { Session = session, ThreadId = thread.Value<string>("id"), Args = new JObject { ["path"] = "file.txt" } };
+            JObject missing = await new CodeReadTool().Execute(context);
+            Assert.Contains("Choose a workspace", missing.Value<string>("error"));
+            context.Args["workspaceId"] = "user:foreign";
+            JObject foreign = await new CodeReadTool().Execute(context);
+            Assert.Contains("not part", foreign.Value<string>("error"));
+            project["revision"] = 2;
+            user.SaveGenericData(ThreadStorageService.DataName, ProjectStore.DataKey, data.ToString());
+            context.Args["workspaceId"] = "user:one";
+            JObject stale = await new CodeReadTool().Execute(context);
+            Assert.Contains("project changed", stale.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Program.NoPersist = noPersist; }
+    }
+
+    [Fact]
+    public async Task Project_changes_and_chat_refresh_are_revision_checked_and_excluded_during_active_work()
+    {
+        using LiteDatabase database = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = database.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = MakeUser(handler, "project-e2e-" + Guid.NewGuid().ToString("N"));
+        handler.GenericSharedUser = MakeUser(handler, "project-shared-" + Guid.NewGuid().ToString("N"));
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        SessionHandler previousSessions = Program.Sessions;
+        string previousPath = Program.ServerSettings.Paths.OutputPath;
+        bool previousAppend = Program.ServerSettings.Paths.AppendUserNameToOutputPath, noPersist = Program.NoPersist;
+        string temp = Path.Combine(Path.GetTempPath(), "llma-project-tests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Program.Sessions = handler;
+            Program.NoPersist = false;
+            Program.ServerSettings.Paths.OutputPath = temp;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
+            Assert.NotNull(WorkspaceService.Create(user, "one", out _));
+            Assert.NotNull(WorkspaceService.Create(user, "two", out _));
+            JObject project = ProjectStore.Change(user, Create("Demo", Members(("one", "user:one"), ("two", "user:two")))).Project;
+            Assert.NotNull(project);
+            string projectId = project.Value<string>("id");
+            JObject chat = ThreadStorageService.CreateThread(user, "default", "Project", "code", "user:one", projectId, 1);
+            string threadId = chat.Value<string>("id");
+            using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true))
+            {
+                Assert.NotNull(lease);
+                Assert.Null(leaseError);
+                Assert.NotNull(ProjectStore.Change(user, Update(project, 1, Members(("two", "user:two")))).Error);
+            }
+            JObject updated = ProjectStore.Change(user, Update(project, 1, Members(("two", "user:two")))).Project;
+            Assert.Equal(2, updated.Value<long>("revision"));
+            Assert.Null(WorkspaceService.ResolveForThread(user, ThreadStorageService.GetThread(user, threadId)));
+            JObject invalid = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:one", "user:one");
+            Assert.False(invalid.Value<bool>("success"));
+            JObject stale = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 1, "user:two", "user:one");
+            Assert.False(stale.Value<bool>("success"));
+            JObject refreshed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one");
+            Assert.True(refreshed.Value<bool>("success"), refreshed.ToString());
+            Assert.Equal("user:two", refreshed["thread"].Value<string>("workspace"));
+            Assert.Equal(2, refreshed["thread"].Value<long>("projectRevision"));
+            Assert.NotNull(WorkspaceService.ResolveForThread(user, ThreadStorageService.GetThread(user, threadId)));
+            JObject crossTab = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one");
+            Assert.False(crossTab.Value<bool>("success"));
+        }
+        finally
+        {
+            Program.Sessions = previousSessions;
+            Program.NoPersist = noPersist;
+            Program.ServerSettings.Paths.OutputPath = previousPath;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = previousAppend;
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
     }
 }

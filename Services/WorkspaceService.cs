@@ -114,7 +114,19 @@ public static class WorkspaceService
     }
 
     /// <summary>The workspace a thread works in: the one saved on it, or the user's default when it has none. Null when it names one the user may no longer use.</summary>
-    public static Workspace ResolveForThread(User user, JObject thread) => Resolve(user, thread?["workspace"]?.ToString());
+    public static Workspace ResolveForThread(User user, JObject thread)
+    {
+        if (thread?["projectId"] is not null)
+        {
+            if (thread["projectId"].Type != JTokenType.String || thread["workspace"]?.Type != JTokenType.String
+                || thread["projectRevision"]?.Type != JTokenType.Integer || !long.TryParse(thread["projectRevision"].ToString(), out long revision) || revision < 1)
+            {
+                return null;
+            }
+            return ProjectStore.ResolveMember(user, thread.Value<string>("projectId"), thread.Value<string>("workspace"), revision).Workspace;
+        }
+        return Resolve(user, thread?["workspace"]?.ToString());
+    }
 
     /// <summary>The folders an admin allowed, as (id, label, path). A stored entry that does not validate is skipped.</summary>
     public static List<(string Id, string Label, string Path)> AllowedRoots()

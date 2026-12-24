@@ -111,6 +111,21 @@ public class ToolApprovalGateTests
     }
 
     [Fact]
+    public async Task StandingApprovalIsLimitedToTheResolvedWorkspaceScope()
+    {
+        (ToolApprovalGate gate, RecordingChatSink sink, _, _) = Make("ask", answer: "allow_chat");
+        Assert.Null(await gate.CheckAsync("code_write", ToolRisk.Write, [], "c1", CancellationToken.None, grantScope: "project-v1-root-a"));
+        sink.Events.Clear();
+        Assert.Null(await gate.CheckAsync("code_write", ToolRisk.Write, [], "c2", CancellationToken.None, grantScope: "project-v1-root-a"));
+        Assert.Empty(sink.Events);
+        Assert.Null(await gate.CheckAsync("code_write", ToolRisk.Write, [], "c3", CancellationToken.None, grantScope: "project-v1-root-b"));
+        Assert.Single(sink.Events);
+        sink.Events.Clear();
+        Assert.Null(await gate.CheckAsync("code_write", ToolRisk.Write, [], "c4", CancellationToken.None, grantScope: "project-v2-root-a"));
+        Assert.Single(sink.Events);
+    }
+
+    [Fact]
     public async Task PlanModeRefusesAChangeWithoutAskingAndSaysWhy()
     {
         (ToolApprovalGate gate, RecordingChatSink sink, _, _) = Make("plan");

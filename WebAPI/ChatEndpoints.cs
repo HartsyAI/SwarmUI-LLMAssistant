@@ -189,7 +189,7 @@ public static class ChatEndpoints
     /// <c>threadId</c>. If <paramref name="assistantId"/> is empty, the user's active assistant is used. <paramref name="rememberChat"/> false marks the chat "don't remember" (the
     /// automatic memory extractor never reads it) from the start. <paramref name="autoEnhance"/> <c>on</c> / <c>true</c> or <c>off</c> / <c>false</c> gives the chat its own prompt rewrite switch from the start (<c>default</c> or empty: none; anything else is refused).
     /// <paramref name="workspaceId"/> optionally picks an authorized workspace for a code chat in its first saved version.</summary>
-    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null)
+    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null, string projectId = null, long expectedProjectRevision = 0)
     {
         if (session?.User is null)
         {
@@ -205,7 +205,7 @@ public static class ChatEndpoints
         {
             return Fail("Code mode needs the LLM Code Mode permission.");
         }
-        if (!string.IsNullOrEmpty(workspaceId) && (string.IsNullOrWhiteSpace(workspaceId) || mode != ThreadModes.Code || WorkspaceService.Resolve(session.User, workspaceId)?.Id != workspaceId))
+        if (string.IsNullOrEmpty(projectId) && !string.IsNullOrEmpty(workspaceId) && (string.IsNullOrWhiteSpace(workspaceId) || mode != ThreadModes.Code || WorkspaceService.Resolve(session.User, workspaceId)?.Id != workspaceId))
         {
             return Fail("That workspace is not available for this code chat.");
         }
@@ -218,7 +218,23 @@ public static class ChatEndpoints
         {
             assistantId = AssistantService.GetActiveAssistantId(settings, session.User);
         }
-        JObject thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId);
+        JObject thread;
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            if (mode != ThreadModes.Code || expectedProjectRevision < 1) return Fail("Choose a code project and its current revision.");
+            // Project changes take the same lock; validation and the thread's initial save are one operation.
+            lock (SettingsService.SettingsLock)
+            {
+                (Workspace selected, string projectError) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
+                if (selected is null) return Fail(projectError);
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision);
+            }
+        }
+        else
+        {
+            if (expectedProjectRevision != 0) return Fail("Choose a code project for this revision.");
+            thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId);
+        }
         if (!rememberChat)
         {
             // "Don't remember this chat" chosen before the chat existed: set as the chat is created, in one request, so it can never be lost between two.
