@@ -545,7 +545,7 @@ public static class ThreadStorageService
     }
 
     /// <summary>Saves whether the chat is an ordinary chat or a coding session (<see cref="ThreadModes"/>). Returns the updated thread, or null if not found or the mode is unknown.</summary>
-    public static JObject SetMode(User user, string threadId, string mode)
+    internal static JObject SetModeUnderIndexLock(User user, string threadId, string mode)
     {
         if (!ThreadModes.IsValid(mode))
         {

@@ -90,6 +90,15 @@ public static class ScheduleStore
         return ParseArray(raw, "Your saved task list is invalid. No task changes were made; contact an administrator or restore the task data from a backup.");
     }
 
+    /// <summary>Runs a synchronous decision against the task list while task writes are excluded.</summary>
+    internal static T WithListLock<T>(User user, Func<JArray, T> operation)
+    {
+        lock (WriteLock)
+        {
+            return operation(List(user));
+        }
+    }
+
     /// <summary>Reads an absent list as empty, but never mistakes invalid saved data for an empty list.</summary>
     internal static JArray ParseArray(string raw, string error)
     {

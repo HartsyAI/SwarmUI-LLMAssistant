@@ -217,13 +217,10 @@ public static class ThreadEndpoints
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string scopeError,
             expectedScope: expectedScope, allowStaleScope: mode == ThreadModes.Chat);
         if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
-        JObject current = ThreadStorageService.GetThread(session.User, threadId);
-        if ((current?.Value<string>("mode") == ThreadModes.Code ? ThreadModes.Code : ThreadModes.Chat) != expectedMode)
-            return new JObject { ["success"] = false, ["error"] = "The chat mode changed. Reopen it and try again." };
-        JObject thread = ThreadStorageService.SetMode(session.User, threadId, mode);
+        (JObject thread, string modeError) = SessionManager.ChangeMode(session.User, threadId, mode, expectedMode);
         if (thread is null)
         {
-            return new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." };
+            return new JObject { ["success"] = false, ["error"] = modeError };
         }
         return new JObject { ["success"] = true, ["mode"] = mode };
     }

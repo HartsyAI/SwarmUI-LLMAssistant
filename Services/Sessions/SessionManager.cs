@@ -122,6 +122,50 @@ public static class SessionManager
 
     // ---- Making and finding sessions ----
 
+    /// <summary>Change a standalone chat's mode while session creation and linked-task edits are excluded.</summary>
+    internal static (JObject Thread, string Error) ChangeMode(User user, string threadId, string mode, string expectedMode)
+    {
+        if (user is null || string.IsNullOrWhiteSpace(threadId) || !ThreadModes.IsValid(mode)) return (null, "Chat not found.");
+        lock (SessionLifecycle.Gate)
+        {
+            if (SessionLifecycle.IsDeleting(user, threadId)) return (null, "This chat is being deleted.");
+            try
+            {
+                // Order: lifecycle -> task store -> thread index. No code in this block waits on a task or background worker.
+                return Schedules.ScheduleStore.WithListLock<(JObject Thread, string Error)>(user, schedules =>
+                {
+                    foreach (JToken item in schedules)
+                    {
+                        if (item is not JObject schedule || schedule["task"] is { Type: not (JTokenType.Object or JTokenType.Null) })
+                            return (null, "The task list could not be checked; the chat mode was not changed.");
+                        JToken linked = (schedule["task"] as JObject)?["threadId"];
+                        if (linked is { Type: not (JTokenType.String or JTokenType.Null) })
+                            return (null, "The task list could not be checked; the chat mode was not changed.");
+                        if (linked?.Type == JTokenType.String && linked.ToString() == threadId)
+                            return (null, "A chat linked to a task cannot be moved between modes. Unlink the task first.");
+                    }
+                    return ThreadStorageService.WithIndexLock<(JObject Thread, string Error)>(user, (index, error) =>
+                    {
+                        if (error is not null) return (null, error);
+                        JObject thread = ThreadStorageService.GetThread(user, threadId);
+                        if (thread is null) return (null, "Chat not found.");
+                        if ((thread.Value<string>("mode") == ThreadModes.Code ? ThreadModes.Code : ThreadModes.Chat) != expectedMode)
+                            return (null, "The chat mode changed. Reopen it and try again.");
+                        if (IsSession(thread) || thread[Schedules.ScheduleFields.HostMarker] is not null || thread["taskRunId"] is not null
+                            || index.OfType<JObject>().Any(row => row.Value<string>(SessionFields.Parent) == threadId))
+                            return (null, "A chat with sessions or a scheduled run cannot be moved between modes.");
+                        JObject changed = ThreadStorageService.SetModeUnderIndexLock(user, threadId, mode);
+                        return changed is null ? (null, "Chat not found.") : (changed, null);
+                    });
+                });
+            }
+            catch (Schedules.ScheduleStoreException)
+            {
+                return (null, "The task list could not be checked; the chat mode was not changed.");
+            }
+        }
+    }
+
     /// <summary>Starts a session under <paramref name="parent"/>: a new chat that hangs off it. Returns the chat, or null and why it could not be made (too deep, too many).
     /// Nothing runs yet; <see cref="BackgroundTurnService.Start"/> sends it its first message.</summary>
     public static (JObject Child, string Error) CreateChild(User user, JObject parent, string parentModel, SpawnRequest request, SessionLimits limits, JObject settings)

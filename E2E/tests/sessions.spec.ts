@@ -219,6 +219,10 @@ test('a parent with sessions cannot be moved into a different mode', async ({ ll
     await expect(llm.locator('.llma-mode-dialog')).toHaveCount(0);
     expect((await thread(llm, parent)).mode).toBe('chat');
     expect((await thread(llm, child)).mode).toBe('chat');
+    let refused = await api(llm, 'LLMAssistantSetThreadMode', { threadId: parent, mode: 'code', expectedMode: 'chat', expectedWorkspace: 'user:default' });
+    expect(refused.success).toBe(false);
+    expect(refused.error).toMatch(/sessions/i);
+    expect((await thread(llm, parent)).mode).toBe('chat');
 });
 
 test('denying a session\'s call, and an unanswered call, both refuse it and let the session finish', async ({ llm }) => {
