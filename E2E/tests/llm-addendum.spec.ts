@@ -373,6 +373,32 @@ test('the chat-model section fits a phone width without scrolling sideways', asy
     await llm.setViewportSize({ width: 1280, height: 720 });
 });
 
+test('assistant editor explains which character details reach the model', async ({ llm }, testInfo) => {
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
+    await llm.locator('#llma-create-asst-btn').click();
+    let editor = llm.locator('#llma-asst-editor');
+    await expect(editor).toContainText('The description is shown in assistant lists; it is not automatically included in chat instructions.');
+    await expect(editor).toContainText('For a character\'s personality and behavior, use Instructions → Chat below');
+    await editor.locator('#llma-asst-name').fill('Character guidance test');
+    await editor.locator('#llma-asst-desc').fill('DISPLAY_ONLY_MARKER');
+    await editor.locator('#llma-instr-area').fill('CHARACTER_PROMPT_MARKER: Speak gently and ask before acting.');
+    await editor.locator('#llma-asst-roleplay').check();
+    await editor.locator('#llma-asst-desc').scrollIntoViewIfNeeded();
+    await llm.screenshot({ path: testInfo.outputPath('character-editor-guidance.png') });
+    await editor.locator('#llma-asst-save').click();
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetAssistants')).assistants.some((a: any) => a.name == 'Character guidance test')).toBe(true);
+    let assistant = (await api(llm, 'LLMAssistantGetAssistants')).assistants.find((a: any) => a.name == 'Character guidance test');
+    try {
+        let prompt = await systemPromptFor(llm, A, { assistantId: assistant.id });
+        expect(prompt).toContain('CHARACTER_PROMPT_MARKER');
+        expect(prompt).not.toContain('DISPLAY_ONLY_MARKER');
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: assistant.id });
+    }
+});
+
 test('roleplay editor choice adds agency guidance to the actual model prompt', async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
     await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
