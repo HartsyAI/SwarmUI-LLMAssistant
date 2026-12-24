@@ -616,7 +616,7 @@ test('a revoked project root stays visible as unavailable and cannot silently fa
     }
     finally {
         await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id });
-        fs.rmdirSync(dir);
+        if (fs.existsSync(dir)) fs.rmdirSync(dir);
     }
 });
 
