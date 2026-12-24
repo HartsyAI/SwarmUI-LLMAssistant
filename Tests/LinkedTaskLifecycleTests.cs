@@ -13,6 +13,33 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class LinkedTaskLifecycleTests
 {
+    [Fact]
+    public void Linked_turn_uses_source_messages_with_the_scheduled_projects_identity_and_member()
+    {
+        JObject source = new() { ["id"] = "source", ["mode"] = "code", ["workspace"] = "user:source",
+            ["projectId"] = "source-project", ["projectRevision"] = 2, ["scopeToken"] = "source-scope",
+            ["activeLeafId"] = "m1", ["messages"] = new JArray(new JObject { ["id"] = "m1", ["role"] = "user", ["content"] = "The source conversation" }) };
+        JObject run = new() { ["id"] = "scheduled-run", ["mode"] = "code", ["workspace"] = "user:target-member",
+            ["projectId"] = "target-project", ["projectRevision"] = 7, ["scopeToken"] = "target-scope",
+            [SessionFields.ToolIds] = new JArray("code_read"), ["messages"] = new JArray() };
+        JObject result = TaskRuntime.LinkedTurnContext(source, run, "chosen-assistant", true, "Scheduled instruction");
+        Assert.Equal("scheduled-run", result.Value<string>("id"));
+        Assert.Equal("target-project", result.Value<string>("projectId"));
+        Assert.Equal(7, result.Value<int>("projectRevision"));
+        Assert.Equal("user:target-member", result.Value<string>("workspace"));
+        Assert.Equal("target-scope", result.Value<string>("scopeToken"));
+        Assert.Equal("chosen-assistant", result.Value<string>("assistantId"));
+        Assert.Equal("The source conversation", result["messages"][0].Value<string>("content"));
+        Assert.Equal("Scheduled instruction", result["messages"][1].Value<string>("content"));
+        Assert.Equal("source-project", source.Value<string>("projectId"));
+        Assert.Empty((JArray)run["messages"]);
+        run.Remove("projectId");
+        run.Remove("projectRevision");
+        JObject standalone = TaskRuntime.LinkedTurnContext(source, run, "assistant", false, "instruction");
+        Assert.Null(standalone["projectId"]);
+        Assert.Null(standalone["projectRevision"]);
+    }
+
     private static User MakeUser(SessionHandler handler, string id)
     {
         User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));

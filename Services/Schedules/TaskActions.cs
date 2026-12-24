@@ -161,6 +161,18 @@ public sealed partial class TaskRuntime
         return chat;
     }
 
+    /// <summary>Use the source conversation's history with the scheduled run's own identity and approved workspace.</summary>
+    internal static JObject LinkedTurnContext(JObject source, JObject run, string assistant, bool inCharacter, string message)
+    {
+        JObject conversation = HeadlessTurnService.WithPendingMessage(source, message, kind: "session_message");
+        JObject result = (JObject)run.DeepClone();
+        result["messages"] = conversation["messages"].DeepClone();
+        result["activeLeafId"] = conversation["activeLeafId"].DeepClone();
+        result["assistantId"] = assistant;
+        result["taskInCharacter"] = inCharacter;
+        return result;
+    }
+
     private async Task RunAssistant(Session session, SessionLimits limits, string prompt, CancellationToken ct)
     {
         JObject data = (JObject)_facts.DeepClone();
@@ -172,13 +184,7 @@ public sealed partial class TaskRuntime
             ?? throw new InvalidOperationException("The task's chat is gone.");
         if (_mode == "linked")
         {
-            JObject copy = HeadlessTurnService.WithPendingMessage(LinkedChat(), message, kind: "session_message");
-            copy["assistantId"] = _assistant;
-            copy["taskInCharacter"] = _task.Value<bool>("inCharacter");
-            copy[SessionFields.ToolIds] = thread[SessionFields.ToolIds];
-            copy["mode"] = thread["mode"];
-            copy["workspace"] = thread["workspace"];
-            thread = copy;
+            thread = LinkedTurnContext(LinkedChat(), thread, _assistant, _task.Value<bool>("inCharacter"), message);
         }
         PreparedTurn turn = await TurnSetupService.PrepareAsync(session, _threadId, thread, request, null, ct,
             dryRun: _mode == "linked" || _policy["maxTokens"] is not null || _policy["maxCostPerDay"] is not null,
