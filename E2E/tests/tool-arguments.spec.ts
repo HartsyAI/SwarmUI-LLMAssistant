@@ -21,6 +21,7 @@ test('manual tool execution rejects invalid arguments instead of running with em
 test('malformed tool arguments fail before approval and a valid write still asks', async ({ llm }, testInfo) => {
     await enableCodeTools(llm);
     await reopen(llm);
+    await llm.locator('label[for="llma-mode-code"]').click();
     await setMode(llm, 'ask');
     let raw = '{"path":"bad.js","content":"x",}';
     await setScenarios([turn('check malformed', [
