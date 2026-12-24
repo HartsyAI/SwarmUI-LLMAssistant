@@ -1,6 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
-using Hartsy.Extensions.LLMAssistant.Services.Sessions;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
