@@ -44,6 +44,23 @@ test.afterEach(async ({ llm }) => {
     await resetCodeTools(llm);
 });
 
+test('fresh Code mode defaults to Projects and keeps its grouping preference separate from Chat', async ({ llm }) => {
+    await expect(llm.locator('#llma-mode-chat')).toBeChecked();
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('projects');
+    await llm.locator('#llma-thread-group-toggle').selectOption('date');
+    await llm.locator('label[for="llma-mode-chat"]').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('groups');
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('date');
+    await reopen(llm);
+    if (!await llm.locator('#llma-mode-chat').isChecked()) await llm.locator('label[for="llma-mode-chat"]').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('groups');
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await expect(llm.locator('#llma-thread-group-toggle')).toHaveValue('date');
+});
+
 test('thread creation validates the requested project workspace before creating anything', async ({ llm }) => {
     let workspace = await makeWorkspace(llm, `api-${Date.now().toString(36)}`);
     for (let invalid of [
