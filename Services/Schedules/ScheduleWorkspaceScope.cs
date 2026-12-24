@@ -25,10 +25,10 @@ internal static class ScheduleWorkspaceScope
         {
             if (item.Type != JTokenType.String) continue;
             string id = item.Value<string>();
-            if (id == ToolConstants.CodeTodo) continue; // A chat's own task list never accesses a workspace.
-            if (ToolConstants.CodeIds.Contains(id)) return "user:default";
             settings ??= SettingsService.GetMergedSettings(user);
             string handler = ToolRegistryService.GetTool(id, settings, user)?.Value<string>("handlerId");
+            // Resolve aliases before deciding: code_todo can be remapped, and aliases can point to it.
+            handler ??= id;
             if (handler != ToolConstants.CodeTodo && ToolConstants.CodeIds.Contains(handler)) return "user:default";
         }
         return null;
