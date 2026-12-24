@@ -36,7 +36,7 @@ public static class ToolEndpoints
         return new JObject
         {
             ["success"] = true,
-            ["tool"] = tool
+            ["tool"] = ToolRegistryService.ToolForClient(tool)
         };
     }
 

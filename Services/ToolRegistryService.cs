@@ -4,6 +4,7 @@ using SwarmUI.Accounts;
 using Hartsy.Extensions.LLMAssistant.Services.ImageTools;
 using Hartsy.Extensions.LLMAssistant.Services.Mcp;
 using Hartsy.Extensions.LLMAssistant.Tools;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
 using SwarmUI.Utils;
 
@@ -36,6 +37,15 @@ public static class ToolRegistryService
         return Handlers.TryGetValue(handlerId, out ToolHandler handler) ? handler : null;
     }
 
+    /// <summary>Projects workspace scope based on the actual registered handler, never client-provided tool metadata.</summary>
+    public static JObject ToolForClient(JObject tool)
+    {
+        if (tool is null) return null;
+        JObject copy = (JObject)tool.DeepClone();
+        copy["workspaceScopeRequired"] = GetHandler(copy.Value<string>("handlerId")) is CodeToolBase and not CodeTodoTool;
+        return copy;
+    }
+
     /// <summary>Returns all tools as a JArray for the UI. Includes the <c>_scope</c> marker.</summary>
     public static JArray GetToolList(JObject settings = null, User user = null)
     {
@@ -50,7 +60,7 @@ public static class ToolRegistryService
         {
             if (kvp.Value is JObject obj)
             {
-                result.Add(obj.DeepClone());
+                result.Add(ToolForClient(obj));
             }
         }
         return result;

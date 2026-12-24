@@ -68,7 +68,8 @@ public static class ToolExecutorService
 
     /// <summary>The permission a handler needs to run, or null when it needs none beyond being enabled. The same table <see cref="ExecuteTool"/> checks, so a report about who may run what
     /// cannot disagree with what actually happens.</summary>
-    public static PermInfo RequiredPermission(string handlerId) => handlerId is not null && HandlerPermissions.TryGetValue(handlerId, out PermInfo permission) ? permission : null;
+    public static PermInfo RequiredPermission(string handlerId) => ToolRegistryService.GetHandler(handlerId) is Tools.BuiltIn.CodeToolBase ? LLMAssistantAPI.PermCodeMode
+        : handlerId is not null && HandlerPermissions.TryGetValue(handlerId, out PermInfo permission) ? permission : null;
 
     /// <summary>Executes a tool by ID with the given arguments and request context. <paramref name="gate"/> is the turn's approval gate
     /// (null for a call the user made themselves, which is never gated), <paramref name="callId"/> is the model's id for the call and
@@ -116,6 +117,9 @@ public static class ToolExecutorService
             {
                 return Error($"No handler registered for tool: {toolId} (handlerId={handlerId})");
             }
+            // Extensions may register a workspace-backed handler under any ID. Code permission is tied to behavior, not a naming convention.
+            if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
+                return Error("You do not have permission to use Code tools. Ask an admin to grant LLM Code Mode.");
             // Check the resolved handler too: an alias or a saved session from an older version can
             // otherwise reach a control tool that is no longer offered to that kind of session.
             if (Schedules.ScheduleRules.BarredFromTasks.Contains(handlerId) && session?.User is User owner && !string.IsNullOrEmpty(threadId))
