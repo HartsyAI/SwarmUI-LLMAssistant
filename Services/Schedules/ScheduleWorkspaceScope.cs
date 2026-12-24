@@ -1,5 +1,6 @@
 using Newtonsoft.Json.Linq;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
+using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 using SwarmUI.Accounts;
 using System.IO;
 
@@ -29,7 +30,8 @@ internal static class ScheduleWorkspaceScope
             string handler = ToolRegistryService.GetTool(id, settings, user)?.Value<string>("handlerId");
             // Resolve aliases before deciding: code_todo can be remapped, and aliases can point to it.
             handler ??= id;
-            if (handler != ToolConstants.CodeTodo && ToolConstants.CodeIds.Contains(handler)) return "user:default";
+            if (handler != ToolConstants.CodeTodo && (ToolConstants.CodeIds.Contains(handler)
+                || ToolRegistryService.GetHandler(handler) is CodeToolBase and not CodeTodoTool)) return "user:default";
         }
         return null;
     }
