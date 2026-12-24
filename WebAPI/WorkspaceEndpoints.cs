@@ -31,8 +31,6 @@ public static class WorkspaceEndpoints
         if (detachProject)
         {
             if (string.IsNullOrEmpty(projectId)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is not bound to a project." });
-            (JObject allowed, string dependencyError) = SessionManager.ChangeScope(session.User, threadId, current => current);
-            if (allowed is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = dependencyError });
             thread.Remove("projectId");
             thread.Remove("projectRevision");
         }
