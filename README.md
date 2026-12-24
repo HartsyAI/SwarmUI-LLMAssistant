@@ -447,6 +447,8 @@ Folder confirmation tracks the resolved path and changes made through Swarm's sh
 
 Use a filename alone to search recursively. If a literal path misses, `code_glob` also checks nested folders under that directory and marks any fallback results. For a small edit, give `code_edit` a short exact substring and optionally a one-based `line`. The substring must be unique on that line. A scoped edit cannot use `replaceAll`. An identical failed match in the same turn is declined before approval until a successful write or command can have changed the file.
 
+File-tool writes, edits and Changes-panel reverts are coordinated across chats in this Swarm process, including workspace aliases to the same path. Commands (including Git and shell tools), other tools such as batch captioning, other programs and other Swarm processes do not participate in these locks. Avoid concurrent edits to the same files from those sources and review changes before reverting.
+
 The **Changes** panel can revert edits made with the file tools. Use **vs HEAD** to check for other changes, including files modified by commands. Review command arguments carefully because they run as the server user.
 
 The **code tools** let the assistant work on files the way a coding assistant does, inside a **workspace**: a folder that belongs to a chat. They are off by default.

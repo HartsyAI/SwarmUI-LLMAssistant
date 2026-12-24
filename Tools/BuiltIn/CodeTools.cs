@@ -302,6 +302,8 @@ public sealed class CodeWriteTool : CodeToolBase
         {
             return Task.FromResult(failure);
         }
+        using (FileMutationLocks.Acquire(full, ct))
+        {
         if (IsProtected(workspace, full))
         {
             return Task.FromResult(Fail("Files inside .git are not changed by this tool."));
@@ -316,6 +318,7 @@ public sealed class CodeWriteTool : CodeToolBase
         {
             return Task.FromResult(Fail("The file already exists. To replace it, call again with overwrite=true; to change part of it, use code_edit."));
         }
+        ct.ThrowIfCancellationRequested();
         recorder?.Before(full);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         WriteAtomically(full, content, bom: false);
@@ -327,6 +330,7 @@ public sealed class CodeWriteTool : CodeToolBase
             ["created"] = !exists,
             ["bytes"] = Encoding.UTF8.GetByteCount(content),
         });
+        }
     }
 
     /// <summary>Writes through a temporary file in the same folder and moves it over the target, so a failure part-way never leaves half a file.</summary>
@@ -422,6 +426,8 @@ public sealed class CodeEditTool : CodeToolBase
         {
             return Task.FromResult(failure);
         }
+        using (FileMutationLocks.Acquire(full, ct))
+        {
         if (IsProtected(workspace, full))
         {
             return Task.FromResult(Fail("Files inside .git are not changed by this tool."));
@@ -482,6 +488,7 @@ public sealed class CodeEditTool : CodeToolBase
         {
             return Task.FromResult(Fail("The result would be too large."));
         }
+        ct.ThrowIfCancellationRequested();
         recorder?.Before(full);
         CodeWriteTool.WriteAtomically(full, updated, bom);
         recorder?.After(full);
@@ -492,6 +499,7 @@ public sealed class CodeEditTool : CodeToolBase
             ["replacements"] = replaceAll ? count : 1,
             ["diff"] = SimpleDiff(content, updated),
         });
+        }
     }
 
     /// <summary>The text with every line ending turned into <paramref name="eol"/>.</summary>

@@ -136,6 +136,7 @@ public class FileWriteTool : ToolHandler
             }
             // Written, and addressed, under the folder as it is configured: the output folder may itself be a link, which the resolved path has followed.
             string fullPath = Path.GetFullPath(Path.Combine(sandboxRoot, relative));
+            using IDisposable mutation = await FileMutationLocks.AcquireAsync(resolved, ct);
             string parentDir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(parentDir))
             {

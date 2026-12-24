@@ -62,6 +62,119 @@ public sealed class ChangeJournalTests : IDisposable
 
     private List<ChangeJournalService.FileChange> Changes(bool withDiff = false) => ChangeJournalService.List(_journalFolder, _workspace, withDiff);
 
+    [Fact]
+    public async Task ConcurrentChatsEditTheSameFileWithoutLosingEitherChange()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"edit-{i}.txt";
+            Put(name, "first second");
+            ChangeRecorder other = new(Path.Combine(_base, "other-" + i), _workspace);
+            Task<JObject> a = Task.Run(() => CodeEditTool.Run(_workspace, Args(("path", name), ("oldText", "first"), ("newText", "FIRST")), CancellationToken.None, _recorder));
+            Task<JObject> b = Task.Run(() => CodeEditTool.Run(_workspace, Args(("path", name), ("oldText", "second"), ("newText", "SECOND")), CancellationToken.None, other));
+            JObject[] result = await Task.WhenAll(a, b);
+            Assert.All(result, item => Assert.True(item.Value<bool>("success"), item.ToString()));
+            Assert.Equal("FIRST SECOND", File.ReadAllText(Full(name)));
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentChatsCannotBothCreateTheSameFileWithoutOverwrite()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"create-{i}.txt";
+            ChangeRecorder other = new(Path.Combine(_base, "other-create-" + i), _workspace);
+            Task<JObject> a = Task.Run(() => CodeWriteTool.Run(_workspace, Args(("path", name), ("content", "a")), CancellationToken.None, _recorder));
+            Task<JObject> b = Task.Run(() => CodeWriteTool.Run(_workspace, Args(("path", name), ("content", "b")), CancellationToken.None, other));
+            JObject[] result = await Task.WhenAll(a, b);
+            Assert.Single(result.Where(item => item.Value<bool>("success")));
+        }
+    }
+
+    [Fact]
+    public void CanonicalPathAliasesShareTheSameMutationLock()
+    {
+        Assert.Same(FileMutationLocks.ForPath(Full("x.txt")), FileMutationLocks.ForPath(Path.Combine(_workspace.Root, ".", "x.txt")));
+    }
+
+    [Fact]
+    public async Task CancelledWaitingEditDoesNotWrite()
+    {
+        Put("waiting.txt", "original");
+        using ManualResetEventSlim held = new(false);
+        using ManualResetEventSlim release = new(false);
+        using ManualResetEventSlim started = new(false);
+        Task holder = Task.Run(() =>
+        {
+            using (FileMutationLocks.Acquire(Full("waiting.txt"), CancellationToken.None))
+            {
+                held.Set();
+                release.Wait();
+            }
+        });
+        Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+        using CancellationTokenSource cancel = new();
+        Task<JObject> edit = Task.Run(() => { started.Set(); return CodeEditTool.Run(_workspace, Args(("path", "waiting.txt"), ("oldText", "original"), ("newText", "changed")), cancel.Token, _recorder); });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+        cancel.Cancel();
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await edit);
+        }
+        finally
+        {
+            release.Set();
+            await holder;
+        }
+        Assert.Equal("original", File.ReadAllText(Full("waiting.txt")));
+    }
+
+    [Fact]
+    public async Task ConcurrentRevertCannotEraseAnotherChatsSuccessfulEdit()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            string name = $"revert-race-{i}.txt";
+            Put(name, "original");
+            Assert.True((await Write(name, "assistant", true)).Value<bool>("success"));
+            Workspace alias = new("user:other", "other", _workspace.Root, true);
+            ChangeRecorder other = new(Path.Combine(_base, "other-revert-" + i), alias);
+            Task<JObject> edit = Task.Run(() => CodeEditTool.Run(alias, Args(("path", name), ("oldText", "assistant"), ("newText", "other chat")), CancellationToken.None, other));
+            Task<ChangeJournalService.RevertResult> revert = Task.Run(() => ChangeJournalService.Revert(_journalFolder, _workspace, name, false));
+            await Task.WhenAll(edit, revert);
+            if ((await edit).Value<bool>("success"))
+            {
+                Assert.Equal("other chat", File.ReadAllText(Full(name)));
+                Assert.Contains(name, (await revert).Conflicts);
+            }
+            else
+            {
+                Assert.Equal("original", File.ReadAllText(Full(name)));
+                Assert.Contains(name, (await revert).Reverted);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CancelledRevertLockWaitReleasesAllAcquiredStripes()
+    {
+        using ManualResetEventSlim started = new(false);
+        using CancellationTokenSource cancel = new();
+        IDisposable held = FileMutationLocks.Acquire(Full("busy.txt"), CancellationToken.None);
+        Task waiter = Task.Run(() =>
+        {
+            started.Set();
+            using IDisposable all = FileMutationLocks.AcquireAll(cancel.Token);
+        });
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+        cancel.Cancel();
+        try { await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiter); }
+        finally { held.Dispose(); }
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        using IDisposable acquired = FileMutationLocks.AcquireAll(timeout.Token);
+    }
+
     // ---- the diff -----------------------------------------------------------------------------------------
 
     [Fact]

@@ -382,7 +382,7 @@ public static class WorkspaceEndpoints
         {
             return Task.FromResult(failure);
         }
-        ChangeJournalService.RevertResult result = ChangeJournalService.Revert(session.User, threadId, workspace, string.IsNullOrEmpty(path) ? null : path, force);
+        ChangeJournalService.RevertResult result = ChangeJournalService.Revert(session.User, threadId, workspace, string.IsNullOrEmpty(path) ? null : path, force, Program.GlobalProgramCancel);
         if (result.Reverted.Count > 0)
         {
             ThreadStorageService.InvalidateChecks(session.User, threadId);

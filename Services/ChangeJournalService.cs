@@ -492,13 +492,14 @@ public static class ChangeJournalService
 
     /// <summary>Puts a file back as it was before the chat's tools changed it, or every changed file when <paramref name="onlyPath"/> is null.
     /// A file that changed since the assistant last wrote it is left alone unless <paramref name="force"/> is set.</summary>
-    public static RevertResult Revert(User user, string threadId, Workspace workspace, string onlyPath, bool force)
-        => WorkspaceFolder(FolderFor(user, threadId), workspace) is { } folder ? Revert(folder, workspace, onlyPath, force) : new RevertResult([], [], []);
+    public static RevertResult Revert(User user, string threadId, Workspace workspace, string onlyPath, bool force, CancellationToken ct = default)
+        => WorkspaceFolder(FolderFor(user, threadId), workspace) is { } folder ? Revert(folder, workspace, onlyPath, force, ct) : new RevertResult([], [], []);
 
     /// <summary>The same, for the journal kept in <paramref name="folder"/>.</summary>
-    internal static RevertResult Revert(string folder, Workspace workspace, string onlyPath, bool force)
+    internal static RevertResult Revert(string folder, Workspace workspace, string onlyPath, bool force, CancellationToken ct = default)
     {
         RevertResult result = new([], [], []);
+        using IDisposable mutations = FileMutationLocks.AcquireAll(ct);
         lock (JournalLock)
         {
             if (!File.Exists(Path.Combine(folder, JournalFile)))
