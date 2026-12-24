@@ -121,14 +121,17 @@ class LLMAChatGroups {
     }
 
     /** An inline form avoids native prompts and works with keyboard and touch. */
-    editorHtml() {
+    editorHtml({ orphan = false, unavailable = false } = {}) {
         if (!this.editor) return '';
         let value = llmaEscapeHtml(this.editor.name || '');
         let pair = this.editor.pair;
-        let description = pair ? `<span class="llma-folder-editor-hint">${translate('Name a folder for these two chats')}</span>` : '';
+        let description = unavailable ? `<span class="llma-folder-editor-hint">${translate('Folders could not be loaded. Copy the name if needed, then cancel or retry loading.')}</span>`
+            : orphan ? `<span class="llma-folder-editor-hint">${translate('This folder is no longer available. Copy the name if needed, then cancel.')}</span>`
+            : pair ? `<span class="llma-folder-editor-hint">${translate('Name a folder for these two chats')}</span>` : '';
         return `<form class="llma-group-editor">${description}<label class="visually-hidden" for="llma-group-name">${translate('Folder name')}</label>`
             + `<input id="llma-group-name" aria-label="${translate('Folder name')}" maxlength="80" required value="${value}">`
-            + `<button type="submit" class="basic-button">${translate('Save folder')}</button>`
+            + `<button type="submit" class="basic-button"${orphan || unavailable ? ' disabled' : ''}>${translate('Save folder')}</button>`
+            + (unavailable ? `<button type="button" class="llma-group-retry">${translate('Retry loading folders')}</button>` : '')
             + `<button type="button" class="llma-group-cancel">${translate('Cancel')}</button></form>`;
     }
 
@@ -219,12 +222,15 @@ class LLMAChatGroups {
             input.addEventListener('input', () => { if (this.editor) { this.editor.name = input.value; this.uiVersion++; } });
             form.addEventListener('submit', event => {
                 event.preventDefault();
+                if (!this.loaded) return;
+                if (this.editor?.id && !(this.data.groups || []).some(group => group.id == this.editor.id && group.mode == this.mode())) return;
                 let name = input.value.trim();
                 if (!name) { input.focus(); return; }
                 let intent = this.editor.pair ? { action: 'createGroupFromChats', mode: this.mode(), name, ...this.editor.pair }
                     : this.editor.id ? { action: 'renameGroup', groupId: this.editor.id, name } : { action: 'createGroup', mode: this.mode(), name };
                 this.change(intent);
             });
+            form.querySelector('.llma-group-retry')?.addEventListener('click', () => this.load({ notify: true }));
             form.querySelector('.llma-group-cancel').addEventListener('click', () => {
                 let id = this.editor?.id;
                 this.editor = null; this.uiVersion++; llmaRenderThreadList(LLMAState.threads);
@@ -248,7 +254,10 @@ class LLMAChatGroups {
                         if (this.refuseEditor()) return;
                         this.editor = { id, name: group.name }; this.focusEditor = true; this.uiVersion++;
                     }
-                    else if (button.dataset.action == 'delete') { this.confirmDelete = id; this.uiVersion++; }
+                    else if (button.dataset.action == 'delete') {
+                        if (this.refuseEditor()) return;
+                        this.confirmDelete = id; this.uiVersion++;
+                    }
                     else {
                         let groups = (this.data.groups || []).filter(g => g.mode == this.mode());
                         let index = groups.findIndex(g => g.id == id);
@@ -259,7 +268,9 @@ class LLMAChatGroups {
                     llmaRenderThreadList(LLMAState.threads);
                 });
             }
-            section.querySelector('[data-confirm="delete"]')?.addEventListener('click', () => this.change({ action: 'deleteGroup', groupId: id }));
+            section.querySelector('[data-confirm="delete"]')?.addEventListener('click', () => {
+                if (!this.refuseEditor()) this.change({ action: 'deleteGroup', groupId: id });
+            });
             section.querySelector('[data-confirm="cancel"]')?.addEventListener('click', () => {
                 this.confirmDelete = null; this.uiVersion++; llmaRenderThreadList(LLMAState.threads);
                 Array.from(list.querySelectorAll('.llma-custom-group')).find(el => el.dataset.groupId == id)?.querySelector('.llma-custom-group-toggle')?.focus();

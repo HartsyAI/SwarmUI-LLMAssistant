@@ -346,7 +346,7 @@ function llmaRenderThreadList(threads) {
     document.getElementById('llma-thread-select-toggle')?.style.setProperty('display', hasChats ? '' : 'none');
     document.getElementById('llma-thread-group-toggle')?.style.setProperty('display', '');
 
-    if (!hasChats && (!customGroups || !llmaGroups.loaded || (!(llmaGroups.data.groups || []).some(g => g.mode == llmaGroups.mode()) && !llmaGroups.editor))) {
+    if (!hasChats && (!customGroups || (!llmaGroups.editor && (!llmaGroups.loaded || !(llmaGroups.data.groups || []).some(g => g.mode == llmaGroups.mode()))))) {
         list.innerHTML = `
             <div class="llma-threads-empty">
                 <button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button>
@@ -402,7 +402,9 @@ function llmaRenderThreadList(threads) {
         }
     }
     let html = searching ? llmaLibrary.statusHtml(roots.length) : '';
-    if (customGroups && llmaGroups.editor && !llmaGroups.editor.id) html += llmaGroups.editorHtml();
+    if (customGroups && llmaGroups.editor && (!llmaGroups.loaded || !llmaGroups.editor.id || !customEntries.some(e => e.id == llmaGroups.editor.id))) {
+        html += llmaGroups.editorHtml({ orphan: !!llmaGroups.editor.id, unavailable: !llmaGroups.loaded });
+    }
     if (customGroups && llmaGroups.failed) html += `<div class="llma-threads-empty-sub">${translate('Could not load folders. Chats are shown by date.')}</div>`;
 
     for (const [label, group, groupId] of entries) {
@@ -489,7 +491,7 @@ function llmaRenderThreadList(threads) {
     llmaA11y.keepFocus(list, () => list.innerHTML = html);
     llmaBindThreadListEvents(list);
     list.querySelector('.llma-empty-new-btn')?.addEventListener('click', () => document.getElementById('llma-new-thread-btn')?.click());
-    if (customGroups && llmaGroups.loaded) llmaGroups.bind(list, customEntries);
+    if (customGroups) llmaGroups.bind(list, customEntries);
     if (editingGroup) {
         let input = list.querySelector('#llma-group-name');
         if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(...groupSelection); }
@@ -732,13 +734,15 @@ function llmaSetupBulkBar() {
     if (newGroup && !newGroup.dataset.llmaBound) {
         newGroup.dataset.llmaBound = '1';
         newGroup.addEventListener('click', async () => {
-            if (!llmaGroups.loaded) await llmaGroups.load({ notify: true });
-            if (!llmaGroups.loaded) return;
             if (llmaGroups.editor) {
+                llmaLibrary.clear();
                 if (llmaThreadGroupMode() != 'groups') llmaSetThreadGroupMode('groups');
+                else llmaRenderThreadList(LLMAState.threads);
                 llmaGroups.refuseEditor();
                 return;
             }
+            if (!llmaGroups.loaded) await llmaGroups.load({ notify: true });
+            if (!llmaGroups.loaded) return;
             llmaLibrary.clear();
             llmaGroups.editor = { id: '', name: '' };
             llmaGroups.uiVersion++;

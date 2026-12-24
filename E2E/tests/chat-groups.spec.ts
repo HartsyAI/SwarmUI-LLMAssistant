@@ -220,13 +220,13 @@ test('moving and pinning a grouped chat keeps its child session attached and lis
         let roots = nested.locator('.llma-thread-item[data-depth="0"] .llma-thread-name');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
         await row(llm, parent).dragTo(row(llm, other), { targetPosition: { x: 10, y: 2 } });
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
         await row(llm, other).dragTo(row(llm, parent), { targetPosition: { x: 10, y: 2 } });
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
         await row(llm, parent).dragTo(nested.locator('.llma-custom-group-header'));
-        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their group.');
+        await expect(llm.locator('.llma-toast').last()).toContainText('Pinned chats stay at the top of their folder.');
         await expect(roots).toHaveText(['Roleplay parent', 'Other chat']);
 
         // A pinned chat can still be dragged into a different group which already contains non-pins.
@@ -359,6 +359,105 @@ test('keyboard users can create a folder from a grouped chat and an ungrouped ch
     await expect(group(llm, 'Existing folder').locator('.llma-thread-item')).toHaveCount(0);
 });
 
+test('an unfinished rename survives delete attempts and a folder removed in another session', async ({ llm }) => {
+    await createChat(llm, 'Editor lifecycle chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await addGroup(llm, 'Rename target');
+    let target = group(llm, 'Rename target');
+    await target.locator('.llma-custom-group-header').hover();
+    await target.getByRole('button', { name: 'Rename folder' }).click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Precious unsaved rename');
+    await target.locator('.llma-custom-group-header').hover();
+    await target.getByRole('button', { name: 'Delete folder' }).click();
+    await expect(name).toHaveValue('Precious unsaved rename');
+    await expect(llm.locator('.llma-toast').last()).toContainText('Save or cancel the folder you are editing first.');
+    await expect(target.getByText('Delete this folder?')).toHaveCount(0);
+
+    // A concurrent client may delete the folder while this tab retains the draft.
+    let stored = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
+    let id = stored.groups.find((g: any) => g.name === 'Rename target').id;
+    expect((await api(llm, 'LLMAssistantOrganizeChats', { action: 'deleteGroup', groupId: id })).success).toBe(true);
+    await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+    await expect(name).toHaveValue('Precious unsaved rename');
+    await expect(llm.getByText('This folder is no longer available', { exact: false })).toBeVisible();
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(name).toHaveCount(0);
+    await llm.locator('#llma-group-new').click();
+    await expect(name).toBeVisible();
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
+test('New folder exits search and shows an existing unfinished name', async ({ llm }) => {
+    await createChat(llm, 'Search editor chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Retained draft');
+    await llm.locator('#llma-thread-search').fill('Search editor chat');
+    await expect(name).toHaveCount(0);
+    await llm.locator('#llma-group-new').click();
+    await expect(llm.locator('#llma-thread-search')).toHaveValue('');
+    await expect(name).toHaveValue('Retained draft');
+    await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
+test('a failed folder reload keeps the unfinished name and allows retry', async ({ llm }) => {
+    await createChat(llm, 'Folder load recovery chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Keep this across load failure');
+    await llm.route('**/API/LLMAssistantGetChatOrganization', route => route.fulfill({ json: { success: false, error: 'Temporarily unavailable' } }));
+    try {
+        await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+        await expect(name).toHaveValue('Keep this across load failure');
+        await expect(llm.getByText('Folders could not be loaded', { exact: false })).toBeVisible();
+        await expect(llm.getByRole('button', { name: 'Save folder' })).toBeDisabled();
+        await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(name).toHaveCount(0);
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetChatOrganization');
+    }
+    await llm.locator('#llma-group-new').click();
+    await expect(name).toBeVisible();
+    await name.fill('Recovered folder');
+    await llm.getByRole('button', { name: 'Save folder' }).click();
+    await expect(group(llm, 'Recovered folder')).toBeVisible();
+});
+
+test('a draft hidden by search stays recoverable if folders fail to reload', async ({ llm }) => {
+    await createChat(llm, 'Hidden editor recovery chat');
+    await reopen(llm);
+    await chooseGroups(llm);
+    await llm.locator('#llma-group-new').click();
+    let name = llm.getByRole('textbox', { name: 'Folder name' });
+    await name.fill('Hidden name survives');
+    await llm.locator('#llma-thread-search').fill('Hidden editor');
+    await expect(name).toHaveCount(0);
+    await llm.route('**/API/LLMAssistantGetChatOrganization', route => route.fulfill({ json: { success: false, error: 'Temporarily unavailable' } }));
+    try {
+        await llm.evaluate(async () => await (0, eval)('llmaGroups').load());
+        await llm.locator('#llma-group-new').click();
+        await expect(llm.locator('#llma-thread-search')).toHaveValue('');
+        await expect(name).toHaveValue('Hidden name survives');
+        await expect(llm.getByText('Folders could not be loaded', { exact: false })).toBeVisible();
+        await expect(llm.getByRole('button', { name: 'Save folder' })).toBeDisabled();
+    }
+    finally {
+        await llm.unroute('**/API/LLMAssistantGetChatOrganization');
+    }
+    await llm.getByRole('button', { name: 'Retry loading folders' }).click();
+    await expect(name).toHaveValue('Hidden name survives');
+    await expect(llm.getByRole('button', { name: 'Save folder' })).toBeEnabled();
+    await llm.getByRole('button', { name: 'Save folder' }).click();
+    await expect(group(llm, 'Hidden name survives')).toBeVisible();
+});
+
 test('switching mode clears bulk selection so a hidden chat cannot be deleted', async ({ llm }) => {
     let canUse = (await api(llm, 'LLMAssistantGetWorkspaces')).canUseCode;
     test.skip(!canUse, 'This user does not hold llm_code_mode.');
@@ -400,6 +499,7 @@ test('a slow earlier save does not discard a group name being edited later', asy
         await llm.getByRole('textbox', { name: 'Folder name' }).fill('First group');
         await llm.getByRole('button', { name: 'Save folder' }).click();
         await asked;
+        await llm.getByRole('button', { name: 'Cancel', exact: true }).click();
         await llm.locator('#llma-group-new').click();
         await llm.getByRole('textbox', { name: 'Folder name' }).fill('Draft in progress');
         let response = llm.waitForResponse('**/API/LLMAssistantOrganizeChats');
