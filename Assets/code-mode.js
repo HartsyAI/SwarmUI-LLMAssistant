@@ -108,8 +108,8 @@ class LLMACodeMode {
         if (oldMode != this.mode) {
             if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
             llmaLibrary.onModeChanged();
-            llmaRenderThreadList(LLMAState.threads);
         }
+        llmaRenderThreadList(LLMAState.threads);
     }
 
     /** Asks the server which workspaces the user may use, and whether code mode is open to them at all. */
