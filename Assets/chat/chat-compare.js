@@ -62,7 +62,7 @@
         const opts = llmaModelDeviceOptions(modelId);
         const pref = LLMAState.laneBackends ? LLMAState.laneBackends[lane] : null;
         let chosen = (pref && typeof pref === 'object')
-            ? opts.find(o => o.backendId === pref.backendId && o.device === pref.device)
+            ? opts.find(o => (pref.backendId == null || o.backendId === pref.backendId) && o.device === pref.device)
             : null;
         if (!chosen) { chosen = opts[0] || { backendId: -1, device: llmaGetModelDevice(modelId) || 'cloud' }; }
         return chosen;
@@ -153,22 +153,30 @@
         // Lane A is the active model; lane B seeds the comparison pill.
         if (laneA && laneA.meta && laneA.meta.model) { LLMAState.currentModel = laneA.meta.model; }
         if (laneB && laneB.meta && laneB.meta.model) { LLMAState.compareModelB = laneB.meta.model; }
+        // A complete first page says nothing about a different thread’s off-page selections.
+        let restoring = llmaModelPages.paged && [LLMAState.currentModel, LLMAState.compareModelB]
+            .some(id => id && !LLMAState.availableModels.some(m => m.id == id));
         // Restore each lane's device by resolving it against the current model options (backend id isn't
         // persisted in meta, so we look it up from the device the reply actually ran on).
         LLMAState.laneBackends = LLMAState.laneBackends || {};
         const resolve = (model, device) => {
             const opts = llmaModelDeviceOptions(model);
-            return opts.find(o => o.device === device) || opts[0] || null;
+            return opts.find(o => o.device === device) || opts[0] || (restoring && device ? { device } : null);
         };
         if (laneA && laneA.meta) { const o = resolve(laneA.meta.model, laneA.meta.device); if (o) LLMAState.laneBackends[0] = { backendId: o.backendId, device: o.device }; }
         if (laneB && laneB.meta) { const o = resolve(laneB.meta.model, laneB.meta.device); if (o) LLMAState.laneBackends[1] = { backendId: o.backendId, device: o.device }; }
         // Reflect it in the UI (toggle active, lane-B pill visible, wide layout) without re-persisting.
-        llmaToggleCompareMode(true, { silent: true });
+        llmaToggleCompareMode(true, { silent: true, restoring });
         // Point lane A's pill at the restored model.
         const selA = document.getElementById('llma-model-select');
-        if (selA && [...selA.options].some(o => o.value === LLMAState.currentModel)) {
+        if (selA && ([...selA.options].some(o => o.value === LLMAState.currentModel)
+            || llmaModelPages.pending(selA, LLMAState.currentModel, restoring))) {
             selA.value = LLMAState.currentModel;
             if (typeof llmaInitModelSelect2 === 'function') llmaInitModelSelect2(selA);
+        }
+        if (restoring) {
+            // Reuse the versioned loader so a newer choice or navigation wins over a late response.
+            llmaLoadModels({ poll: true });
         }
     }
 
@@ -212,7 +220,7 @@
         const container = document.getElementById('llma-container');
         if (container) container.classList.toggle('llma-compare-on', LLMAState.compareMode);
         if (LLMAState.compareMode) {
-            llmaPopulateCompareSelect();
+            llmaPopulateCompareSelect(opts.restoring);
         }
         if (!opts.silent) {
             llmaSetSessionState({ compareMode: LLMAState.compareMode });
@@ -220,7 +228,7 @@
     }
 
     /** Fill the lane-B select from the loaded model list, grouped by provider, with the same labels as lane A's. */
-    function llmaPopulateCompareSelect() {
+    function llmaPopulateCompareSelect(restoring = false) {
         const models = LLMAState.availableModels || [];
         const selB = document.getElementById('llma-model-select-b');
         if (!selB || models.length === 0) return;
@@ -236,7 +244,7 @@
         selB.innerHTML = html;
         // Default lane B to a DIFFERENT model than lane A when possible (comparison is pointless otherwise).
         let target = LLMAState.compareModelB;
-        if (!target || (!llmaModelPages.pending(selB, target) && !models.some(m => m.id == target))) {
+        if (!target || (!llmaModelPages.pending(selB, target, restoring) && !models.some(m => m.id == target))) {
             const other = models.find(m => m.id !== LLMAState.currentModel);
             target = (other || models[0]).id;
         }

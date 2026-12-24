@@ -35,14 +35,32 @@ test('local model search keeps the picker bounded and restores off-page selectio
     await llm.locator('.llma-select2-dropdown .select2-search__field').fill('999999');
     await results.getByText('local-999999', { exact: true }).click();
     await expect(picker).toHaveValue('local-999999.gguf');
-    // A saved selection beyond the scanned prefix must not silently change to the first result.
+    // Open a comparison whose two models are absent from both the first page and the session picks.
+    let b = llm.locator('#llma-model-select-b');
+    await llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        state.messages = [{ id: 'question', role: 'user' }];
+        state.allNodes = [0, 1].map(lane => ({
+            role: 'assistant', groupId: 'question', lane, meta: { model: 'local-' + (800000 + lane) + '.gguf' }
+        }));
+        (window as any).llmaRestoreCompareFromThread();
+    });
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
+    await expect(picker.locator('option:checked')).toBeEnabled();
+    await expect(b.locator('option:checked')).toBeEnabled();
+    // Both ids must survive a partial scan and return as usable selections when it finishes.
     scanning = true;
     await llm.locator('#llma-model-refresh').click();
     await expect(llm.locator('#llma-model-refresh')).not.toHaveClass(/spinning/);
-    await expect(picker).toHaveValue('local-999999.gguf');
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
     await expect(picker.locator('option:checked')).toBeDisabled();
+    await expect(b.locator('option:checked')).toBeDisabled();
     scanning = false;
     await expect(picker.locator('option:checked')).toBeEnabled();
-    await expect(picker).toHaveValue('local-999999.gguf');
-    await expect(picker.locator('option')).toHaveCount(103);
+    await expect(b.locator('option:checked')).toBeEnabled();
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
+    await expect(picker.locator('option')).toHaveCount(104);
 });

@@ -90,8 +90,8 @@ class LLMAModelPages {
     }
 
     /** Do not silently switch a saved model to the first file while discovery is still reaching it. */
-    pending(sel, id) {
-        if (!this.scanning || !id || LLMAState.availableModels.some(m => m.id == id)) {
+    pending(sel, id, restoring = false) {
+        if ((!this.scanning && !restoring) || !id || LLMAState.availableModels.some(m => m.id == id)) {
             return false;
         }
         let option = new Option(translate('Looking for model') + ' ' + id, id, true, true);
