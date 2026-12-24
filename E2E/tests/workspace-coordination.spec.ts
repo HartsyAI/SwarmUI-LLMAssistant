@@ -36,7 +36,7 @@ test('a second client cannot move a workspace during a turn or use stale workspa
     const stale = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: 'user:default', expectedScope: firstScope });
     expect(stale.success).toBe(false);
     expect(stale.error).toMatch(/changed/i);
-    const missing = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId });
+    const missing = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: null, expectedScope: null });
     expect(missing.success).toBe(false);
     const current = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: made.id, expectedScope: secondScope });
     expect(current.success, JSON.stringify(current)).toBe(true);

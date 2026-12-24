@@ -838,6 +838,10 @@ class LLMACodeMode {
                     projectConfirmed = true;
                 }
                 if (actual != null) actualScope = project ? updated.scopeToken : result.scopeToken;
+                if (actual != null && (typeof actualScope != 'string' || !actualScope)) {
+                    actual = null;
+                    throw new Error('Missing workspace scope confirmation');
+                }
             }
         }
         catch (error) {
@@ -856,7 +860,7 @@ class LLMACodeMode {
                 if (project) projectConfirmed = thread.projectId == project.id && thread.projectRevision == project.revision;
                 actualScope = thread.scopeToken || null;
                 // A transport failure may mean the write is still in flight even if this read is older.
-                if (uncertain && (actual != requested || actualProject)) actual = null;
+                if (uncertain) actual = null;
             }
             catch { actual = null; }
         }

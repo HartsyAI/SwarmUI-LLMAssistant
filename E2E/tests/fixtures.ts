@@ -43,11 +43,29 @@ export async function clearRequests() {
 /** Calls a SwarmUI API route from inside the page, with the page's own session. */
 export async function api(page: Page, route: string, body: Record<string, unknown> = {}): Promise<any> {
     return await page.evaluate(async ([r, b]) => {
+        // Mimic the normal UI's observed Code scope. Tests of missing or stale scope pass
+        // explicit null or a saved value instead, so the helper never hides those cases.
+        let args: Record<string, unknown> = { ...(b as object) };
+        let scoped = ['LLMAssistantExecuteTool', 'LLMAssistantRunTurn', 'LLMAssistantSetThreadWorkspace',
+            'LLMAssistantListWorkspaceFiles', 'LLMAssistantReadWorkspaceFile', 'LLMAssistantListWorkspaceChanges',
+            'LLMAssistantGetWorkspaceChange', 'LLMAssistantRevertWorkspaceChange', 'LLMAssistantAddWorkspaceInstructions'];
+        if (scoped.includes(r) && args.threadId && (!('expectedWorkspace' in args) || !('expectedScope' in args))) {
+            let threadReply = await fetch('/API/LLMAssistantGetThread', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: (0, eval)('session_id'), threadId: args.threadId })
+            });
+            let result = await threadReply.json();
+            let thread = typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread;
+            if (thread?.mode == 'code') {
+                if (!('expectedWorkspace' in args)) args.expectedWorkspace = thread.workspace || 'user:default';
+                if (!('expectedScope' in args)) args.expectedScope = thread.scopeToken || null;
+            }
+        }
         let response = await fetch(`/API/${r}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             // core declares `session_id` with `let`, so it is a script-scope global, not a window property.
-            body: JSON.stringify({ session_id: (0, eval)('session_id'), ...(b as object) })
+            body: JSON.stringify({ session_id: (0, eval)('session_id'), ...args })
         });
         return await response.json();
     }, [route, body] as const);
