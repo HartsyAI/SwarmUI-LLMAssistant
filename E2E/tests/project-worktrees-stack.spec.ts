@@ -137,6 +137,15 @@ test('two project chats use separate worktrees and preserve the dirty source che
         });
         expect(fs.readFileSync(path.join(worktrees[0], 'sample.txt'), 'utf8')).toBe('committed\n');
         expect(fs.readFileSync(path.join(worktrees[1], 'sample.txt'), 'utf8')).toBe('committed\n');
+        await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+        let inspection = llm.locator('dialog.llma-worktree-dialog');
+        await expect(inspection.getByRole('button', { name: 'Create worktree' })).toBeDisabled();
+        await inspection.getByRole('button', { name: 'Inspect managed worktrees' }).click();
+        await expect(inspection.locator('.llma-worktree-results')).toContainText('may be in use or unbound');
+        await expect(inspection.locator('.llma-worktree-results')).toContainText(branches[0]);
+        await expect(inspection.locator('.llma-worktree-results')).toContainText(branches[1]);
+        await llm.screenshot({ path: testInfo.outputPath('worktree-inspection.png') });
+        await inspection.getByRole('button', { name: 'Close' }).click();
         for (let [index, id] of [one, two].entries()) {
             await openChat(llm, id);
             await setMode(llm, 'ask');
@@ -187,6 +196,54 @@ test('stack preview checks real local ancestry and provides GitHub comparison li
         await expect(dialog.locator('.llma-stack-results li').last()).toContainText('feature/one ← feature/two');
         await expect(dialog.locator('.llma-stack-results a').first()).toHaveAttribute('href', /github\.com\/example\/isolated-test\/compare\//);
         await llm.screenshot({ path: testInfo.outputPath('stack-preview.png') });
+        let linkPayload: any = null;
+        let confirmation = '';
+        let requests = 0;
+        let redirectedRequests = 0;
+        await llm.route('https://example.invalid/**', async route => {
+            redirectedRequests++;
+            await route.fulfill({ status: 200, json: {} });
+        });
+        await llm.route('**/API/LLMAssistantLinkPullRequestStack', async route => {
+            linkPayload = route.request().postDataJSON();
+            requests++;
+            if (requests == 2) await route.fulfill({ status: 307, headers: { location: 'https://example.invalid/credential-test' } });
+            else await route.fulfill({ json: requests == 1 ? { success: false, error: 'fake-test-token' } : { success: true, stackNumber: 17 } });
+        });
+        try {
+            let section = dialog.locator('.llma-stack-results section');
+            await section.getByLabel('main ← feature/one PR number').fill('101');
+            await section.getByLabel('feature/one ← feature/two PR number').fill('102');
+            await section.getByLabel('GitHub token (used once)').fill('fake-test-token');
+            llm.once('dialog', async prompt => { confirmation = prompt.message(); await prompt.accept(); });
+            await section.getByRole('button', { name: 'Review and link PRs' }).click();
+            await expect(section.getByRole('status')).toContainText('Check GitHub for an existing stack before retrying');
+            await expect(section).not.toContainText('fake-test-token');
+            await expect(section.getByLabel('GitHub token (used once)')).toHaveValue('');
+            await section.getByLabel('GitHub token (used once)').fill('fake-test-token');
+            llm.once('dialog', async prompt => { confirmation = prompt.message(); await prompt.accept(); });
+            await section.getByRole('button', { name: 'Review and link PRs' }).click();
+            await expect(section.getByRole('status')).toContainText('Check GitHub for an existing stack before retrying');
+            expect(redirectedRequests).toBe(0);
+            await expect(section.getByLabel('GitHub token (used once)')).toHaveValue('');
+            await section.getByLabel('GitHub token (used once)').fill('fake-test-token');
+            llm.once('dialog', async prompt => { confirmation = prompt.message(); await prompt.accept(); });
+            await section.getByRole('button', { name: 'Review and link PRs' }).click();
+            await expect(section.getByRole('status')).toContainText('Pull requests linked on GitHub.');
+            expect(confirmation).toContain('github.com/example/isolated-test');
+            expect(confirmation).toContain('#101: main');
+            expect(confirmation).toContain('#102: feature/one');
+            expect(confirmation).toContain(git(fixture.folder, 'rev-parse', 'main'));
+            expect(linkPayload).toMatchObject({ baseBranch: 'main', branches: ['feature/one', 'feature/two'],
+                pullRequests: ['101', '102'], token: 'fake-test-token', expectedRepositoryUrl: 'https://github.com/example/isolated-test' });
+            expect(linkPayload.expectedCommits).toHaveLength(2);
+            await expect(section.getByLabel('GitHub token (used once)')).toHaveValue('');
+            await expect(section.getByRole('button', { name: 'Review and link PRs' })).toBeDisabled();
+        }
+        finally {
+            await llm.unroute('**/API/LLMAssistantLinkPullRequestStack');
+            await llm.unroute('https://example.invalid/**');
+        }
         await dialog.locator('[name="branches"]').fill('feature/two\nfeature/one');
         await expect(dialog.locator('.llma-stack-results li')).toHaveCount(0);
         await dialog.getByRole('button', { name: 'Preview', exact: true }).click();

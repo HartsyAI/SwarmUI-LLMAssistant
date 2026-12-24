@@ -13,6 +13,7 @@ internal static class ProjectWorktrees
 {
     internal const string Field = "worktrees";
     internal const string NoPersistError = "Project worktrees cannot be created while SwarmUI is running with --no_persist.";
+    internal const string NamespaceKey = "worktree_namespace_v1";
 
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? "")));
     private static string Canonical(string path)
@@ -22,11 +23,37 @@ internal static class ProjectWorktrees
     }
     // Keep source checkouts outside SwarmUI's served Output tree and file_write sandbox.
     // The OS account still owns these files; worktrees are not an OS security boundary.
-    private static string Parent(User user)
+    internal static (string Namespace, string Error) AccountNamespace(User user, bool create)
+    {
+        if (user?.SessionHandlerSource?.DBLock is not object dbLock || string.IsNullOrEmpty(user.UserID))
+            return (null, "The worktree owner is unavailable.");
+        lock (dbLock)
+        {
+            if (!user.MayCreateSessions) return (null, "The worktree owner is unavailable.");
+            string value = user.GetGenericData(ThreadStorageService.DataName, NamespaceKey);
+            if (value is null)
+            {
+                // LiteDB can deserialize an existing empty string as null. Ask core's own listing API
+                // before deciding the record is absent, so damaged data is never replaced silently.
+                if (user.ListAllGenericData(ThreadStorageService.DataName).Contains(NamespaceKey, StringComparer.OrdinalIgnoreCase))
+                    return (null, "The worktree owner record is invalid.");
+                if (!create) return (null, null);
+                if (Program.NoPersist) return (null, NoPersistError);
+                value = Guid.NewGuid().ToString("N");
+                user.SaveGenericData(ThreadStorageService.DataName, NamespaceKey, value);
+                if (!user.MayCreateSessions || user.GetGenericData(ThreadStorageService.DataName, NamespaceKey) != value)
+                    return (null, "The worktree owner could not be saved.");
+            }
+            return Guid.TryParseExact(value, "N", out _) ? (value, null) : (null, "The worktree owner record is invalid.");
+        }
+    }
+
+    private static (string Path, string Error) Parent(User user, bool create)
     {
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(appData) || !Path.IsPathRooted(appData)) throw new InvalidOperationException("A private local application data folder is required for project worktrees.");
-        return Path.Combine(appData, "SwarmUI", "LLMAssistant", "project-worktrees", Hash(user.UserID));
+        if (string.IsNullOrWhiteSpace(appData) || !Path.IsPathRooted(appData)) return (null, "A private local application data folder is required for project worktrees.");
+        (string ownerNamespace, string error) = AccountNamespace(user, create);
+        return ownerNamespace is null ? (null, error) : (Path.Combine(appData, "SwarmUI", "LLMAssistant", "project-worktrees", ownerNamespace), null);
     }
 
     internal static (Workspace Workspace, string Error) ResolveMember(User user, JObject thread, string workspaceId)
@@ -47,7 +74,9 @@ internal static class ProjectWorktrees
         if (mappings[source.Id] is null) return source;
         if (mappings[source.Id] is not JObject record || record.Value<string>("id") is not string id
             || !Guid.TryParseExact(id, "N", out _) || record.Value<string>("source") != Hash(Canonical(source.Root))) return null;
-        string path = Path.Combine(Parent(user), id);
+        (string parent, _) = Parent(user, false);
+        if (parent is null) return null;
+        string path = Path.Combine(parent, id);
         if (!Directory.Exists(path) || new DirectoryInfo(path).LinkTarget is not null || !File.Exists(Path.Combine(path, ".git"))) return null;
         try
         {
@@ -80,7 +109,9 @@ internal static class ProjectWorktrees
         if (error is not null) return (null, error);
         if (expectedCommit is not null && commit != expectedCommit)
             return (null, "The repository HEAD changed after approval. Review and approve the new base before trying again.");
-        string id = Guid.NewGuid().ToString("N"), branch = "llm/" + id, parent = Parent(user), path = Path.Combine(parent, id);
+        (string parent, string ownerError) = Parent(user, true);
+        if (parent is null) return (null, ownerError ?? "The worktree owner is unavailable.");
+        string id = Guid.NewGuid().ToString("N"), branch = "llm/" + id, path = Path.Combine(parent, id);
         Directory.CreateDirectory(parent);
         ProcessResult created = await WorkspaceGit.Run(checkout, ["worktree", "add", "-b", branch, path, commit], ct, 8000);
         if (created.StartError is not null || created.ExitCode != 0 || created.TimedOut || created.Cancelled || created.Truncated)
@@ -90,5 +121,39 @@ internal static class ProjectWorktrees
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { return (null, "The worktree was created but could not be verified. Its files were left intact."); }
         return (new JObject { ["id"] = id, ["branch"] = branch, ["baseCommit"] = commit, ["source"] = Hash(Canonical(source.Root)), ["gitFileHash"] = Hash(gitFile) }, null);
+    }
+
+    /// <summary>Discover this user's managed directories recorded by the authorized repository. This never removes, rebinds or modifies them.</summary>
+    internal static async Task<(JArray Worktrees, string Error)> ListManaged(User user, Workspace source, CancellationToken ct)
+    {
+        (string top, string prefix, string infoError) = await WorkspaceGit.RepoInfo(source, ct);
+        if (infoError is not null) return (null, infoError);
+        if (!string.IsNullOrEmpty(prefix) || Canonical(top) != Canonical(source.Root))
+            return (null, "Worktree discovery requires the project member to be the repository root.");
+        ProcessResult result = await WorkspaceGit.Run(source, ["worktree", "list", "--porcelain", "-z"], ct);
+        if (result.StartError is not null || result.ExitCode != 0 || result.TimedOut || result.Cancelled || result.Truncated)
+            return (null, "Git could not list every worktree. No files were changed.");
+        (string ownerParent, string ownerError) = Parent(user, false);
+        if (ownerError is not null) return (null, ownerError);
+        if (ownerParent is null) return (new JArray(), null);
+        string parent = Canonical(ownerParent);
+        JArray found = [];
+        foreach (string entry in result.Stdout.Split("\0\0", StringSplitOptions.RemoveEmptyEntries))
+        {
+            string path = null, branch = null, head = null;
+            foreach (string field in entry.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (field.StartsWith("worktree ", StringComparison.Ordinal)) path = field[9..];
+                else if (field.StartsWith("branch refs/heads/", StringComparison.Ordinal)) branch = field[18..];
+                else if (field.StartsWith("HEAD ", StringComparison.Ordinal)) head = field[5..];
+            }
+            if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !Directory.Exists(path)) continue;
+            string id = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            if (!Guid.TryParseExact(id, "N", out _) || new DirectoryInfo(path).LinkTarget is not null
+                || Canonical(Path.GetDirectoryName(path)) != parent || !File.Exists(Path.Combine(path, ".git"))) continue;
+            if (head is null || head.Length is not (40 or 64) || !head.All(Uri.IsHexDigit)) continue;
+            found.Add(new JObject { ["id"] = id, ["path"] = Path.GetFullPath(path), ["branch"] = branch, ["head"] = head });
+        }
+        return (found, null);
     }
 }

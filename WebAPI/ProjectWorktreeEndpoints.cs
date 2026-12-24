@@ -11,6 +11,29 @@ namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 [API.APIClass("Project worktrees.")]
 public static class ProjectWorktreeEndpoints
 {
+    /// <summary>Lists this user's managed worktrees for an authorized project repository, for manual inspection and recovery.</summary>
+    [API.APIDescription("Lists managed worktrees belonging to the current user and authorized project repository. Never removes or attaches them.", "\"success\": true, \"worktrees\": []")]
+    public static async Task<JObject> LLMAssistantListProjectWorktrees(Session session, string threadId, string workspaceId, string expectedWorkspace, string expectedScope)
+    {
+        User user = session?.User;
+        if (user is null || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || !user.MayCreateSessions)
+            return new JObject { ["success"] = false, ["error"] = "Code projects are not available to this user." };
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, expectedWorkspace, out string error,
+            requireCodeExpectation: true, expectedScope: expectedScope);
+        if (lease is null) return new JObject { ["success"] = false, ["error"] = error };
+        JObject thread = ThreadStorageService.GetThread(user, threadId);
+        if (thread?.Value<string>("mode") != "code" || string.IsNullOrEmpty(thread.Value<string>("projectId")) || string.IsNullOrEmpty(workspaceId))
+            return new JObject { ["success"] = false, ["error"] = "Choose a repository in a project Code chat." };
+        (Workspace source, string memberError) = ProjectStore.ResolveMember(user, thread.Value<string>("projectId"), workspaceId, thread.Value<long?>("projectRevision"));
+        if (source is null) return new JObject { ["success"] = false, ["error"] = memberError };
+        (JArray worktrees, string listError) = await ProjectWorktrees.ListManaged(user, source, CancellationToken.None);
+        JObject current = ThreadStorageService.GetThread(user, threadId);
+        if (!user.MayCreateSessions || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || current?.Value<string>("scopeToken") != expectedScope
+            || WorkspaceScope.Compute(user, current) != expectedScope)
+            return new JObject { ["success"] = false, ["error"] = "The project workspace is no longer available." };
+        return listError is not null ? new JObject { ["success"] = false, ["error"] = listError }
+            : new JObject { ["success"] = true, ["worktrees"] = worktrees };
+    }
     /// <summary>Creates an isolated checkout of the selected member's committed HEAD and attaches it to a project chat.</summary>
     [API.APIDescription("Creates a worktree for one project member and binds it to the current Code chat.", "\"success\": true, \"thread\": {}, \"worktree\": {}")]
     public static async Task<JObject> LLMAssistantCreateProjectWorktree(Session session, string threadId, string workspaceId, string expectedWorkspace, string expectedScope)

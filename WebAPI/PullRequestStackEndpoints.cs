@@ -31,9 +31,9 @@ public static class PullRequestStackEndpoints
     }
 
     /// <summary>Check local references and prepare a read-only preview in the authorized workspace.</summary>
-    internal static async Task<JObject> Preview(Workspace workspace, string baseBranch, string[] branches)
+    internal static async Task<JObject> Preview(Workspace workspace, string baseBranch, string[] branches, CancellationToken ct = default)
     {
-        (string Top, string Prefix, string Error) repo = await WorkspaceGit.RepoInfo(workspace, CancellationToken.None);
+        (string Top, string Prefix, string Error) repo = await WorkspaceGit.RepoInfo(workspace, ct);
         if (repo.Error is not null) return Error(repo.Error);
         // A Git repository's branches and commit graph cover the entire repository. Access to a subfolder
         // must not implicitly reveal sibling paths' repository history or branch names.
@@ -50,22 +50,22 @@ public static class PullRequestStackEndpoints
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 240 || name.StartsWith('-') || !seen.Add(name))
                 return Error("Each local branch name must be nonempty, distinct, and at most 240 characters.");
-            ProcessResult check = await WorkspaceGit.Run(workspace, ["check-ref-format", "--branch", name], CancellationToken.None, 2000);
+            ProcessResult check = await WorkspaceGit.Run(workspace, ["check-ref-format", "--branch", name], ct, 2000);
             if (check.ExitCode != 0 || check.TimedOut || check.Truncated || check.Stdout.Trim() != name)
                 return Error($"'{name}' is not a valid local branch name.");
-            ProcessResult revision = await WorkspaceGit.Run(workspace, ["rev-parse", "--verify", "--end-of-options", $"refs/heads/{name}^{{commit}}"], CancellationToken.None, 2000);
+            ProcessResult revision = await WorkspaceGit.Run(workspace, ["rev-parse", "--verify", "--end-of-options", $"refs/heads/{name}^{{commit}}"], ct, 2000);
             string commit = revision.Stdout.Trim();
             if (revision.ExitCode != 0 || revision.TimedOut || revision.Truncated || commit.Length is not (40 or 64) || !commit.All(Uri.IsHexDigit))
                 return Error($"Local branch '{name}' does not resolve to a commit.");
             commits.Add(commit);
         }
-        ProcessResult remote = await WorkspaceGit.Run(workspace, ["remote", "get-url", "origin"], CancellationToken.None, 2000);
+        ProcessResult remote = await WorkspaceGit.Run(workspace, ["remote", "get-url", "origin"], ct, 2000);
         string repositoryUrl = remote.ExitCode == 0 && !remote.Truncated ? GitHubRepository(remote.Stdout.Trim()) : null;
         JArray layers = [];
         for (int i = 1; i < names.Length; i++)
         {
             if (commits[i - 1] == commits[i]) return Error($"'{names[i]}' has no commits beyond '{names[i - 1]}'.");
-            ProcessResult ancestor = await WorkspaceGit.Run(workspace, ["merge-base", "--is-ancestor", commits[i - 1], commits[i]], CancellationToken.None, 2000);
+            ProcessResult ancestor = await WorkspaceGit.Run(workspace, ["merge-base", "--is-ancestor", commits[i - 1], commits[i]], ct, 2000);
             if (ancestor.ExitCode != 0 || ancestor.TimedOut)
                 return Error($"'{names[i]}' does not descend from '{names[i - 1]}'; choose branches in dependency order.");
             string compareUrl = repositoryUrl is null ? null : $"{repositoryUrl}/compare/{Uri.EscapeDataString(names[i - 1])}...{Uri.EscapeDataString(names[i])}?expand=1";

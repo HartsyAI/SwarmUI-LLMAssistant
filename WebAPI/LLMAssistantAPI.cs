@@ -273,7 +273,9 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(ChatCodeScopeEndpoints.LLMAssistantBindChatCodeScope, true, PermChat);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantGetProjects, false, PermCodeMode);
         API.RegisterAPICall(ProjectWorktreeEndpoints.LLMAssistantCreateProjectWorktree, true, PermCodeMode);
+        API.RegisterAPICall(ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees, false, PermCodeMode);
         API.RegisterAPICall(PullRequestStackEndpoints.LLMAssistantPreviewPullRequestStack, false, PermCodeMode);
+        API.RegisterAPICall(GitHubStackEndpoints.LLMAssistantLinkPullRequestStack, true, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantChangeProject, true, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantRefreshThreadProject, true, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantDetachThreadProject, true, PermCodeMode);

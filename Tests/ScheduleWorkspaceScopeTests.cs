@@ -214,6 +214,13 @@ public class ScheduleWorkspaceScopeTests
             File.WriteAllText(Path.Combine(firstIsolated.Root, "task.txt"), "first agent");
             Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(secondIsolated.Root, "task.txt")));
             Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(projectWorkspace.Root, "task.txt")));
+            JObject discovered = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, parentScope);
+            Assert.True(discovered.Value<bool>("success"));
+            Assert.Equal(2, ((JArray)discovered["worktrees"]).Count);
+            JObject unauthorizedDiscovery = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), "user:not-a-member", projectWorkspace.Id, parentScope);
+            Assert.False(unauthorizedDiscovery.Value<bool>("success"));
+            JObject staleDiscovery = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, "stale");
+            Assert.False(staleDiscovery.Value<bool>("success"));
             Workspace docsWorkspace = WorkspaceService.Resolve(user, "user:docs");
             Git(docsWorkspace.Root, "init");
             Git(docsWorkspace.Root, "config", "user.name", "Worktree Test");

@@ -24,7 +24,9 @@ In a project Code chat, **PR stack** checks a list of local branch names in depe
 
 For a recognized `github.com` origin, the preview provides GitHub compare links for each layer. Push the branches using your own authorized Git workflow, then use the links to create pull requests from bottom to top. GitHub can offer to recognize an existing chain as a stack. [GitHub's stack documentation](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-stacked-pull-requests) explains the workflow and current restrictions.
 
-The preview runs locally and does not push, create PRs, link a native GitHub stack, or use the server's GitHub credentials. LLMAssistant does not yet provide a per-user GitHub connection for these operations. GitHub stacks require their branches to be in the same repository.
+The preview runs locally and does not push or create PRs. Once the PRs exist, you can enter their numbers and a GitHub token to link them as a native GitHub stack. Review the repository, branches, commit IDs, and PR numbers in the confirmation before submitting. The token needs GitHub's pull-request write permission for the repository; LLMAssistant uses it for that request and does not save it. Token submission requires HTTPS or a local loopback connection.
+
+LLMAssistant checks that the GitHub PRs are open, in the same repository, and match the reviewed branch names and commit IDs immediately before requesting the link. GitHub's stack API does not provide an atomic commit precondition, so branches could still change between that check and the link; verify the final stack on GitHub. If the request cannot confirm the result, check GitHub before retrying. LLMAssistant does not use the server's GitHub CLI credentials. GitHub stacks require their branches to be in the same repository.
 
 ## Tasks and recovery
 
