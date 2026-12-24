@@ -72,7 +72,9 @@ public static class ChatOrganization
         {
             if (indexError is not null) return (null, indexError);
             lock (WriteLock)
+            lock (user.SessionHandlerSource.DBLock)
             {
+                if (!user.MayCreateSessions) return (null, "This user is no longer available.");
                 JObject saved = Read(user, out string error);
                 return error is null ? (Normalize(saved, index), null) : (null, error);
             }
@@ -88,7 +90,9 @@ public static class ChatOrganization
         {
             if (indexError is not null) return (null, null, indexError);
             lock (WriteLock)
+            lock (user.SessionHandlerSource.DBLock)
             {
+                if (!user.MayCreateSessions) return (null, null, "This user is no longer available.");
                 JObject saved = Read(user, out string error);
                 if (error is not null)
                 {

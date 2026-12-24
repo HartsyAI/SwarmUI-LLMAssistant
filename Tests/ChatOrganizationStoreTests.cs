@@ -37,11 +37,11 @@ public class ChatOrganizationStoreTests
             string oldIndex = "[{\"id\":\"old-chat\",\"mode\":\"chat\"}]";
             string newIndex = "[{\"id\":\"new-chat\",\"mode\":\"chat\"}]";
             GenericDataCache.Save(previousUser, ThreadStorageService.DataName, ThreadStorageService.IndexKey, oldIndex);
+            Assert.Equal(oldIndex, GenericDataCache.Get(previousUser, ThreadStorageService.DataName, ThreadStorageService.IndexKey));
             Assert.True(previousUser.DeleteGenericData(ThreadStorageService.DataName, ThreadStorageService.IndexKey));
             previousUser.MayCreateSessions = false;
             User newUser = MakeUser();
             newUser.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.IndexKey, newIndex);
-            Assert.Equal(oldIndex, GenericDataCache.Get(newUser, ThreadStorageService.DataName, ThreadStorageService.IndexKey));
             Assert.Equal(newIndex, newUser.GetGenericData(ThreadStorageService.DataName, ThreadStorageService.IndexKey));
             (JObject _, string groupId, string error) = ChatOrganization.Change(newUser,
                 new JObject { ["action"] = "createGroup", ["mode"] = "chat", ["name"] = "New user" });
@@ -50,6 +50,9 @@ public class ChatOrganizationStoreTests
             Assert.Null(ChatOrganization.Change(newUser, new JObject { ["action"] = "moveChat", ["mode"] = "chat", ["threadId"] = "new-chat", ["groupId"] = groupId }).Error);
             JArray threads = (JArray)ChatOrganization.Get(newUser).Organization["groups"][0]["threads"];
             Assert.Equal("new-chat", Assert.Single(threads).Value<string>());
+            Assert.NotNull(ChatOrganization.Get(previousUser).Error);
+            Assert.NotNull(ChatOrganization.Change(previousUser, new JObject { ["action"] = "renameGroup", ["groupId"] = groupId, ["name"] = "Old request" }).Error);
+            Assert.Equal("New user", ChatOrganization.Get(newUser).Organization["groups"][0].Value<string>("name"));
         }
         finally
         {

@@ -49,7 +49,15 @@ public static class ThreadStorageService
         {
             // This metadata operation must read the current user record: GenericDataCache is keyed by user ID and can outlive a deleted/recreated user.
             // The thread write lock keeps this direct read in step with the normal write-through index updates.
-            string raw = user.GetGenericData(DataName, IndexKey);
+            if (user is null) return operation([], "This user is no longer available.");
+            string raw = null;
+            bool available;
+            lock (user.SessionHandlerSource.DBLock)
+            {
+                available = user.MayCreateSessions;
+                if (available) raw = user.GetGenericData(DataName, IndexKey);
+            }
+            if (!available) return operation([], "This user is no longer available.");
             if (string.IsNullOrEmpty(raw))
             {
                 return operation([], null);
