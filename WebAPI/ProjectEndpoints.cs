@@ -30,7 +30,7 @@ public static class ProjectEndpoints
     }
 
     /// <summary>Explicitly refreshes a project chat to an observed revision and selected authorized primary workspace.</summary>
-    public static Task<JObject> LLMAssistantRefreshThreadProject(Session session, string threadId, string projectId, long expectedProjectRevision, string workspaceId, string expectedWorkspace, string expectedScope = null)
+    public static Task<JObject> LLMAssistantRefreshThreadProject(Session session, string threadId, string projectId, long expectedProjectRevision, string workspaceId, string expectedWorkspace, string expectedScope = null, string expectedTargetScope = null)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code projects are not available to this user." });
@@ -48,6 +48,8 @@ public static class ProjectEndpoints
             binding["projectRevision"] = expectedProjectRevision;
             string scopeToken = WorkspaceScope.Compute(session.User, binding);
             if (scopeToken is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The project scope could not be bound." });
+            if (WorkspaceScope.NeedsRootConfirmation(session.User, binding) && scopeToken != expectedTargetScope)
+                return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the target project folders before refreshing this chat." });
             JObject thread = ThreadStorageService.RefreshProject(session.User, threadId, projectId, expectedProjectRevision, expectedWorkspace, workspace.Id, scopeToken);
             return Task.FromResult(thread is null
                 ? new JObject { ["success"] = false, ["error"] = "The chat or its project workspace changed. Refresh and try again." }

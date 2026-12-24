@@ -276,6 +276,7 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantAddWorkspaceInstructions, true, PermChat);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantSetThreadWorkspace, true, PermThreads);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantBindLegacyWorkspace, true, PermThreads);
+        API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantPreviewWorkspaceBinding, true, PermThreads);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantGetWorkspaceRoots, false, PermSettings);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantSaveWorkspaceRoot, true, PermSettings);
         API.RegisterAPICall(WorkspaceEndpoints.LLMAssistantDeleteWorkspaceRoot, true, PermSettings);

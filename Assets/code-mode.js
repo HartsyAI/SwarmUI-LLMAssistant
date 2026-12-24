@@ -796,10 +796,6 @@ class LLMACodeMode {
             this.fillPicker();
             return false;
         }
-        if (LLMAState.activeThreadId && this.project && previous != next && !confirm(translate('Switch this project chat to the selected folder? This also accepts the currently shown project membership.'))) {
-            this.fillPicker();
-            return false;
-        }
         if (!LLMAState.activeThreadId) {
             this.pendingWorkspace = id;
             this.workspaceId = '';
@@ -851,9 +847,21 @@ class LLMACodeMode {
         };
         try {
             if (this.project && !project) throw new Error(translate('This project is unavailable.'));
+            let sourceWorkspace = this.workspaceId || 'user:default';
+            let sourceScope = this.scopeToken;
+            let preview = await llmaRequest('LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: requested, expectedWorkspace: sourceWorkspace,
+                expectedScope: sourceScope, expectedProjectRevision: project?.revision || 0 });
+            if (!preview?.success || !preview.scopeCandidate) throw new Error(preview?.error || translate('Could not inspect the target workspace.'));
+            if (threadId != LLMAState.activeThreadId) return false;
+            if (preview.requiresConfirmation) {
+                if (!Array.isArray(preview.folders) || !preview.folders.length || preview.folders.some(folder => !folder.path))
+                    throw new Error(translate('A target project folder is unavailable.'));
+                let folders = preview.folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
+                if (!confirm(`${translate('Confirm the target folders for this chat:')}\n\n${folders}`)) return false;
+            }
             let result = project
-                ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default', expectedScope: this.scopeToken })
-                : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id, expectedWorkspace: this.workspaceId || 'user:default', expectedScope: this.scopeToken });
+                ? await llmaRequest('LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: project.revision, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate })
+                : await llmaRequest('LLMAssistantSetThreadWorkspace', { threadId, workspaceId: id, expectedWorkspace: sourceWorkspace, expectedScope: sourceScope, expectedTargetScope: preview.scopeCandidate });
             if (!result?.success) {
                 failure = result?.error || translate('Workspace assignment failed');
             }

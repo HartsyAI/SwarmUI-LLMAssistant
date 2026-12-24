@@ -24,7 +24,9 @@ test('scope rejects a changed project revision, stale tab, and a retargeted root
         const changed = await api(llm, 'LLMAssistantChangeProject', { command: { action: 'update', projectId: project.id, expectedRevision: project.revision, name: 'Scope renamed', members: project.members } });
         expect(changed.success, JSON.stringify(changed)).toBe(true);
         expect((await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: workspace, expectedScope: oldScope })).success).toBe(false);
-        const refreshed = await api(llm, 'LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: changed.project.revision, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: oldScope });
+        const preview = await api(llm, 'LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: oldScope, expectedProjectRevision: changed.project.revision });
+        expect(preview.success, JSON.stringify(preview)).toBe(true);
+        const refreshed = await api(llm, 'LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: changed.project.revision, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: oldScope, expectedTargetScope: preview.scopeCandidate });
         expect(refreshed.success, JSON.stringify(refreshed)).toBe(true);
         const newScope = refreshed.thread.scopeToken;
         expect(newScope).not.toBe(oldScope);
@@ -32,7 +34,8 @@ test('scope rejects a changed project revision, stale tab, and a retargeted root
         expect((await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: workspace, expectedScope: newScope })).success).toBe(true);
         expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: second, label: 'Retargeted' })).success).toBe(true);
         expect((await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId, expectedWorkspace: workspace, expectedScope: newScope })).success).toBe(false);
-        const rebound = await api(llm, 'LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: changed.project.revision, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: newScope });
+        const target = await api(llm, 'LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: newScope, expectedProjectRevision: changed.project.revision });
+        const rebound = await api(llm, 'LLMAssistantRefreshThreadProject', { threadId, projectId: project.id, expectedProjectRevision: changed.project.revision, workspaceId: workspace, expectedWorkspace: workspace, expectedScope: newScope, expectedTargetScope: target.scopeCandidate });
         expect(rebound.success, JSON.stringify(rebound)).toBe(true);
         expect((await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id })).success).toBe(true);
         expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: second, label: 'Re-added' })).success).toBe(true);
@@ -102,5 +105,58 @@ test('legacy confirmation binds the shown root and rejects a retarget during con
         await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id });
         fs.rmSync(first, { recursive: true, force: true });
         fs.rmSync(second, { recursive: true, force: true });
+    }
+});
+
+test('changing to a shared workspace checks the folder the user previewed', async ({ llm }) => {
+    const first = fs.mkdtempSync(path.join(os.tmpdir(), 'target-first-'));
+    const second = fs.mkdtempSync(path.join(os.tmpdir(), 'target-second-'));
+    const id = 'target-' + Date.now().toString(36), workspace = 'root:' + id;
+    try {
+        expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: first, label: 'Target' })).success).toBe(true);
+        const created = await api(llm, 'LLMAssistantCreateThread', { mode: 'code' });
+        const threadId = created.thread.id, scope = created.thread.scopeToken;
+        const preview = await api(llm, 'LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: workspace, expectedWorkspace: 'user:default', expectedScope: scope });
+        expect(preview.success, JSON.stringify(preview)).toBe(true);
+        expect(preview.requiresConfirmation).toBe(true);
+        expect(path.basename(preview.folders[0].path).toLowerCase()).toBe(path.basename(first).toLowerCase());
+        expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: second, label: 'Target changed' })).success).toBe(true);
+        const refused = await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: workspace, expectedWorkspace: 'user:default', expectedScope: scope, expectedTargetScope: preview.scopeCandidate });
+        expect(refused.success).toBe(false);
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace || 'user:default').toBe('user:default');
+        const latest = await api(llm, 'LLMAssistantPreviewWorkspaceBinding', { threadId, workspaceId: workspace, expectedWorkspace: 'user:default', expectedScope: scope });
+        expect((await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: workspace, expectedWorkspace: 'user:default', expectedScope: scope, expectedTargetScope: latest.scopeCandidate })).success).toBe(true);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id });
+        fs.rmSync(first, { recursive: true, force: true });
+        fs.rmSync(second, { recursive: true, force: true });
+    }
+});
+
+test('the workspace picker shows the target path and leaves the chat unchanged when declined', async ({ llm }) => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pick-target-'));
+    const id = 'pick-' + Date.now().toString(36), workspace = 'root:' + id;
+    try {
+        expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id, path: folder, label: 'Pick root' })).success).toBe(true);
+        await reopen(llm);
+        await llm.locator('label[for="llma-mode-code"]').click();
+        await setScenarios([{ match: 'prepare picker', rounds: [{ text: 'Ready.' }] }]);
+        await send(llm, 'prepare picker');
+        await expect(lastAssistant(llm)).toContainText('Ready.');
+        const threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
+        let shown = '';
+        llm.once('dialog', async dialog => { shown = dialog.message(); await dialog.dismiss(); });
+        await llm.locator('#llma-workspace-select').selectOption(workspace);
+        await expect.poll(() => shown).toContain(path.basename(folder));
+        await expect(llm.locator('#llma-workspace-select')).toHaveValue('user:default');
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace || 'user:default').toBe('user:default');
+        llm.once('dialog', dialog => dialog.accept());
+        await llm.locator('#llma-workspace-select').selectOption(workspace);
+        await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe(workspace);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id });
+        fs.rmSync(folder, { recursive: true, force: true });
     }
 });

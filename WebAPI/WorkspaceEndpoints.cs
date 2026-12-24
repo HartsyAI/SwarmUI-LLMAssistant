@@ -10,6 +10,34 @@ namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 /// space needs <c>llm_workspace_roots</c>.</summary>
 public static class WorkspaceEndpoints
 {
+    /// <summary>Shows the exact target roots for a workspace change without changing the chat.</summary>
+    public static Task<JObject> LLMAssistantPreviewWorkspaceBinding(Session session, string threadId, string workspaceId,
+        string expectedWorkspace, string expectedScope, long expectedProjectRevision = 0)
+    {
+        if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code mode is not available." });
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error,
+            expectedScope: expectedScope, allowStaleScope: true);
+        if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
+        JObject thread = ThreadStorageService.GetThread(session.User, threadId);
+        if (thread is null || thread.Value<string>("mode") != "code")
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This is not a Code chat." });
+        workspaceId = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
+        string projectId = thread.Value<string>("projectId");
+        if (projectId is not null)
+        {
+            (Workspace target, string failure) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
+            if (target is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = failure });
+            thread["projectRevision"] = expectedProjectRevision;
+        }
+        else if (WorkspaceService.Resolve(session.User, workspaceId == "user:default" ? "" : workspaceId) is null)
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "That workspace is not available." });
+        thread["workspace"] = workspaceId;
+        thread.Remove("scopeToken");
+        WorkspaceScope.ForClient(session.User, thread);
+        return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = WorkspaceScope.NeedsRootConfirmation(session.User, thread),
+            ["scopeCandidate"] = thread["scopeCandidate"], ["folders"] = thread["scopeCandidateFolders"] });
+    }
     /// <summary>After explicit user confirmation, binds an older Code chat to its current project and workspace roots.</summary>
     public static Task<JObject> LLMAssistantBindLegacyWorkspace(Session session, string threadId, string expectedWorkspace, string expectedCandidateScope)
     {
@@ -117,7 +145,7 @@ public static class WorkspaceEndpoints
 
     /// <summary>Picks the workspace a chat's code tools work in. Request: <c>{ threadId, workspaceId }</c>; an empty <c>workspaceId</c> goes back to the
     /// caller's default. Only a workspace the caller may use is accepted.</summary>
-    public static Task<JObject> LLMAssistantSetThreadWorkspace(Session session, string threadId, string workspaceId = "", string expectedWorkspace = null, string expectedScope = null)
+    public static Task<JObject> LLMAssistantSetThreadWorkspace(Session session, string threadId, string workspaceId = "", string expectedWorkspace = null, string expectedScope = null, string expectedTargetScope = null)
     {
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string busy, expectedScope: expectedScope);
         if (lease is null)
@@ -132,6 +160,8 @@ public static class WorkspaceEndpoints
         if (binding is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Chat not found." });
         binding["workspace"] = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
         string scopeToken = WorkspaceScope.Compute(session.User, binding);
+        if (binding.Value<string>("mode") == "code" && WorkspaceScope.NeedsRootConfirmation(session.User, binding) && (scopeToken is null || scopeToken != expectedTargetScope))
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the target workspace folders before changing this chat." });
         JObject thread = ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId, scopeToken);
         return Task.FromResult(thread is null
             ? new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." }
