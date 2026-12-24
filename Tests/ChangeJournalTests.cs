@@ -171,7 +171,7 @@ public sealed class ChangeJournalTests : IDisposable
     public async Task CancelledRevertLockWaitReleasesAllAcquiredStripes()
     {
         string[] paths = Enumerable.Range(0, 5000).Select(i => Full($"stripe-{i}.txt")).ToArray();
-        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        StringComparer comparer = StringComparer.OrdinalIgnoreCase;
         int Stripe(string path) => (int)((uint)comparer.GetHashCode(PathSandbox.RealPath(Path.GetFullPath(path))) % 128);
         string early = paths.First(p => Stripe(p) == 0);
         string busy = paths.First(p => Stripe(p) == 127);
