@@ -28,6 +28,8 @@ public static class WorkspaceEndpoints
         string originalScope = thread.Value<string>("scopeToken");
         workspaceId = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
         string projectId = thread.Value<string>("projectId");
+        bool revisionChanged = !detachProject && !string.IsNullOrEmpty(projectId)
+            && (thread["projectRevision"]?.Type != JTokenType.Integer || thread.Value<long?>("projectRevision") != expectedProjectRevision);
         if (detachProject)
         {
             if (string.IsNullOrEmpty(projectId)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is not bound to a project." });
@@ -50,7 +52,7 @@ public static class WorkspaceEndpoints
             (JObject allowed, string dependencyError) = SessionManager.ChangeScope(session.User, threadId, current => current);
             if (allowed is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = dependencyError });
         }
-        return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = detachProject || WorkspaceScope.NeedsRootConfirmation(session.User, thread),
+        return Task.FromResult(new JObject { ["success"] = true, ["requiresConfirmation"] = detachProject || revisionChanged || WorkspaceScope.NeedsRootConfirmation(session.User, thread),
             ["scopeCandidate"] = thread["scopeCandidate"], ["folders"] = thread["scopeCandidateFolders"] });
     }
     /// <summary>After explicit user confirmation, binds an older Code chat to its current project and workspace roots.</summary>

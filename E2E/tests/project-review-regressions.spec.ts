@@ -38,6 +38,31 @@ test.afterEach(async ({ llm }) => {
     await resetCodeTools(llm);
 });
 
+test('a changed user-owned project requires its reviewed target before refresh', async ({ llm }, testInfo) => {
+    const suffix = Date.now().toString(36), a = await workspace(llm, `candidate-a-${suffix}`), b = await workspace(llm, `candidate-b-${suffix}`);
+    const p = await project(llm, `Candidate ${suffix}`, [a]);
+    const id = await projectChat(llm, 'Candidate chat', p, a);
+    const thread = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+    const changed = await api(llm, 'LLMAssistantChangeProject', { command: { action: 'update', projectId: p.id, expectedRevision: p.revision,
+        name: p.name, members: [...p.members, { alias: 'folder2', workspaceId: b }] } });
+    expect(changed.success, JSON.stringify(changed)).toBe(true);
+    const args = { threadId: id, projectId: p.id, expectedProjectRevision: changed.project.revision, workspaceId: a,
+        expectedWorkspace: a, expectedScope: thread.scopeToken };
+    const unconfirmed = await api(llm, 'LLMAssistantRefreshThreadProject', args);
+    expect(unconfirmed.success).toBe(false);
+    expect(unconfirmed.error).toContain('Confirm');
+    const wrong = await api(llm, 'LLMAssistantRefreshThreadProject', { ...args, expectedTargetScope: 'wrong' });
+    expect(wrong.success).toBe(false);
+    expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.projectRevision).toBe(p.revision);
+    await openProjectChat(llm, id);
+    let confirmation = '';
+    llm.once('dialog', async dialog => { confirmation = dialog.message(); await dialog.accept(); });
+    await llm.locator(`.llma-project-section[data-project-key="project:${p.id}"] .llma-project-refresh`).click();
+    await expect.poll(() => confirmation).toContain(b);
+    await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.projectRevision).toBe(changed.project.revision);
+    await llm.screenshot({ path: testInfo.outputPath('confirmed-user-project.png') });
+});
+
 test('approval shows the rewritten arguments and actual member for an aliased Code handler', async ({ llm }) => {
     const suffix = Date.now().toString(36);
     const a = await workspace(llm, `reviewa-${suffix}`), b = await workspace(llm, `reviewb-${suffix}`);

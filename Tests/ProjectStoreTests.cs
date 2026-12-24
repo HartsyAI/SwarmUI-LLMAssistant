@@ -288,7 +288,15 @@ public class ProjectStoreTests
             Assert.False(invalid.Value<bool>("success"));
             JObject stale = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 1, "user:two", "user:one", scopeToken);
             Assert.False(stale.Value<bool>("success"));
-            JObject refreshed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken);
+            JObject unconfirmed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken);
+            Assert.False(unconfirmed.Value<bool>("success"));
+            Assert.Contains("Confirm", unconfirmed.Value<string>("error"));
+            JObject preview = await WorkspaceEndpoints.LLMAssistantPreviewWorkspaceBinding(session, threadId, "user:two", "user:one", scopeToken, expectedProjectRevision: 2);
+            Assert.True(preview.Value<bool>("success"), preview.ToString());
+            Assert.True(preview.Value<bool>("requiresConfirmation"));
+            JObject wrongCandidate = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken, "wrong");
+            Assert.False(wrongCandidate.Value<bool>("success"));
+            JObject refreshed = await ProjectEndpoints.LLMAssistantRefreshThreadProject(session, threadId, projectId, 2, "user:two", "user:one", scopeToken, preview.Value<string>("scopeCandidate"));
             Assert.True(refreshed.Value<bool>("success"), refreshed.ToString());
             Assert.Equal("user:two", refreshed["thread"].Value<string>("workspace"));
             Assert.Equal(2, refreshed["thread"].Value<long>("projectRevision"));

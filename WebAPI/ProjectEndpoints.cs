@@ -74,11 +74,12 @@ public static class ProjectEndpoints
         if (workspace is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         JObject binding = ThreadStorageService.GetThread(session.User, threadId);
         if (binding is null || binding.Value<string>("projectId") != projectId) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Chat project changed." });
+        bool revisionChanged = binding["projectRevision"]?.Type != JTokenType.Integer || binding.Value<long?>("projectRevision") != expectedProjectRevision;
         binding["workspace"] = workspace.Id;
         binding["projectRevision"] = expectedProjectRevision;
         string scopeToken = WorkspaceScope.Compute(session.User, binding);
         if (scopeToken is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The project scope could not be bound." });
-        if (WorkspaceScope.NeedsRootConfirmation(session.User, binding) && scopeToken != expectedTargetScope)
+        if ((revisionChanged || WorkspaceScope.NeedsRootConfirmation(session.User, binding)) && scopeToken != expectedTargetScope)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the target project folders before refreshing this chat." });
         JObject current = ThreadStorageService.GetThread(session.User, threadId);
         if (current?.Value<string>("workspace") == workspace.Id && current.Value<long?>("projectRevision") == expectedProjectRevision
