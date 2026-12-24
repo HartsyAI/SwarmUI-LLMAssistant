@@ -205,7 +205,9 @@ public static class WorkspaceOperationCoordinator
             if (thread?.Value<string>("mode") != "code")
             {
                 // Ordinary Chat requests remain unchanged. A caller naming a confirmed Code scope must not use a later binding.
-                if (!string.IsNullOrEmpty(expectedScope) && (thread?.Value<string>("scopeToken") != expectedScope || !WorkspaceScope.IsChatCodeScopeCurrent(user, thread)))
+                string savedChatScope = thread?.Value<string>("scopeToken");
+                if (allowStale && required && !string.IsNullOrEmpty(savedChatScope) && savedChatScope != expectedScope
+                    || !string.IsNullOrEmpty(expectedScope) && (savedChatScope != expectedScope || !allowStale && !WorkspaceScope.IsChatCodeScopeCurrent(user, thread)))
                 {
                     error = "This chat's workspace changed. Reopen and review the chat.";
                     lease.Dispose();

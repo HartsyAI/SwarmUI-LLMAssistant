@@ -306,7 +306,7 @@ class LLMACodeMode {
         if (document.querySelector('.llma-mode-dialog')) return;
         let displayedWorkspace = threadId == LLMAState.activeThreadId ? (this.workspaceId || 'user:default') : (thread.workspace || 'user:default');
         let displayedScope = threadId == LLMAState.activeThreadId ? this.scopeToken : null;
-        if (source == 'code' && threadId != LLMAState.activeThreadId) {
+        if (threadId != LLMAState.activeThreadId) {
             let loaded = await llmaUserAction(() => llmaRequest('LLMAssistantGetThread', { threadId }), translate('Could not load the chat'));
             if (!loaded?.thread) return;
             displayedWorkspace = loaded.thread.workspace || 'user:default';

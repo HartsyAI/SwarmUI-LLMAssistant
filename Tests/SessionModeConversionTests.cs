@@ -38,6 +38,13 @@ public class SessionModeConversionTests
             string parentId = parent.Value<string>("id");
             JObject child = ThreadStorageService.CreateInitializedThread(user, "default", "Child", "chat", null, t => t[SessionFields.Parent] = parentId);
             Assert.Null(SessionManager.ChangeMode(user, parentId, "code", "chat").Thread);
+            ThreadStorageService.Mutate(user, parentId, t => { t["scopeToken"] = "old-chat-scope"; return true; });
+            using (IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(user, parentId, "user:default", out _, expectedScope: "old-chat-scope", allowStaleScope: true))
+            {
+                Assert.NotNull(lease);
+                Assert.Null(SessionManager.ChangeMode(user, parentId, "code", "chat").Thread);
+            }
+            Assert.Null(WorkspaceOperationCoordinator.TryBeginChange(user, parentId, "user:default", out _, expectedScope: "wrong-scope", allowStaleScope: true));
             Assert.Null(SessionManager.ChangeMode(user, child.Value<string>("id"), "code", "chat").Thread);
             JObject host = ThreadStorageService.CreateInitializedThread(user, "default", "Schedule", "chat", null, t => t[ScheduleFields.HostMarker] = "schedule");
             Assert.Null(SessionManager.ChangeMode(user, host.Value<string>("id"), "code", "chat").Thread);

@@ -215,7 +215,7 @@ public static class ThreadEndpoints
         string expectedWorkspace = rawInput["expectedWorkspace"]?.ToString();
         string expectedScope = rawInput["expectedScope"]?.ToString();
         using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string scopeError,
-            expectedScope: expectedScope, allowStaleScope: mode == ThreadModes.Chat);
+            expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
         (JObject thread, string modeError) = SessionManager.ChangeMode(session.User, threadId, mode, expectedMode);
         if (thread is null)
