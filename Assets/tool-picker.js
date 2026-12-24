@@ -459,7 +459,7 @@ async function llmaRunToolDirect(tool, args) {
             callId,
             assistantId,
             threadId,
-            ...(threadId && llmaCodeMode.isCode ? { expectedWorkspace: llmaCodeMode.workspaceId || 'user:default' } : {}),
+            ...(threadId && llmaCodeMode.isCode ? { expectedWorkspace: llmaCodeMode.workspaceId || 'user:default', expectedScope: llmaCodeMode.scopeToken } : {}),
             messageId: msgId,
         });
         ran = res?.success !== false;

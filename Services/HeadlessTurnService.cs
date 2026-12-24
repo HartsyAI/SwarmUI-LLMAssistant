@@ -58,7 +58,7 @@ public static class HeadlessTurnService
             // The chat: the one named, or (for a real turn) a new one. A dry run with no chat is made against an empty one that is never saved.
             if (!string.IsNullOrEmpty(threadId))
             {
-                workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, threadId, request["expectedWorkspace"]?.Type == JTokenType.Null ? null : request["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+                workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, threadId, request["expectedWorkspace"]?.Type == JTokenType.Null ? null : request["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: request["expectedScope"]?.ToString());
                 if (workspaceLease is null) return Fail(scopeError, threadId);
                 thread = ThreadStorageService.GetThread(user, threadId);
                 if (thread is null)

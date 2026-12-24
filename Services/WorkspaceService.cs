@@ -199,7 +199,11 @@ public static class WorkspaceService
                 error = $"Up to {MaxRoots} folders can be allowed.";
                 return null;
             }
-            roots[id] = new JObject { ["path"] = full, ["label"] = (label ?? "").Trim() };
+            JObject previous = roots[id] as JObject;
+            string oldPath = previous?["path"]?.ToString();
+            string generation = string.Equals(oldPath, full, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                ? previous?["generation"]?.ToString() : null;
+            roots[id] = new JObject { ["path"] = full, ["label"] = (label ?? "").Trim(), ["generation"] = generation ?? Guid.NewGuid().ToString("N") };
             layer[RootsKey] = roots;
             SettingsService.ReplaceSharedSettings(layer);
             AuditLogService.RecordSharedWrite("update", $"workspace-root:{id}", user, new JObject { ["path"] = full });

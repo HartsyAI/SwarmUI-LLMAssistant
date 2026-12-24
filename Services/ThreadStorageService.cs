@@ -320,7 +320,7 @@ public static class ThreadStorageService
     /// <summary>Creates a new empty thread for the given assistant and saves it. Used by the
     /// chat endpoint when the user sends a first message without an existing thread.
     /// Returns the freshly-created thread blob (caller can read the assigned <c>id</c>).</summary>
-    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null)
+    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null, string scopeToken = null)
         => CreateInitializedThread(user, assistantId, title, mode, workspace, thread =>
         {
             if (!string.IsNullOrEmpty(projectId) && projectRevision is > 0)
@@ -328,6 +328,7 @@ public static class ThreadStorageService
                 thread["projectId"] = projectId;
                 thread["projectRevision"] = projectRevision.Value;
             }
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
         });
 
     /// <summary>Initializes a new thread completely before its first save makes it visible to other requests.</summary>
@@ -565,7 +566,7 @@ public static class ThreadStorageService
 
     /// <summary>Saves which workspace the chat's code tools work in (a <see cref="Workspace"/> id; null or empty clears it back to the user's default).
     /// Returns the updated thread, or null if not found.</summary>
-    public static JObject SetWorkspace(User user, string threadId, string workspaceId)
+    public static JObject SetWorkspace(User user, string threadId, string workspaceId, string scopeToken = null)
     {
         lock (ThreadWriteLock)
         {
@@ -590,13 +591,14 @@ public static class ThreadStorageService
             {
                 thread["workspace"] = workspaceId;
             }
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
             SaveThread(user, thread);
             return thread;
         }
     }
 
     /// <summary>Atomically refreshes an existing project chat after its requested project revision and member were validated.</summary>
-    internal static JObject RefreshProject(User user, string threadId, string projectId, long projectRevision, string expectedWorkspace, string workspaceId)
+    internal static JObject RefreshProject(User user, string threadId, string projectId, long projectRevision, string expectedWorkspace, string workspaceId, string scopeToken = null)
     {
         lock (ThreadWriteLock)
         {
@@ -606,6 +608,7 @@ public static class ThreadStorageService
             if (thread.Value<string>("workspace") != workspaceId || thread.Value<long?>("projectRevision") != projectRevision) InvalidateChecks(thread);
             thread["workspace"] = workspaceId;
             thread["projectRevision"] = projectRevision;
+            if (scopeToken is not null) thread["scopeToken"] = scopeToken;
             SaveThread(user, thread);
             return thread;
         }

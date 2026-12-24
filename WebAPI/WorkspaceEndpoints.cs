@@ -10,6 +10,31 @@ namespace Hartsy.Extensions.LLMAssistant.WebAPI;
 /// space needs <c>llm_workspace_roots</c>.</summary>
 public static class WorkspaceEndpoints
 {
+    /// <summary>After explicit user confirmation, binds an older Code chat to its current project and workspace roots.</summary>
+    public static Task<JObject> LLMAssistantBindLegacyWorkspace(Session session, string threadId, string expectedWorkspace)
+    {
+        if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code mode is not available." });
+        if (string.IsNullOrEmpty(expectedWorkspace))
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Confirm the current workspace first." });
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string error,
+            requireCodeExpectation: false, allowStaleScope: true);
+        if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
+        JObject thread = ThreadStorageService.GetThread(session.User, threadId);
+        if (thread?.Value<string>("mode") != "code" || thread["scopeToken"] is not null)
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is already bound or is not a Code chat." });
+        string token = WorkspaceScope.Compute(session.User, thread);
+        if (token is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The current project or workspace is unavailable. Repair it before binding." });
+        JObject bound = ThreadStorageService.Mutate(session.User, threadId, current =>
+        {
+            if (current["scopeToken"] is not null) return false;
+            current["scopeToken"] = token;
+            return true;
+        });
+        return Task.FromResult(bound is null
+            ? new JObject { ["success"] = false, ["error"] = "This chat changed. Reopen it and try again." }
+            : new JObject { ["success"] = true, ["thread"] = bound });
+    }
     /// <summary>The workspaces the caller may use. Request: none. Returns <c>{success, workspaces[], canUseCode, canManageRoots}</c>, each workspace
     /// <c>{id, label, userOwned}</c>. An allowed folder's path is not sent (see <see cref="LLMAssistantGetWorkspaceRoots"/>).</summary>
     public static Task<JObject> LLMAssistantGetWorkspaces(Session session)
@@ -71,9 +96,9 @@ public static class WorkspaceEndpoints
     /// <summary>Adds starter instructions to a chat's workspace. Request: <c>{ threadId, template? }</c> (default <c>swarmui</c>). Writes <c>AGENTS.md</c>, or
     /// <see cref="ProjectInstructionsService.LocalFileName"/> when the workspace already has the project's own file; never replaces a file. Returns <c>{success, path}</c>.
     /// Needs <c>llm_code_mode</c>; a user action, not a model call, so it is not approved, hooked or journalled.</summary>
-    public static Task<JObject> LLMAssistantAddWorkspaceInstructions(Session session, string threadId, string template = "", string expectedWorkspace = null)
+    public static Task<JObject> LLMAssistantAddWorkspaceInstructions(Session session, string threadId, string template = "", string expectedWorkspace = null, string expectedScope = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = scopeError });
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
         if (workspace is null)
@@ -92,9 +117,9 @@ public static class WorkspaceEndpoints
 
     /// <summary>Picks the workspace a chat's code tools work in. Request: <c>{ threadId, workspaceId }</c>; an empty <c>workspaceId</c> goes back to the
     /// caller's default. Only a workspace the caller may use is accepted.</summary>
-    public static Task<JObject> LLMAssistantSetThreadWorkspace(Session session, string threadId, string workspaceId = "", string expectedWorkspace = null)
+    public static Task<JObject> LLMAssistantSetThreadWorkspace(Session session, string threadId, string workspaceId = "", string expectedWorkspace = null, string expectedScope = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string busy);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string busy, expectedScope: expectedScope);
         if (lease is null)
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = busy });
@@ -103,10 +128,14 @@ public static class WorkspaceEndpoints
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "That workspace is not available to you." });
         }
-        JObject thread = ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId);
+        JObject binding = ThreadStorageService.GetThread(session.User, threadId);
+        if (binding is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Chat not found." });
+        binding["workspace"] = string.IsNullOrEmpty(workspaceId) ? "user:default" : workspaceId;
+        string scopeToken = WorkspaceScope.Compute(session.User, binding);
+        JObject thread = ThreadStorageService.SetWorkspace(session.User, threadId, workspaceId, scopeToken);
         return Task.FromResult(thread is null
             ? new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." }
-            : new JObject { ["success"] = true, ["workspace"] = thread["workspace"] });
+            : new JObject { ["success"] = true, ["workspace"] = thread["workspace"], ["scopeToken"] = thread["scopeToken"] });
     }
 
     /// <summary>The most entries one folder listing returns.</summary>
@@ -115,9 +144,9 @@ public static class WorkspaceEndpoints
     /// <summary>Lists one folder of a chat's workspace, for the files panel. Request: <c>{ threadId, path?, search? }</c>. Search matches workspace-relative file paths. Returns
     /// <c>{success, path, entries[], truncated}</c>, each entry <c>{name, type, size}</c> with <c>type</c> <c>dir</c> or <c>file</c>, folders first. Links are left out
     /// (they could lead outside), and nothing names a host path. Needs <c>llm_code_mode</c>; not a model call, so it is not approved, hooked or audited.</summary>
-    public static Task<JObject> LLMAssistantListWorkspaceFiles(Session session, string threadId, string path = "", string search = "", string expectedWorkspace = null, string workspaceId = null)
+    public static Task<JObject> LLMAssistantListWorkspaceFiles(Session session, string threadId, string path = "", string search = "", string expectedWorkspace = null, string expectedScope = null, string workspaceId = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = scopeError });
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)
@@ -200,9 +229,9 @@ public static class WorkspaceEndpoints
 
     /// <summary>Reads a text file of a chat's workspace for the viewer, a range of lines at a time (the same reader the model's <c>code_read</c> uses). Request:
     /// <c>{ threadId, path, offset?, limit? }</c>. Returns <c>{success, path, content, startLine, endLine, totalLines, truncated}</c>. Needs <c>llm_code_mode</c>.</summary>
-    public static async Task<JObject> LLMAssistantReadWorkspaceFile(Session session, string threadId, string path, int offset = 1, int limit = 2000, string expectedWorkspace = null, string workspaceId = null)
+    public static async Task<JObject> LLMAssistantReadWorkspaceFile(Session session, string threadId, string path, int offset = 1, int limit = 2000, string expectedWorkspace = null, string expectedScope = null, string workspaceId = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)
@@ -217,9 +246,9 @@ public static class WorkspaceEndpoints
     /// binary, large, revertable, conflict}</c>. <c>source</c> <c>head</c>: everything that differs from the repository's HEAD (the workspace must be in a git
     /// repository; the same fields plus <c>truncated</c>, and <c>revertable</c> is always false — putting a file back is git's job, not the journal's).
     /// Request: <c>{ threadId, source? }</c>. Needs <c>llm_code_mode</c>. Changes made by <c>code_bash</c> commands are not tracked in the session view.</summary>
-    public static async Task<JObject> LLMAssistantListWorkspaceChanges(Session session, string threadId, string source = "session", string expectedWorkspace = null, string workspaceId = null)
+    public static async Task<JObject> LLMAssistantListWorkspaceChanges(Session session, string threadId, string source = "session", string expectedWorkspace = null, string expectedScope = null, string workspaceId = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)
@@ -246,9 +275,9 @@ public static class WorkspaceEndpoints
 
     /// <summary>One changed file with its diff: <c>{success, change}</c>, the change as in <see cref="LLMAssistantListWorkspaceChanges"/> plus <c>diff</c> (unified, drawn as coloured
     /// rows) and <c>diffTruncated</c>. Request: <c>{ threadId, path, source? }</c>. Needs <c>llm_code_mode</c>.</summary>
-    public static async Task<JObject> LLMAssistantGetWorkspaceChange(Session session, string threadId, string path, string source = "session", string expectedWorkspace = null, string workspaceId = null)
+    public static async Task<JObject> LLMAssistantGetWorkspaceChange(Session session, string threadId, string path, string source = "session", string expectedWorkspace = null, string expectedScope = null, string workspaceId = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return new JObject { ["success"] = false, ["error"] = scopeError };
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)
@@ -281,9 +310,9 @@ public static class WorkspaceEndpoints
     /// <summary>Puts a changed file back as it was before the chat's file tools touched it (a file the assistant created is deleted). Request: <c>{ threadId, path?, force? }</c>;
     /// with no <c>path</c> every changed file is put back. A file that changed since the assistant last wrote it (by the user, or by a command) is left alone unless <c>force</c>
     /// is true, and reported under <c>conflicts</c>. Returns <c>{success, reverted[], conflicts[], failed[]}</c>. Needs <c>llm_code_mode</c>.</summary>
-    public static Task<JObject> LLMAssistantRevertWorkspaceChange(Session session, string threadId, string path = "", bool force = false, string expectedWorkspace = null, string workspaceId = null)
+    public static Task<JObject> LLMAssistantRevertWorkspaceChange(Session session, string threadId, string path = "", bool force = false, string expectedWorkspace = null, string expectedScope = null, string workspaceId = null)
     {
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = scopeError });
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)

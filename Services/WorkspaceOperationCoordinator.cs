@@ -82,7 +82,14 @@ public static class WorkspaceOperationCoordinator
     }
 
     /// <summary>Starts work if the chat still has the workspace the caller displayed. Trusted internal callers may omit the expected workspace.</summary>
-    public static IDisposable TryBegin(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation = false)
+    public static IDisposable TryBegin(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation = false, string expectedScope = null)
+    {
+        IDisposable lease = BeginCore(user, threadId, expectedWorkspace, out error, requireCodeExpectation);
+        if (lease is null) return null;
+        return CheckScope(lease, user, threadId, expectedScope, requireCodeExpectation, false, out error);
+    }
+
+    private static IDisposable BeginCore(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation)
     {
         error = null;
         if (user is null || !user.MayCreateSessions || string.IsNullOrEmpty(threadId))
@@ -121,7 +128,14 @@ public static class WorkspaceOperationCoordinator
     }
 
     /// <summary>Starts a workspace write only while no operation can be using its former workspace.</summary>
-    public static IDisposable TryBeginChange(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation = true, bool allowMissing = false)
+    public static IDisposable TryBeginChange(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation = true, bool allowMissing = false, string expectedScope = null, bool allowStaleScope = false)
+    {
+        IDisposable lease = BeginChangeCore(user, threadId, expectedWorkspace, out error, requireCodeExpectation, allowMissing);
+        if (lease is null) return null;
+        return CheckScope(lease, user, threadId, expectedScope, requireCodeExpectation, allowStaleScope || allowMissing, out error);
+    }
+
+    private static IDisposable BeginChangeCore(User user, string threadId, string expectedWorkspace, out string error, bool requireCodeExpectation, bool allowMissing)
     {
         error = null;
         if (user is null || !user.MayCreateSessions || string.IsNullOrEmpty(threadId))
@@ -156,6 +170,37 @@ public static class WorkspaceOperationCoordinator
             state.Changing.Add(threadId);
             _writes++;
             return new Lease(user, threadId, true);
+        }
+    }
+
+    private static IDisposable CheckScope(IDisposable lease, User user, string threadId, string expectedScope, bool required, bool allowStale, out string error)
+    {
+        error = null;
+        if (lease is null) { error = "This chat or workspace is unavailable or busy."; return null; }
+        try
+        {
+            JObject thread = ThreadStorageService.GetThread(user, threadId);
+            if (thread?.Value<string>("mode") != "code") return lease;
+            string saved = thread.Value<string>("scopeToken");
+            string live = WorkspaceScope.Compute(user, thread);
+            if (saved is null && !allowStale)
+            {
+                error = "Confirm this older Code chat's current workspace before continuing.";
+                lease.Dispose();
+                return null;
+            }
+            if (required && (string.IsNullOrEmpty(expectedScope) || saved != expectedScope))
+                error = "This chat's project or workspace changed. Reopen the chat before continuing.";
+            else if (!allowStale && (live is null || saved != live))
+                error = "This chat's project or workspace changed. Refresh its binding before continuing.";
+            if (error is null) return lease;
+            lease.Dispose();
+            return null;
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
         }
     }
 

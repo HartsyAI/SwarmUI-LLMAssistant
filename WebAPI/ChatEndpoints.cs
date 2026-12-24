@@ -227,13 +227,20 @@ public static class ChatEndpoints
             {
                 (Workspace selected, string projectError) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
                 if (selected is null) return Fail(projectError);
-                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision);
+                JObject binding = new() { ["mode"] = mode, ["workspace"] = selected.Id, ["projectId"] = projectId, ["projectRevision"] = expectedProjectRevision };
+                string scopeToken = WorkspaceScope.Compute(session.User, binding);
+                if (scopeToken is null) return Fail("The project scope could not be bound.");
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision, scopeToken);
             }
         }
         else
         {
             if (expectedProjectRevision != 0) return Fail("Choose a code project for this revision.");
-            thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId);
+            lock (SettingsService.SettingsLock)
+            {
+                string scopeToken = mode == ThreadModes.Code ? WorkspaceScope.Compute(session.User, new JObject { ["mode"] = mode, ["workspace"] = workspaceId }) : null;
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId, scopeToken: scopeToken);
+            }
         }
         if (!rememberChat)
         {
@@ -806,7 +813,7 @@ public static class ChatEndpoints
             {
                 return RefuseUnsent("message is required.");
             }
-            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
             if (workspaceLease is null) return RefuseUnsent(scopeError);
             // Attached documents are named by id; what the message holds about them is built from the user's own stored files, never taken from the request.
             (JArray documents, string documentError) = ChatDocuments.Resolve(session.User, rawInput[ChatDocuments.Field], DocumentCaps.From(SettingsService.GetMergedSettings(session.User)));
@@ -884,7 +891,7 @@ public static class ChatEndpoints
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
             if (content is null) { return Refuse("content is required."); }
-            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
             if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }
@@ -930,7 +937,7 @@ public static class ChatEndpoints
             string messageId = rawInput["messageId"]?.ToString();
             if (string.IsNullOrEmpty(threadId)) { return Refuse("threadId is required."); }
             if (string.IsNullOrEmpty(messageId)) { return Refuse("messageId is required."); }
-            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true);
+            using IDisposable workspaceLease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out string scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
             if (workspaceLease is null) return Refuse(scopeError);
             JObject thread = ThreadStorageService.GetThread(session.User, threadId);
             if (thread is null) { return Refuse($"Chat '{threadId}' not found."); }

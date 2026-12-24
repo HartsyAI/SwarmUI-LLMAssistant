@@ -330,7 +330,7 @@
     function llmaBuildPayload(message, instructionId, options = {}) {
         const payload = { message, instructionId };
         if (LLMAState.activeThreadId) payload.threadId = LLMAState.activeThreadId;
-        if (LLMAState.activeThreadId && llmaCodeMode.isCode) payload.expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
+        if (LLMAState.activeThreadId && llmaCodeMode.isCode) { payload.expectedWorkspace = llmaCodeMode.workspaceId || 'user:default'; payload.expectedScope = llmaCodeMode.scopeToken; }
         if (LLMAState.currentModel) payload.model = LLMAState.currentModel;
 
         // Thread params

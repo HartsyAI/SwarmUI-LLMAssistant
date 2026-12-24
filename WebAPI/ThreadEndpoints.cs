@@ -37,6 +37,7 @@ public static class ThreadEndpoints
                 ["error"] = $"Chat '{threadId}' not found."
             };
         }
+        WorkspaceScope.ForClient(session.User, thread);
         JObject result = new() { ["success"] = true, ["thread"] = thread };
         // The summary that stands in for the start of the conversation on the branch now showing, so the client can mark where it ends.
         if (CompactionPlanner.FindActive(thread, ThreadStorageService.GetActivePath(thread)) is { } active)

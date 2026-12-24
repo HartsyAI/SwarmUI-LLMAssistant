@@ -185,7 +185,7 @@ public static class SessionManager
             {
                 thread["workspace"] = workspace;
             }
-            foreach (string field in new[] { "projectId", "projectRevision" })
+            foreach (string field in new[] { "projectId", "projectRevision", "scopeToken" })
             {
                 if (parent[field] is { Type: not JTokenType.Null } projectValue)
                 {

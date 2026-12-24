@@ -149,7 +149,7 @@ public static class ToolEndpoints
         string threadId = rawInput["threadId"]?.ToString();
         string scopeError = null;
         using IDisposable workspaceLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBegin(session.User, threadId,
-            rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out scopeError, requireCodeExpectation: true);
+            rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
         if (!string.IsNullOrEmpty(threadId) && workspaceLease is null)
         {
             return new JObject { ["success"] = false, ["error"] = scopeError };

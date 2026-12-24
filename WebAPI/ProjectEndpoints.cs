@@ -30,19 +30,25 @@ public static class ProjectEndpoints
     }
 
     /// <summary>Explicitly refreshes a project chat to an observed revision and selected authorized primary workspace.</summary>
-    public static Task<JObject> LLMAssistantRefreshThreadProject(Session session, string threadId, string projectId, long expectedProjectRevision, string workspaceId, string expectedWorkspace)
+    public static Task<JObject> LLMAssistantRefreshThreadProject(Session session, string threadId, string projectId, long expectedProjectRevision, string workspaceId, string expectedWorkspace, string expectedScope = null)
     {
         if (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Code projects are not available to this user." });
         if (string.IsNullOrEmpty(projectId) || string.IsNullOrEmpty(workspaceId) || expectedProjectRevision < 1)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Choose a project, current revision and workspace." });
-        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string leaseError);
+        using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out string leaseError, expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = leaseError });
         lock (SettingsService.SettingsLock)
         {
             (Workspace workspace, string error) = ProjectStore.ResolveMember(session.User, projectId, workspaceId, expectedProjectRevision);
             if (workspace is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
-            JObject thread = ThreadStorageService.RefreshProject(session.User, threadId, projectId, expectedProjectRevision, expectedWorkspace, workspace.Id);
+            JObject binding = ThreadStorageService.GetThread(session.User, threadId);
+            if (binding is null || binding.Value<string>("projectId") != projectId) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "Chat project changed." });
+            binding["workspace"] = workspace.Id;
+            binding["projectRevision"] = expectedProjectRevision;
+            string scopeToken = WorkspaceScope.Compute(session.User, binding);
+            if (scopeToken is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The project scope could not be bound." });
+            JObject thread = ThreadStorageService.RefreshProject(session.User, threadId, projectId, expectedProjectRevision, expectedWorkspace, workspace.Id, scopeToken);
             return Task.FromResult(thread is null
                 ? new JObject { ["success"] = false, ["error"] = "The chat or its project workspace changed. Refresh and try again." }
                 : new JObject { ["success"] = true, ["thread"] = thread });
