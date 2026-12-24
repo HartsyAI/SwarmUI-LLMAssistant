@@ -59,7 +59,7 @@ public static class WorkspaceScope
     /// <summary>Marks old code chats that need explicit approval of their current roots.</summary>
     public static JObject ForClient(User user, JObject thread)
     {
-        if (thread?.Value<string>("mode") == "code" && thread["scopeToken"] is null)
+        if (thread?.Value<string>("mode") == "code" && string.IsNullOrEmpty(thread.Value<string>("scopeToken")))
         {
             thread["scopeUpgradeRequired"] = true;
             if (user?.HasPermission(LLMAssistantAPI.PermCodeMode) != true) return thread;

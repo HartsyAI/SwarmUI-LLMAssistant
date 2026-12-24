@@ -49,13 +49,13 @@ public static class WorkspaceEndpoints
             requireCodeExpectation: false, allowStaleScope: true);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         JObject thread = ThreadStorageService.GetThread(session.User, threadId);
-        if (thread?.Value<string>("mode") != "code" || thread["scopeToken"] is not null)
+        if (thread?.Value<string>("mode") != "code" || !string.IsNullOrEmpty(thread.Value<string>("scopeToken")))
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is already bound or is not a Code chat." });
         string token = WorkspaceScope.Compute(session.User, thread);
         if (token is null || token != expectedCandidateScope) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The project or workspace changed. Reopen the chat and confirm again." });
         JObject bound = ThreadStorageService.Mutate(session.User, threadId, current =>
         {
-            if (current["scopeToken"] is not null) return false;
+            if (!string.IsNullOrEmpty(current.Value<string>("scopeToken"))) return false;
             current["scopeToken"] = token;
             return true;
         });
