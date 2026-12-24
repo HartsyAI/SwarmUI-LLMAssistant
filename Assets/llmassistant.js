@@ -215,7 +215,8 @@ async function llmaLoadModels(opts = {}) {
         const models = Array.isArray(result?.models) ? result.models : [];
         LLMAState.availableModels = models;
         LLMAState.loadErrors.models = null;
-        // A running backend can have no models. Keep an empty result distinct from an API failure.
+        // Empty model list with no API error = no backends running. Distinguish from a load failure
+        // so the welcome banner can show the right copy (and link to Server > Backends).
         LLMAState.noBackendsRunning = models.length === 0;
         // Some backends may have timed out / errored while others returned models — surface a
         // non-blocking notice rather than silently dropping them from the list.
