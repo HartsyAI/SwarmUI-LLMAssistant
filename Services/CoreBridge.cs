@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.IO;
+using Hartsy.Extensions.LLMAssistant.Backends;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
@@ -13,14 +15,8 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// permissions, tabs, assets, user generic data, backend and parameter registration).</para></summary>
 public static class CoreBridge
 {
-    /// <summary>Model types registered through <see cref="RegisterModelType"/>, by type name, with their model-root subfolder.</summary>
-    private static readonly Dictionary<string, string> ModelTypes = [];
-
-    /// <summary>Guards <see cref="ModelTypes"/> and the event subscription.</summary>
-    private static readonly object ModelTypeLock = new();
-
-    /// <summary>Whether <see cref="OnModelPathsChanged"/> is subscribed to core's event.</summary>
-    private static bool Subscribed = false;
+    /// <summary>Only update the model set owned by this extension.</summary>
+    private static T2IModelHandler LocalModels;
 
     /// <summary>Lets users store a per-user API key of this type.
     /// <para>Core's key registry (<c>UserUpstreamApiKeys.Register</c>, a documented hook) draws the User tab field, but the route that
@@ -38,79 +34,97 @@ public static class CoreBridge
         T2IParamInput.LateSpecialParameterHandlers.Insert(0, handler);
     }
 
-    /// <summary>Registers a model type (a folder of model files under each model root) in core's model registry, and re-registers it
-    /// whenever core rebuilds its model sets.
-    /// <para>Core has no model-type registration call. Its set is a public dictionary that core clears on any model-path settings
-    /// save, so the type has to be put back after each change.</para></summary>
-    /// <param name="modelType">The type name shown to core, for example <c>LLM</c>.</param>
-    /// <param name="subfolder">The folder under each model root that holds these models, for example <c>llm</c>.</param>
-    public static void RegisterModelType(string modelType, string subfolder)
+    /// <summary>Share discovery with the host browser. Running the host's recursive metadata scan as well
+    /// would block startup and follow junction cycles before the picker could display its first page.</summary>
+    public static void RegisterLocalModels()
     {
-        lock (ModelTypeLock)
-        {
-            ModelTypes[modelType] = subfolder;
-            if (!Subscribed)
-            {
-                Program.ModelPathsChangedEvent += OnModelPathsChanged;
-                Subscribed = true;
-            }
-        }
-        EnsureModelType(modelType, subfolder);
+        HartsyLocalLLMProvider.Catalog.Published += PublishModels;
+        Program.ModelPathsChangedEvent += RegisterModelSet;
+        Program.ModelRefreshEvent += RefreshModels;
+        RegisterModelSet();
     }
 
-    /// <summary>Undoes the event subscription. The registered model sets stay, as core owns them.</summary>
     public static void Shutdown()
     {
-        lock (ModelTypeLock)
-        {
-            if (Subscribed)
-            {
-                Program.ModelPathsChangedEvent -= OnModelPathsChanged;
-                Subscribed = false;
-            }
-        }
+        Program.ModelPathsChangedEvent -= RegisterModelSet;
+        Program.ModelRefreshEvent -= RefreshModels;
+        HartsyLocalLLMProvider.Catalog.Published -= PublishModels;
+        LocalModels = null;
     }
 
-    /// <summary>Puts every registered type back after core cleared its sets. The event fires after core's own refresh pass, so each
-    /// re-registered set has to refresh itself.</summary>
-    private static void OnModelPathsChanged()
-    {
-        KeyValuePair<string, string>[] types;
-        lock (ModelTypeLock)
-        {
-            types = [.. ModelTypes];
-        }
-        foreach (KeyValuePair<string, string> type in types)
-        {
-            EnsureModelType(type.Key, type.Value);
-            if (Program.T2IModelSets.TryGetValue(type.Key, out T2IModelHandler handler))
-            {
-                handler.Refresh();
-            }
-        }
-    }
+    private static void RefreshModels() => HartsyLocalLLMProvider.Catalog.Open(ModelFolders("llm"), refresh: true);
 
-    /// <summary>Creates the model set for a type if core does not currently have one.</summary>
-    private static void EnsureModelType(string modelType, string subfolder)
+    /// <summary>Mirror file names up to Swarm's browser limit. The paged picker searches the full index.</summary>
+    private static void PublishModels(string[] roots, LocalModelCatalog.Index index)
     {
-        if (Program.T2IModelSets.ContainsKey(modelType))
+        T2IModelHandler handler = LocalModels;
+        if (handler is null || !roots.SequenceEqual(ModelFolders("llm")))
         {
             return;
         }
-        T2IModelHandler handler = new() { ModelType = modelType };
-        List<string> paths = [];
-        foreach (string root in Program.ServerSettings.Paths.ActualModelRoots)
+        ConcurrentDictionary<string, T2IModel> models = new();
+        int limit = Program.ServerSettings.Performance.ModelListSanityCap;
+        foreach (LocalModelDiscovery.Entry entry in index.Page("", 0, Math.Max(0, limit)).Rows)
         {
-            string path = Path.Combine(root, subfolder);
-            Directory.CreateDirectory(path);
-            paths.Add(path);
+            if (entry.Checkpoint is not null)
+            {
+                continue;
+            }
+            string root = roots.First(r => entry.FullPath.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+            string name = Path.GetRelativePath(root, entry.FullPath).Replace(Path.DirectorySeparatorChar, '/');
+            if (models.TryGetValue(name, out T2IModel existing))
+            {
+                existing.OtherPaths.Add(entry.FullPath);
+                continue;
+            }
+            models[name] = new T2IModel(handler, root, entry.FullPath, name)
+            {
+                Title = entry.Id,
+                Description = "",
+                PreviewImage = "imgs/model_placeholder.jpg"
+            };
+        }
+        lock (handler.ModificationLock)
+        {
+            handler.Models = models;
+        }
+    }
+
+    /// <summary>Use the same trimmed model roots as SwarmUI's built-in model sets, including spaces after separators.</summary>
+    internal static string[] ModelFolders(string subfolder) => Program.ServerSettings.Paths.ModelRoot
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(root => Path.GetFullPath(Path.Combine(root, subfolder))).ToArray();
+
+    /// <summary>Core rebuilds its model sets when paths change. Preserve download and folder deletion
+    /// safeguards, but replace this handler's automatic refresh subscription with our shared scan.</summary>
+    private static void RegisterModelSet()
+    {
+        if (Program.T2IModelSets.ContainsKey("LLM"))
+        {
+            return;
+        }
+        T2IModelHandler handler = new() { ModelType = "LLM" };
+        Program.ModelRefreshEvent -= handler.Refresh;
+        List<string> paths = [];
+        foreach (string path in ModelFolders("llm"))
+        {
+            try
+            {
+                Directory.CreateDirectory(path);
+                paths.Add(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logs.Warning($"[LLMAssistant] Cannot open model folder '{path}': {ex.Message}");
+            }
         }
         if (paths.Count > 0)
         {
             handler.FolderPaths = [.. paths];
             handler.DownloadFolderPath = paths[0];
         }
-        Program.T2IModelSets[modelType] = handler;
-        Logs.Info($"[LLMAssistant] Registered {modelType} model type with {paths.Count} folder(s).");
+        Program.T2IModelSets["LLM"] = LocalModels = handler;
+        RefreshModels();
+        Logs.Info($"[LLMAssistant] Registered LLM model type with {paths.Count} folder(s).");
     }
 }

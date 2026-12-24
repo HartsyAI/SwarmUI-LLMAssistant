@@ -1,4 +1,6 @@
+using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using HartsyInference.Engine.Requests;
@@ -465,7 +467,7 @@ public sealed class LlmAddendumTests
 [Collection("LLMProviderRegistry")]
 public sealed class EffectiveModelTests
 {
-    private sealed class Provider(string id, string defaultModel, params string[] models) : ILLMProvider
+    private class Provider(string id, string defaultModel, params string[] models) : ILLMProvider
     {
         public string Id => id;
         public string DisplayName => id;
@@ -478,7 +480,78 @@ public sealed class EffectiveModelTests
         public IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private static async Task<string> WithProviders(ILLMProvider[] providers, string model)
+    private sealed class ScanningProvider() : Provider("scanning", null), IIndexedModelProvider
+    {
+        public volatile bool Published;
+        public bool Scanning = true;
+        public bool IsDiscovering => Scanning;
+        public int BackendId => 42;
+        public (int Count, bool Found) Summary(string id) => (Published ? 1 : 0, Published && id == "late.gguf");
+        public LLMModelInfo Find(string id, bool details) => Published && id == "late.gguf" ? new() { Id = id, BackendId = BackendId } : null;
+    }
+
+    [Fact]
+    public async Task PendingLocalOwnershipDoesNotOverrideAnAdvertisedRemoteModel()
+    {
+        ScanningProvider local = new();
+        Provider remote = new("routing-remote", null, "remote");
+        await WithRegistry([remote, local], async () =>
+        {
+            Assert.Same(local, await LLMModelLookup.GetOwningProviderAsync("late.gguf"));
+            Assert.Same(local, await LLMDispatcher.GetProvider(new() { Model = "late.gguf", BackendId = local.BackendId }));
+            Assert.Same(remote, await LLMDispatcher.GetProvider(new() { Model = "remote" }));
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("other", 8));
+            local.Scanning = false;
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("missing.gguf"));
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task AvailabilityWaitsOnlyForMissingNamesAndCanBeCancelled()
+    {
+        ScanningProvider local = new();
+        Provider remote = new("available-remote", null, "remote");
+        await WithRegistry([local, remote], async () =>
+        {
+            Task<LLMModelInfo> pending = LLMModelLookup.GetAvailableModelAsync("late.gguf", null);
+            Assert.False(pending.IsCompleted);
+            Assert.Same(remote, await LLMModelLookup.GetOwningProviderAsync("remote").WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal("remote", (await LLMModelLookup.GetAvailableModelAsync("remote", null).WaitAsync(TimeSpan.FromSeconds(2))).Id);
+            using CancellationTokenSource stop = new();
+            Task<LLMModelInfo> cancelled = LLMModelLookup.GetAvailableModelAsync("other.gguf", null, stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+            local.Published = true;
+            Assert.Equal("late.gguf", (await pending.WaitAsync(TimeSpan.FromSeconds(2))).Id);
+            return true;
+        });
+    }
+
+    private sealed class StalledLocal : HartsyLocalLLMProvider
+    {
+        public override async Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
+        }
+    }
+
+    [Fact]
+    public async Task UnpagedRequestReturnsRemoteModelsWhenLocalDiscoveryStalls()
+    {
+        StalledLocal local = new();
+        Provider remote = new("remote-listing", null, "remote-model");
+        JObject result = await WithRegistry([local, remote], () =>
+            ModelEndpoints.LLMAssistantGetModels(null).WaitAsync(TimeSpan.FromSeconds(15)));
+        Assert.Equal("remote-model", Assert.Single((JArray)result["models"])["id"].ToString());
+        Assert.Contains(local.DisplayName, Assert.Single((JArray)result["warnings"]).ToString());
+    }
+
+    private static Task<string> WithProviders(ILLMProvider[] providers, string model)
+        => WithRegistry(providers, () => LLMModelLookup.ResolveEffectiveModelIdAsync(model));
+
+    private static async Task<T> WithRegistry<T>(ILLMProvider[] providers, Func<Task<T>> run)
     {
         List<ILLMProvider> before = [.. LLMProviderRegistry.All];
         foreach (ILLMProvider p in before)
@@ -491,7 +564,7 @@ public sealed class EffectiveModelTests
         }
         try
         {
-            return await LLMModelLookup.ResolveEffectiveModelIdAsync(model);
+            return await run();
         }
         finally
         {

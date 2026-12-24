@@ -1,0 +1,82 @@
+import { test, expect, reopen } from './fixtures';
+
+// Generate only requested rows of a million-entry library, with the real remote fixture alongside it.
+test('local model search keeps the picker bounded and restores off-page selections', async ({ llm }) => {
+    let row = (i: number) => ({ id: 'local-' + i + '.gguf', name: 'local-' + i, provider: 'hartsy-local', backend_id: 42 });
+    let offsets: number[] = [];
+    let scanning = false;
+    await llm.route('**/API/LLMAssistantGetModels', async route => {
+        let args = route.request().postDataJSON();
+        let offset = args.localOffset || 0;
+        let models = args.search ? [row(999999)] : Array.from({ length: args.localLimit }, (_, i) => row(offset + i));
+        if (!args.localOnly) {
+            let response = await route.fetch();
+            models.push(...(await response.json()).models);
+        }
+        for (let id of [args.selected, args.compare]) {
+            if (!scanning && id?.startsWith('local-') && !models.some(m => m.id == id)) {
+                models.push(row(parseInt(id.slice(6))));
+            }
+        }
+        // First-page names only gain capabilities when explicitly requested as lane selections.
+        for (let model of models) {
+            if (model.id == args.selected || model.id == args.compare) {
+                Object.assign(model, { metadata: { video: 'true' } });
+            }
+        }
+        if (args.localOnly && !args.search) {
+            offsets.push(offset);
+        }
+        await route.fulfill({ json: { success: true, models, warnings: [], scanning, nextLocalOffset: args.search || offset >= 999900 ? -1 : offset + args.localLimit } });
+    });
+    await reopen(llm);
+    let picker = llm.locator('#llma-model-select');
+    await expect(picker.locator('option')).toHaveCount(102);
+    await llm.locator('#llma-model-select-wrap .select2-selection').first().click();
+    let results = llm.locator('.llma-select2-dropdown .select2-results__options').first();
+    await expect(results).toContainText('mock-model');
+    await results.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(results).toContainText('local-150');
+    expect(offsets.slice(0, 2)).toEqual([0, 100]);
+    await llm.locator('.llma-select2-dropdown .select2-search__field').fill('999999');
+    await results.getByText('local-999999', { exact: true }).click();
+    await expect(picker).toHaveValue('local-999999.gguf');
+    let b = llm.locator('#llma-model-select-b');
+    let restore = (first: number) => llm.evaluate(first => {
+        let state = (0, eval)('LLMAState');
+        state.messages = [{ id: 'question', role: 'user' }];
+        state.allNodes = [0, 1].map(lane => ({
+            role: 'assistant', groupId: 'question', lane, meta: { model: 'local-' + (first + lane) + '.gguf' }
+        }));
+        (window as any).llmaRestoreCompareFromThread();
+    }, first);
+    // Both names are already visible. Their capabilities still need to be fetched.
+    await restore(20);
+    await expect(picker).toHaveValue('local-20.gguf');
+    await expect(b).toHaveValue('local-21.gguf');
+    await expect.poll(() => llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        return [state.currentModel, state.compareModelB].map(id => (window as any).llmaIsVideoModel(
+            state.availableModels.find((m: {id: string}) => m.id == id)));
+    })).toEqual([true, true]);
+    // Now reopen a pair absent from both the first page and the session picks.
+    await restore(800000);
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
+    await expect(picker.locator('option:checked')).toBeEnabled();
+    await expect(b.locator('option:checked')).toBeEnabled();
+    // Both ids must survive a partial scan and return as usable selections when it finishes.
+    scanning = true;
+    await llm.locator('#llma-model-refresh').click();
+    await expect(llm.locator('#llma-model-refresh')).not.toHaveClass(/spinning/);
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
+    await expect(picker.locator('option:checked')).toBeDisabled();
+    await expect(b.locator('option:checked')).toBeDisabled();
+    scanning = false;
+    await expect(picker.locator('option:checked')).toBeEnabled();
+    await expect(b.locator('option:checked')).toBeEnabled();
+    await expect(picker).toHaveValue('local-800000.gguf');
+    await expect(b).toHaveValue('local-800001.gguf');
+    await expect(picker.locator('option')).toHaveCount(104);
+});

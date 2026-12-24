@@ -50,31 +50,34 @@ public static class LLMModelLookup
         return models;
     }
 
-    /// <summary>Every provider and every model they offer to <paramref name="session"/>'s user. With <paramref name="refresh"/> each provider is asked for its models again (bounded by the usual
-    /// timeout) instead of using the cached roster; the cache itself is left as it is, because it is shared and one user's check must not make everyone's next request wait on a slow endpoint.
-    /// For the readiness check, which must say what is there without waiting on a dead endpoint for long.</summary>
-    public static async Task<(int Providers, List<LLMModelInfo> Models)> ListAllAsync(Session session, bool refresh)
+    /// <summary>Readiness needs only the total and whether a preference exists. Never materialize the local library here.</summary>
+    public static async Task<(int Providers, int Count, bool PreferredFound)> SummaryAsync(Session session, bool refresh, string preferred)
     {
-        List<LLMModelInfo> all = [];
-        List<ILLMProvider> providers = [.. LLMProviderRegistry.All];
+        int count = 0;
+        bool found = string.IsNullOrWhiteSpace(preferred);
+        IReadOnlyCollection<ILLMProvider> providers = LLMProviderRegistry.All;
         foreach (ILLMProvider provider in providers)
         {
-            if (!refresh)
+            if (provider is IIndexedModelProvider indexed)
             {
-                all.AddRange(await GetModelsCached(provider, session));
+                (int total, bool match) = indexed.Summary(preferred);
+                count += total;
+                found |= match;
                 continue;
             }
             using CancellationTokenSource cts = new(ListTimeout);
             try
             {
-                all.AddRange(await (provider.ModelsVaryByUser && session?.User is not null ? provider.ListModelsFor(session, cts.Token) : provider.ListModels(cts.Token)) ?? []);
+                List<LLMModelInfo> models = refresh ? await provider.ListModelsFor(session, cts.Token) : await GetModelsCached(provider, session);
+                count += models.Count;
+                found |= models.Any(m => string.Equals(m.Id, preferred, StringComparison.OrdinalIgnoreCase));
             }
             catch
             {
-                // A provider that does not answer offers nothing this time, which is what the check is there to show.
+                // A remote provider that does not answer offers nothing this time.
             }
         }
-        return (providers.Count, all);
+        return (providers.Count, count, found);
     }
 
     /// <summary>The first model any registered provider advertises, or null when none does. For callers
@@ -86,6 +89,14 @@ public static class LLMModelLookup
     {
         foreach (ILLMProvider provider in LLMProviderRegistry.All)
         {
+            if (provider is IIndexedModelProvider indexed)
+            {
+                if (indexed.Find(null, true) is { } first)
+                {
+                    return first;
+                }
+                continue;
+            }
             List<LLMModelInfo> models = await GetModelsCached(provider, session);
             if (models.Count > 0)
             {
@@ -120,7 +131,7 @@ public static class LLMModelLookup
     {
         foreach (string choice in new[] { preferred, picked })
         {
-            if (!string.IsNullOrWhiteSpace(choice) && await GetByIdAsync(choice.Trim(), session) is LLMModelInfo offered)
+            if (!string.IsNullOrWhiteSpace(choice) && await GetAvailableModelAsync(choice.Trim(), session) is LLMModelInfo offered)
             {
                 return offered.Id;
             }
@@ -136,25 +147,62 @@ public static class LLMModelLookup
 
     /// <summary>Returns the <see cref="LLMModelInfo"/> for the given model id, or null if no registered
     /// provider advertises it to <paramref name="session"/>'s user (null: the server's own view). Tolerates a null/empty id (returns null).</summary>
-    public static async Task<LLMModelInfo> GetByIdAsync(string modelId, Session session = null)
+    public static Task<LLMModelInfo> GetByIdAsync(string modelId, Session session = null)
+        => FindModelAsync(modelId, session, details: true, CancellationToken.None);
+
+    /// <summary>Before skipping a scheduled run, child session or saved preference, allow an active scan
+    /// to reach that name. Check every advertised provider first and never probe local file metadata here.</summary>
+    internal static Task<LLMModelInfo> GetAvailableModelAsync(string modelId, Session session, CancellationToken ct = default)
+        => FindModelAsync(modelId, session, details: false, ct);
+
+    private static async Task<LLMModelInfo> FindModelAsync(string modelId, Session session, bool details, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(modelId))
         {
             return null;
         }
-        foreach (ILLMProvider provider in LLMProviderRegistry.All)
+        IReadOnlyCollection<ILLMProvider> providers = LLMProviderRegistry.All;
+        foreach (ILLMProvider provider in providers)
         {
-            List<LLMModelInfo> models = await GetModelsCached(provider, session);
-            LLMModelInfo match = models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+            ct.ThrowIfCancellationRequested();
+            LLMModelInfo match = provider is IIndexedModelProvider indexed
+                ? indexed.Find(modelId, details)
+                : (await GetModelsCached(provider, session).WaitAsync(ct)).FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
             if (match is not null)
             {
                 return match;
             }
         }
-        return null;
+        if (details)
+        {
+            return null;
+        }
+        // The local index grows incrementally. Return as soon as the requested name is visible,
+        // even if an unrelated folder stalls. Stopping a waiter never cancels the shared scan.
+        IIndexedModelProvider[] local = [.. providers.OfType<IIndexedModelProvider>()];
+        long deadline = Environment.TickCount64 + (long)ListTimeout.TotalMilliseconds;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool scanning = false;
+            foreach (IIndexedModelProvider provider in local)
+            {
+                // Check the worker first so a final publication cannot race the last lookup.
+                scanning |= provider.IsDiscovering;
+                if (provider.Find(modelId, false) is { } found)
+                {
+                    return found;
+                }
+            }
+            if (!scanning || Environment.TickCount64 >= deadline)
+            {
+                return null;
+            }
+            await Task.Delay(100, ct);
+        }
     }
 
-    /// <summary>Returns the provider that advertises the given model id, or null. Cached, so this is safe
+    /// <summary>Returns an advertised owner, a pending local backend during discovery, or null. Cached, so this is safe
     /// to call on every generation request without re-hitting remote endpoints.</summary>
     public static async Task<ILLMProvider> GetOwningProviderAsync(string modelId) => await GetOwningProviderAsync(modelId, -1);
 
@@ -169,25 +217,45 @@ public static class LLMModelLookup
         {
             return null;
         }
-        ILLMProvider anyOwner = null;
+        ILLMProvider anyOwner = null, pendingLocal = null;
         foreach (ILLMProvider provider in LLMProviderRegistry.All)
         {
-            List<LLMModelInfo> models = await GetModelsCached(provider, session);
-            bool ownsModel = false;
-            foreach (LLMModelInfo m in models)
+            LLMModelInfo match;
+            if (provider is IIndexedModelProvider indexed)
             {
-                if (!string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase))
+                // A partial index cannot rule out local ownership. Keep the cancellable wait in
+                // generation, and never send a pending local request to an arbitrary remote backend.
+                bool scanning = indexed.IsDiscovering;
+                match = indexed.Find(modelId, false);
+                if (match is null && scanning)
                 {
-                    continue;
-                }
-                ownsModel = true;
-                if (backendId >= 0 && m.BackendId == backendId)
-                {
-                    return provider;
+                    if (backendId >= 0 && indexed.BackendId == backendId)
+                    {
+                        return provider;
+                    }
+                    if (backendId < 0)
+                    {
+                        pendingLocal ??= provider;
+                    }
                 }
             }
-            anyOwner ??= ownsModel ? provider : null;
+            else
+            {
+                List<LLMModelInfo> models = await GetModelsCached(provider, session);
+                bool Matches(LLMModelInfo m) => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase);
+                match = models.FirstOrDefault(m => Matches(m) && (backendId < 0 || m.BackendId == backendId))
+                    ?? models.FirstOrDefault(Matches);
+            }
+            if (match is null)
+            {
+                continue;
+            }
+            if (backendId < 0 || match.BackendId == backendId)
+            {
+                return provider;
+            }
+            anyOwner ??= provider;
         }
-        return anyOwner;
+        return anyOwner ?? pendingLocal;
     }
 }

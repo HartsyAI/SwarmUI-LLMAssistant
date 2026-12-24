@@ -152,6 +152,13 @@ function seedData(runDir, multiUser = false) {
     for (let dir of [dataDir, outputDir, path.join(modelsDir, 'llm'), path.join(modelsDir, 'Stable-Diffusion'), path.join(modelsDir, 'Lora')]) {
         fs.mkdirSync(dir, { recursive: true });
     }
+    // Header-only files distinguish the shared LLM catalog from a second unfiltered host scan.
+    let gguf = Buffer.alloc(24);
+    gguf.write('GGUF');
+    gguf.writeUInt32LE(3, 4);
+    for (let name of ['e2e-chat.gguf', 'mmproj-e2e.gguf']) {
+        fs.writeFileSync(path.join(modelsDir, 'llm', name), gguf);
+    }
     // Three image models with no weights: one whose keys make core classify it as Ideogram 4, and one core cannot place (for the prompt styles specs).
     writeHeaderOnlySafetensors(path.join(modelsDir, 'Stable-Diffusion', 'e2e-ideogram-4.safetensors'),
         ['embed_image_indicator.weight', 'llm_cond_proj.weight', 't_embedding.mlp_in.weight', 'layers.0.attention.qkv.weight']);

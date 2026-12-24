@@ -70,6 +70,18 @@ public interface ILLMProvider
         => LLMChunkStream.FromFrames((frame, token) => GenerateLive(input, "0", frame, token), ct);
 }
 
+/// <summary>Optional fast path for a shared local library. Counts and ownership checks need no model metadata.</summary>
+internal interface IIndexedModelProvider
+{
+    (int Count, bool Found) Summary(string id);
+    /// <summary>True while the published snapshot may still gain names.</summary>
+    bool IsDiscovering { get; }
+    /// <summary>Identifies a selected device even before its model is indexed.</summary>
+    int BackendId { get; }
+    /// <summary>Search the published snapshot only. Routing must never wait for the directory walk.</summary>
+    LLMModelInfo Find(string id, bool details);
+}
+
 /// <summary>In-memory registry of the LLM providers supplied by the removable backend pack.
 /// <para>Empty until the pack calls <see cref="Register"/> from extension init. With an empty
 /// registry the dispatcher simply reports "no LLM backend running", exactly as before.</para></summary>

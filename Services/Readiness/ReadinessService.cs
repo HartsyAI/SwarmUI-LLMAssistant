@@ -56,11 +56,8 @@ public static class ReadinessService
 
         await Safe(i, "backends", "LLM backends", async () =>
         {
-            (int providers, List<LLMModelInfo> models) = await LLMModelLookup.ListAllAsync(session, deep);
-            i.Providers = providers;
-            i.Models = models.Count;
             i.PreferredModel = settings["preferredModel"]?.ToString() ?? "";
-            i.PreferredModelFound = string.IsNullOrWhiteSpace(i.PreferredModel) || models.Any(m => string.Equals(m.Id, i.PreferredModel, StringComparison.OrdinalIgnoreCase));
+            (i.Providers, i.Models, i.PreferredModelFound) = await LLMModelLookup.SummaryAsync(session, deep, i.PreferredModel);
         });
         await Safe(i, "tools", "Tools", () =>
         {

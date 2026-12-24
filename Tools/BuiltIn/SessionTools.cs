@@ -75,7 +75,7 @@ public sealed class SessionStartTool : SessionToolBase
             return Failed($"The prompt is too long ({prompt.Length} characters; at most {SessionLimits.MaxPromptChars}).");
         }
         string model = Text(ctx, "model") ?? ctx.ModelId;
-        if (string.IsNullOrEmpty(model) || await LLMModelLookup.GetByIdAsync(model, ctx.Session) is null)
+        if (string.IsNullOrEmpty(model) || await LLMModelLookup.GetAvailableModelAsync(model, ctx.Session, ctx.Ct) is null)
         {
             return Failed($"There is no model '{model}'. Leave model out to use this chat's own.");
         }

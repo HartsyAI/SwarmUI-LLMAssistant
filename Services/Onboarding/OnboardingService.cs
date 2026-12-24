@@ -33,10 +33,7 @@ public static class OnboardingService
         ReadinessInputs setup = await ReadinessService.GatherAsync(session, false, ct);
         if (refresh)
         {
-            (int providers, List<LLMModelInfo> models) = await LLMModelLookup.ListAllAsync(session, true);
-            setup.Providers = providers;
-            setup.Models = models.Count;
-            setup.PreferredModelFound = string.IsNullOrWhiteSpace(setup.PreferredModel) || models.Any(m => string.Equals(m.Id, setup.PreferredModel, StringComparison.OrdinalIgnoreCase));
+            (setup.Providers, setup.Models, setup.PreferredModelFound) = await LLMModelLookup.SummaryAsync(session, true, setup.PreferredModel);
         }
         bool canView = user.HasPermission(Permissions.ViewServerTab) && user.HasPermission(Permissions.ViewBackendsList);
         bool canAdd = canView && user.HasPermission(Permissions.AddRemoveBackends);

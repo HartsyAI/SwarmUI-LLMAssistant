@@ -16,20 +16,24 @@ test('a per-user API key of the extension\'s types can be saved, and an unknown 
 });
 
 test('the LLM model type is registered, and survives core rebuilding its model sets', async ({ llm }) => {
-    let before = await api(llm, 'ListModels', { path: '', depth: 1, subtype: 'LLM' });
-    expect(before.error, JSON.stringify(before)).toBeUndefined();
+    // The browser receives the same filtered names even with only a remote backend enabled.
+    let listed = async () => {
+        let result = await api(llm, 'ListModels', { path: '', depth: 1, subtype: 'LLM' });
+        expect(result.error, JSON.stringify(result)).toBeUndefined();
+        return result.files.map((file: { name: string }) => file.name);
+    };
+    await expect.poll(listed).toEqual(['e2e-chat.gguf']);
     // Changing a model path makes core clear and rebuild every model set, then fire ModelPathsChangedEvent.
-    let changed = await api(llm, 'ChangeServerSettings', { settings: { paths: { sdlorafolder: 'LoraE2E' } } });
+    let changed = await api(llm, 'ChangeServerSettings', { settings: { 'paths.sdlorafolder': 'LoraE2E' } });
     expect(changed.error, JSON.stringify(changed)).toBeUndefined();
     try {
-        let after = await api(llm, 'ListModels', { path: '', depth: 1, subtype: 'LLM' });
-        expect(after.error, JSON.stringify(after)).toBeUndefined();
+        await expect.poll(listed).toEqual(['e2e-chat.gguf']);
         // The tab still lists the LLM backend's models too.
         let models = await api(llm, 'LLMAssistantGetModels');
         expect(models.success).toBe(true);
     }
     finally {
-        await api(llm, 'ChangeServerSettings', { settings: { paths: { sdlorafolder: 'Lora' } } });
+        await api(llm, 'ChangeServerSettings', { settings: { 'paths.sdlorafolder': 'Lora' } });
     }
 });
 

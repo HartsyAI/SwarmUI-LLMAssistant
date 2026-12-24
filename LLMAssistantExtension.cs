@@ -82,6 +82,7 @@ public class LLMAssistantExtension : Extension
         ScriptFiles.Add("Assets/chat/chat-attachments.js");
         ScriptFiles.Add("Assets/chat/chat-composer.js");
         ScriptFiles.Add("Assets/chat/chat-pipeline.js");
+        ScriptFiles.Add("Assets/model-pages.js");
         ScriptFiles.Add("Assets/chat/chat-compare.js");
         // Sessions the assistant started: nested rows in the chat list, the banner on an open session, the cards in the chat that started them.
         ScriptFiles.Add("Assets/sessions.js");
@@ -152,10 +153,11 @@ public class LLMAssistantExtension : Extension
         Logs.Info($"[LLMAssistant] Registered {count} vendored library asset(s).");
     }
 
+    // Register after the host finishes its synchronous startup scan.
+    public override void OnPreLaunch() => CoreBridge.RegisterLocalModels();
+
     public override void OnInit()
     {
-        // Core has no model-type registration call and clears its sets on any model-path save; CoreBridge keeps the type registered.
-        CoreBridge.RegisterModelType("LLM", "llm");
         // Removable backend pack: supplies the actual LLM providers behind ILLMProvider.
         // Delete this line + the Backends/ folder to fall back to a native Swarm LLM API.
         Backends.LLMBackendPack.Register();
@@ -251,6 +253,7 @@ public class LLMAssistantExtension : Extension
     {
         T2IEngine.PostBatchEvent -= Services.Schedules.TaskEvents.AfterBatch;
         McpServerManager.Instance.DisposeAll();
+        Backends.HartsyLocalLLMProvider.Catalog.Stop();
         CoreBridge.Shutdown();
     }
 }
