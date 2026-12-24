@@ -1,0 +1,82 @@
+using System.IO;
+using System.Runtime.CompilerServices;
+using Hartsy.Extensions.LLMAssistant.Services;
+using LiteDB;
+using Newtonsoft.Json.Linq;
+using SwarmUI.Accounts;
+using SwarmUI.Core;
+using Xunit;
+
+namespace Hartsy.Extensions.LLMAssistant.Tests;
+
+[Collection("Schedule store isolation")]
+public class ProjectMemberInstructionTests
+{
+    [Fact]
+    public void EachAuthorizedMemberHasLabeledGuidanceAndTheWholeBlockIsBounded()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = "instructions-" + Guid.NewGuid().ToString("N") };
+        user.SessionHandlerSource = handler;
+        user.MayCreateSessions = true;
+        user.CalculatedRole = new Role("instructions");
+        user.CalculatedRole.Data.PermissionFlags.Add("*");
+        handler.GenericSharedUser = user;
+        SessionHandler previousSessions = Program.Sessions;
+        string previousPath = Program.ServerSettings.Paths.OutputPath;
+        bool previousAppend = Program.ServerSettings.Paths.AppendUserNameToOutputPath, noPersist = Program.NoPersist;
+        string temp = Path.Combine(Path.GetTempPath(), "llma-member-instructions-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Program.Sessions = handler;
+            Program.NoPersist = false;
+            Program.ServerSettings.Paths.OutputPath = temp;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
+            JArray members = [];
+            for (int i = 0; i < 16; i++)
+            {
+                string name = $"member{i:D2}", id = WorkspaceService.Create(user, name, out _);
+                Workspace workspace = WorkspaceService.Resolve(user, id);
+                string file = i == 1 ? "CLAUDE.md" : "AGENTS.md";
+                File.WriteAllText(Path.Combine(workspace.Root, file), $"MEMBER-{i:D2}-RULE\n" + new string('x', 5_000));
+                members.Add(new JObject { ["alias"] = name, ["workspaceId"] = id });
+            }
+            (JObject project, string error) = ProjectStore.Change(user, new JObject { ["action"] = "create", ["name"] = "Large project", ["members"] = members });
+            Assert.Null(error);
+            JObject thread = new() { ["mode"] = "code", ["workspace"] = "user:member00", ["projectId"] = project["id"], ["projectRevision"] = project["revision"] };
+            thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
+            JObject[] tools = [new JObject { ["handlerId"] = ToolConstants.CodeRead }];
+            string result = ProjectInstructionsService.Append("BASE", user, thread, tools);
+            Assert.True(result.Length <= "BASE\n\n".Length + ProjectInstructionsService.MaxProjectChars);
+            Assert.Contains("apply only to the workspace ID", result);
+            for (int i = 0; i < 16; i++)
+            {
+                Assert.Contains($"workspaceId: user:member{i:D2}", result);
+                Assert.Contains($"MEMBER-{i:D2}-RULE", result);
+            }
+            Assert.Contains("CLAUDE.md", result);
+            Assert.Contains("rest of this workspace's instructions was left out", result);
+            string compact = ProjectInstructionsService.Append("BASE", user, thread, tools, window: 8192);
+            Assert.True(compact.Length <= "BASE\n\n".Length + ProjectInstructionsService.MaxCompactProjectChars);
+            for (int i = 0; i < 16; i++) Assert.Contains($"workspaceId: user:member{i:D2}", compact);
+            thread["scopeToken"] = "stale";
+            Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, thread, tools));
+            thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
+            Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, thread, []));
+            thread["projectRevision"] = 999;
+            Assert.Equal("BASE", ProjectInstructionsService.Append("BASE", user, thread, tools));
+        }
+        finally
+        {
+            Program.Sessions = previousSessions;
+            Program.NoPersist = noPersist;
+            Program.ServerSettings.Paths.OutputPath = previousPath;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = previousAppend;
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+}

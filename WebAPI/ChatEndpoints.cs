@@ -1357,7 +1357,7 @@ public static class ChatEndpoints
                 bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
                 systemPrompt += TurnSetupService.RoleplayGuidance(thread, roleplay);
                 systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
-                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools);
+                systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread));
                 systemPrompt = WorkingMemoryService.Append(systemPrompt, session.User, thread);
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));

@@ -19,6 +19,15 @@ public static class ProjectInstructionsService
     /// <summary>The most characters taken from the file.</summary>
     public const int MaxChars = 16_000;
 
+    /// <summary>Maximum additional prompt characters across every workspace in a project.</summary>
+    public const int MaxProjectChars = 16_000;
+
+    /// <summary>Maximum project guidance for a compact model context.</summary>
+    public const int MaxCompactProjectChars = 6_000;
+
+    /// <summary>Maximum instruction characters taken from one project workspace, before the shared project cap.</summary>
+    public const int MaxProjectMemberChars = 3_000;
+
     /// <summary>The largest file looked at.</summary>
     public const long MaxFileBytes = 256 * 1024;
 
@@ -96,14 +105,69 @@ public static class ProjectInstructionsService
 
     /// <summary>The system prompt with the workspace's instructions added after it, when this chat has a code tool and the user holds <c>llm_code_mode</c>.
     /// Otherwise the prompt is returned as it is.</summary>
-    public static string Append(string systemPrompt, User user, JObject thread, IEnumerable<JObject> enabledTools)
+    public static string Append(string systemPrompt, User user, JObject thread, IEnumerable<JObject> enabledTools, int window = 0)
     {
         if (user is null || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode) || !HasCodeTool(enabledTools))
         {
             return systemPrompt;
         }
+        if (thread?["projectId"] is not null)
+        {
+            string projectInstructions = ReadProject(user, thread, window);
+            return projectInstructions is null ? systemPrompt : $"{systemPrompt}\n\n{projectInstructions}";
+        }
         Workspace workspace = WorkspaceService.Resolve(user, thread?["workspace"]?.ToString());
         string instructions = workspace is null ? null : Read(workspace);
         return instructions is null ? systemPrompt : $"{systemPrompt}\n\n{instructions}";
+    }
+
+    /// <summary>Reads each currently authorized member's own files, labeling each section with its exact workspace ID and bounding the total context.</summary>
+    internal static string ReadProject(User user, JObject thread, int window = 0)
+    {
+        if (user is null || !user.MayCreateSessions || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode)
+            || thread?.Value<string>("mode") != "code" || thread["projectId"]?.Type != JTokenType.String
+            || thread["projectRevision"]?.Type != JTokenType.Integer || !long.TryParse(thread["projectRevision"].ToString(), out long revision)
+            || revision < 1 || string.IsNullOrEmpty(thread.Value<string>("scopeToken"))) return null;
+        string threadId = thread.Value<string>("id");
+        using IDisposable lease = string.IsNullOrEmpty(threadId) ? WorkspaceOperationCoordinator.TryBeginRootRead()
+            : WorkspaceOperationCoordinator.TryBegin(user, threadId, thread.Value<string>("workspace") ?? "", out _, requireCodeExpectation: true, expectedScope: thread.Value<string>("scopeToken"));
+        if (lease is null) return null;
+        string scope = WorkspaceScope.Compute(user, thread);
+        if (scope is null || scope != thread.Value<string>("scopeToken") || WorkspaceService.ResolveForThread(user, thread) is null) return null;
+        string projectId = thread.Value<string>("projectId");
+        (JObject project, string error) = ProjectStore.Get(user, projectId);
+        if (error is not null || project.Value<long>("revision") != revision) return null;
+        JArray members = (JArray)project["members"];
+        if (members.Count == 0) return null;
+        // Reserve room for every member's label and truncation notices, including 16 maximum-length IDs and aliases.
+        int budget = CodeModePromptService.UseCompact(window) ? MaxCompactProjectChars : MaxProjectChars;
+        int perMember = Math.Min(MaxProjectMemberChars, (budget - 4_000) / members.Count);
+        StringBuilder result = new("Project instructions below apply only to the workspace ID named in each section. Follow the matching section when using that workspace; do not apply one member's instructions to another.\n");
+        foreach (JObject member in members.OfType<JObject>())
+        {
+            string id = member.Value<string>("workspaceId"), alias = member.Value<string>("alias");
+            (Workspace workspace, string memberError) = ProjectStore.ResolveMember(user, projectId, id, revision);
+            if (workspace is null)
+            {
+                result.Append("\nWorkspace ").Append(alias).Append(" (").Append(id).Append("): unavailable; ask the user to repair access before working there.\n");
+                continue;
+            }
+            string instructions;
+            try { instructions = Read(workspace); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result.Append("\nWorkspace ").Append(alias).Append(" (").Append(id).Append("): instructions could not be read.\n");
+                continue;
+            }
+            if (instructions is null) continue;
+            result.Append("\n## Instructions for workspace ").Append(alias).Append(" (workspaceId: ").Append(id).Append(")\n");
+            if (instructions.Length > perMember)
+            {
+                result.Append(instructions.AsSpan(0, perMember)).Append("\n[The rest of this workspace's instructions was left out.]\n");
+            }
+            else result.Append(instructions).Append('\n');
+        }
+        // Keep a hard bound even if a future schema expands the permitted identifiers.
+        return result.Length <= budget ? result.ToString() : result.ToString(0, budget);
     }
 }
