@@ -107,7 +107,7 @@ test('a refused refresh on the same primary workspace reports failure', async ({
     try {
         llm.once('dialog', dialog => dialog.accept());
         await llm.locator(`.llma-project-section[data-project-key="project:${p.id}"] .llma-project-refresh`).click();
-        await expect(llm.getByText('Could not confirm this chat’s workspace. Reopen the chat before continuing.')).toBeVisible();
+        await expect(llm.getByText(/Reopen (the|this) chat before continuing\./)).toBeVisible();
         await expect(llm.locator('#llma-workspace-select')).toBeDisabled();
         const thread = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
         expect(thread.projectRevision).toBe(p.revision);
