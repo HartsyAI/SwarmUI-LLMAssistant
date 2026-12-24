@@ -131,7 +131,7 @@ public static class LLMModelLookup
     {
         foreach (string choice in new[] { preferred, picked })
         {
-            if (!string.IsNullOrWhiteSpace(choice) && await GetByIdAsync(choice.Trim(), session) is LLMModelInfo offered)
+            if (!string.IsNullOrWhiteSpace(choice) && await GetAvailableModelAsync(choice.Trim(), session) is LLMModelInfo offered)
             {
                 return offered.Id;
             }
@@ -147,23 +147,59 @@ public static class LLMModelLookup
 
     /// <summary>Returns the <see cref="LLMModelInfo"/> for the given model id, or null if no registered
     /// provider advertises it to <paramref name="session"/>'s user (null: the server's own view). Tolerates a null/empty id (returns null).</summary>
-    public static async Task<LLMModelInfo> GetByIdAsync(string modelId, Session session = null)
+    public static Task<LLMModelInfo> GetByIdAsync(string modelId, Session session = null)
+        => FindModelAsync(modelId, session, details: true, CancellationToken.None);
+
+    /// <summary>Before skipping a scheduled run, child session or saved preference, allow an active scan
+    /// to reach that name. Check every advertised provider first and never probe local file metadata here.</summary>
+    internal static Task<LLMModelInfo> GetAvailableModelAsync(string modelId, Session session, CancellationToken ct = default)
+        => FindModelAsync(modelId, session, details: false, ct);
+
+    private static async Task<LLMModelInfo> FindModelAsync(string modelId, Session session, bool details, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(modelId))
         {
             return null;
         }
-        foreach (ILLMProvider provider in LLMProviderRegistry.All)
+        IReadOnlyCollection<ILLMProvider> providers = LLMProviderRegistry.All;
+        foreach (ILLMProvider provider in providers)
         {
+            ct.ThrowIfCancellationRequested();
             LLMModelInfo match = provider is IIndexedModelProvider indexed
-                ? indexed.Find(modelId, true)
-                : (await GetModelsCached(provider, session)).FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+                ? indexed.Find(modelId, details)
+                : (await GetModelsCached(provider, session).WaitAsync(ct)).FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
             if (match is not null)
             {
                 return match;
             }
         }
-        return null;
+        if (details)
+        {
+            return null;
+        }
+        // The local index grows incrementally. Return as soon as the requested name is visible,
+        // even if an unrelated folder stalls. Stopping a waiter never cancels the shared scan.
+        IIndexedModelProvider[] local = [.. providers.OfType<IIndexedModelProvider>()];
+        long deadline = Environment.TickCount64 + (long)ListTimeout.TotalMilliseconds;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool scanning = false;
+            foreach (IIndexedModelProvider provider in local)
+            {
+                // Check the worker first so a final publication cannot race the last lookup.
+                scanning |= provider.IsDiscovering;
+                if (provider.Find(modelId, false) is { } found)
+                {
+                    return found;
+                }
+            }
+            if (!scanning || Environment.TickCount64 >= deadline)
+            {
+                return null;
+            }
+            await Task.Delay(100, ct);
+        }
     }
 
     /// <summary>Returns the provider that advertises the given model id, or null. Cached, so this is safe

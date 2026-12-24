@@ -74,6 +74,8 @@ public interface ILLMProvider
 internal interface IIndexedModelProvider
 {
     (int Count, bool Found) Summary(string id);
+    /// <summary>True while the published snapshot may still gain names.</summary>
+    bool IsDiscovering { get; }
     /// <summary>Search the published snapshot only. Routing must never wait for the directory walk.</summary>
     LLMModelInfo Find(string id, bool details);
 }

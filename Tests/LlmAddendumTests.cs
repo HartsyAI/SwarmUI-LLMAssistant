@@ -467,7 +467,7 @@ public sealed class LlmAddendumTests
 [Collection("LLMProviderRegistry")]
 public sealed class EffectiveModelTests
 {
-    private sealed class Provider(string id, string defaultModel, params string[] models) : ILLMProvider
+    private class Provider(string id, string defaultModel, params string[] models) : ILLMProvider
     {
         public string Id => id;
         public string DisplayName => id;
@@ -478,6 +478,35 @@ public sealed class EffectiveModelTests
         public int? CountTokens(string text) => null;
         public Task<bool> Unload() => Task.FromResult(false);
         public IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class ScanningProvider() : Provider("scanning", null), IIndexedModelProvider
+    {
+        public volatile bool Published;
+        public bool IsDiscovering => true;
+        public (int Count, bool Found) Summary(string id) => (Published ? 1 : 0, Published && id == "late.gguf");
+        public LLMModelInfo Find(string id, bool details) => Published && id == "late.gguf" ? new() { Id = id } : null;
+    }
+
+    [Fact]
+    public async Task AvailabilityWaitsOnlyForMissingNamesAndCanBeCancelled()
+    {
+        ScanningProvider local = new();
+        Provider remote = new("available-remote", null, "remote");
+        await WithRegistry([local, remote], async () =>
+        {
+            Task<LLMModelInfo> pending = LLMModelLookup.GetAvailableModelAsync("late.gguf", null);
+            Assert.False(pending.IsCompleted);
+            Assert.Same(remote, await LLMModelLookup.GetOwningProviderAsync("remote").WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal("remote", (await LLMModelLookup.GetAvailableModelAsync("remote", null).WaitAsync(TimeSpan.FromSeconds(2))).Id);
+            using CancellationTokenSource stop = new();
+            Task<LLMModelInfo> cancelled = LLMModelLookup.GetAvailableModelAsync("other.gguf", null, stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+            local.Published = true;
+            Assert.Equal("late.gguf", (await pending.WaitAsync(TimeSpan.FromSeconds(2))).Id);
+            return true;
+        });
     }
 
     private sealed class StalledLocal : HartsyLocalLLMProvider

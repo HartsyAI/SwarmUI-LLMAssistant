@@ -264,7 +264,7 @@ public static class ScheduleService
         }
         Session session = user.GetGenericSession();
         model = await LLMModelLookup.ResolveEffectiveModelIdAsync(model, session);
-        if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetByIdAsync(model, session) is null))
+        if (invocation?.NeedsModel != false && (string.IsNullOrWhiteSpace(model) || await LLMModelLookup.GetAvailableModelAsync(model, session, Program.GlobalProgramCancel) is null))
         {
             return Skipped(user, scheduleId, string.IsNullOrWhiteSpace(model) ? "No model is set for this schedule." : $"The model '{model}' is not available.", nowUtc);
         }
