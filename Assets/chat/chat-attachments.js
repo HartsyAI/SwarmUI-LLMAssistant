@@ -76,6 +76,12 @@
 
     /** Read an image or video file into the attachment state + show its preview; a document goes to the document list. */
     async function llmaHandleAttach(file) {
+        if (llmaCodeMode.workspaceBlocked) {
+            llmaShowToast(llmaCodeMode.workspaceBlockMessage(), 'info');
+            let attachFile = document.getElementById('llma-attach-file');
+            if (attachFile) attachFile.value = '';
+            return;
+        }
         const kind = llmaAttachKind(file);
         if (!kind) {
             llmaShowToast(translate("That kind of file can't be attached."), 'info');

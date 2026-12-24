@@ -135,7 +135,9 @@ public static class SessionManager
         string[] toolIds = NarrowToolIds(parentTools, assistantId is null ? null : EffectiveToolIds(user, parent, assistantId), request.ToolIds, depth >= limits.MaxDepth);
         string approval = ApprovalPolicy.Stricter(parent["approvalMode"]?.ToString(), string.IsNullOrWhiteSpace(request.ApprovalMode) ? parent["approvalMode"]?.ToString() : request.ApprovalMode);
         string title = CleanTitle(request.Title);
-        JObject child = ThreadStorageService.CreateThread(user, assistantId ?? parent["assistantId"]?.ToString(), title, parent["mode"]?.ToString());
+        // A session inherits its parent's workspace on its first save, before it is visible in the index.
+        JObject child = ThreadStorageService.CreateThread(user, assistantId ?? parent["assistantId"]?.ToString(), title,
+            parent["mode"]?.ToString(), parent["workspace"]?.Type == JTokenType.Null ? null : parent["workspace"]?.ToString());
         string childId = child["id"].ToString();
         // Everything a session is lives on the chat itself, written once under the thread lock.
         return (ThreadStorageService.Mutate(user, childId, thread =>
