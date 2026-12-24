@@ -202,7 +202,7 @@ public static class LLMModelLookup
         }
     }
 
-    /// <summary>Returns the provider that advertises the given model id, or null. Cached, so this is safe
+    /// <summary>Returns an advertised owner, a pending local backend during discovery, or null. Cached, so this is safe
     /// to call on every generation request without re-hitting remote endpoints.</summary>
     public static async Task<ILLMProvider> GetOwningProviderAsync(string modelId) => await GetOwningProviderAsync(modelId, -1);
 
@@ -217,13 +217,27 @@ public static class LLMModelLookup
         {
             return null;
         }
-        ILLMProvider anyOwner = null;
+        ILLMProvider anyOwner = null, pendingLocal = null;
         foreach (ILLMProvider provider in LLMProviderRegistry.All)
         {
             LLMModelInfo match;
             if (provider is IIndexedModelProvider indexed)
             {
+                // A partial index cannot rule out local ownership. Keep the cancellable wait in
+                // generation, and never send a pending local request to an arbitrary remote backend.
+                bool scanning = indexed.IsDiscovering;
                 match = indexed.Find(modelId, false);
+                if (match is null && scanning)
+                {
+                    if (backendId >= 0 && indexed.BackendId == backendId)
+                    {
+                        return provider;
+                    }
+                    if (backendId < 0)
+                    {
+                        pendingLocal ??= provider;
+                    }
+                }
             }
             else
             {
@@ -242,6 +256,6 @@ public static class LLMModelLookup
             }
             anyOwner ??= provider;
         }
-        return anyOwner;
+        return anyOwner ?? pendingLocal;
     }
 }

@@ -1160,6 +1160,8 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return (index.Count, index.Find(id) is not null);
     }
 
+    int IIndexedModelProvider.BackendId => AbstractBackendData?.ID ?? -1;
+
     bool IIndexedModelProvider.IsDiscovering => !OpenCatalog().Completion.IsCompleted;
 
     LLMModelInfo IIndexedModelProvider.Find(string id, bool details)

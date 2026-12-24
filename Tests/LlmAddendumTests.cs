@@ -483,9 +483,28 @@ public sealed class EffectiveModelTests
     private sealed class ScanningProvider() : Provider("scanning", null), IIndexedModelProvider
     {
         public volatile bool Published;
-        public bool IsDiscovering => true;
+        public bool Scanning = true;
+        public bool IsDiscovering => Scanning;
+        public int BackendId => 42;
         public (int Count, bool Found) Summary(string id) => (Published ? 1 : 0, Published && id == "late.gguf");
-        public LLMModelInfo Find(string id, bool details) => Published && id == "late.gguf" ? new() { Id = id } : null;
+        public LLMModelInfo Find(string id, bool details) => Published && id == "late.gguf" ? new() { Id = id, BackendId = BackendId } : null;
+    }
+
+    [Fact]
+    public async Task PendingLocalOwnershipDoesNotOverrideAnAdvertisedRemoteModel()
+    {
+        ScanningProvider local = new();
+        Provider remote = new("routing-remote", null, "remote");
+        await WithRegistry([remote, local], async () =>
+        {
+            Assert.Same(local, await LLMModelLookup.GetOwningProviderAsync("late.gguf"));
+            Assert.Same(local, await LLMDispatcher.GetProvider(new() { Model = "late.gguf", BackendId = local.BackendId }));
+            Assert.Same(remote, await LLMDispatcher.GetProvider(new() { Model = "remote" }));
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("other", 8));
+            local.Scanning = false;
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("missing.gguf"));
+            return true;
+        });
     }
 
     [Fact]
