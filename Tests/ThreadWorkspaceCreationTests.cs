@@ -113,6 +113,7 @@ public class ThreadWorkspaceCreationTests
             JObject parent = ThreadStorageService.CreateThread(user, "default", "Parent", "code", "user:project-one");
             // A parent with tools disabled avoids loading assistant settings while exercising the actual session creation path.
             parent["toolsEnabled"] = false;
+            ThreadStorageService.SaveThread(user, parent);
             SessionManager.SpawnRequest request = new("Child", null, null, "ask", null);
             (JObject child, string error) = SessionManager.CreateChild(user, parent, "model", request, SessionLimits.From(null), new JObject());
             Assert.Null(error);

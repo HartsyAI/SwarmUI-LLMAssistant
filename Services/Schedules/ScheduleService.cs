@@ -299,7 +299,8 @@ public static class ScheduleService
         {
             return invocation.StartSession(session, runId, limits, tools, model);
         }
-        string status = BackgroundTurnService.Start(session, runId, schedule[ScheduleFields.Prompt].ToString(), limits) ?? SessionStatuses.Running;
+        string status = BackgroundTurnService.Start(session, runId, schedule[ScheduleFields.Prompt].ToString(), limits);
+        if (status is null) return Skipped(user, scheduleId, "The session is no longer available or is already working.", nowUtc);
         ScheduleStore.Mutate(user, scheduleId, s =>
         {
             s[ScheduleFields.LastRunAt] = nowUtc.ToString("o");
@@ -378,7 +379,7 @@ public static class ScheduleService
     }
 
     /// <summary>Deletes the oldest finished runs so that fewer than <paramref name="keep"/> remain, ready for another. False when that many are still working.</summary>
-    private static bool MakeRoom(User user, string hostId, int keep)
+    internal static bool MakeRoom(User user, string hostId, int keep)
     {
         List<JObject> runs = [.. ThreadStorageService.GetThreadIndex(user).OfType<JObject>()
             .Where(t => t[SessionFields.Parent]?.ToString() == hostId)
@@ -388,14 +389,31 @@ public static class ScheduleService
         {
             return false;
         }
-        for (int i = 0; runs.Count - i >= keep && i < finished.Count; i++)
+        int remaining = runs.Count;
+        foreach (JObject finishedRun in finished)
         {
-            string id = finished[i]["id"].ToString();
-            ToolApprovals.Pending.CancelScope(user.UserID, id);
-            ToolApprovals.Grants.Clear(user.UserID, id);
-            ThreadStorageService.DeleteThread(user, id);
+            if (remaining < keep) break;
+            string id = finishedRun["id"].ToString();
+            (SessionLifecycle.Deletion reservation, _) = SessionLifecycle.BeginDeletion(user, id);
+            if (reservation is null) continue;
+            using (reservation)
+            {
+                // Do not remove a run that restarted, gained children, or is in use by an interactive operation.
+                JObject current = ThreadStorageService.GetThread(user, id);
+                if (reservation.Descendants.Count != 0 || BackgroundTurnService.IsLive(user.UserID, id)
+                    || (current is not null && SessionStatuses.IsActive(current[SessionFields.Status]?.ToString()))) continue;
+                using IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(user, id, null, out _,
+                    requireCodeExpectation: false, allowMissing: true);
+                if (lease is null) continue;
+                current = ThreadStorageService.GetThread(user, id);
+                if (current is not null && (current[SessionFields.Parent]?.ToString() != hostId
+                    || SessionStatuses.IsActive(current[SessionFields.Status]?.ToString()))) continue;
+                ToolApprovals.Pending.CancelScope(user.UserID, id);
+                ToolApprovals.Grants.Clear(user.UserID, id);
+                if (ThreadStorageService.DeleteThread(user, id)) remaining--;
+            }
         }
-        return true;
+        return remaining < keep;
     }
 
     /// <summary>Records that a due time did not start a run, and why.</summary>

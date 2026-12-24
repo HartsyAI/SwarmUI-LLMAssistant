@@ -77,16 +77,21 @@ public static class BackgroundTurnService
     }
 
     /// <summary>Hands a message to a session that is working, to go in when its turn ends. False when nothing is running for it (start one with <see cref="Start"/>).</summary>
-    public static bool TryEnqueue(string userId, string threadId, string message)
+    public static bool TryEnqueue(User user, string threadId, string message)
     {
-        lock (Gate)
+        if (user is null) return false;
+        lock (SessionLifecycle.Gate)
         {
-            if (!Live.TryGetValue(Key(userId, threadId), out Entry entry) || entry.StopRequested)
+            if (SessionLifecycle.IsDeleting(user, threadId) || ThreadStorageService.GetThread(user, threadId) is null) return false;
+            lock (Gate)
             {
-                return false;
+                if (!Live.TryGetValue(Key(user.UserID, threadId), out Entry entry) || entry.StopRequested || !ReferenceEquals(entry.Session?.User, user))
+                {
+                    return false;
+                }
+                entry.Inbox.Enqueue(message);
+                return true;
             }
-            entry.Inbox.Enqueue(message);
-            return true;
         }
     }
 
@@ -98,26 +103,31 @@ public static class BackgroundTurnService
         Entry entry = new() { UserId = userId, ThreadId = threadId, Session = session, Limits = limits, Invocation = invocation };
         entry.Inbox.Enqueue(message);
         bool queued;
-        lock (Gate)
+        lock (SessionLifecycle.Gate)
         {
-            if (Live.ContainsKey(Key(userId, threadId)))
+            // A child may have been deleted after it was created but before the worker started.
+            if (SessionLifecycle.IsDeleting(session.User, threadId) || ThreadStorageService.GetThread(session.User, threadId) is null) return null;
+            lock (Gate)
             {
-                return null;
-            }
-            Live[Key(userId, threadId)] = entry;
-            queued = RunningCount(userId) >= limits.MaxRunningPerUser;
-            SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
-            if (queued)
-            {
-                if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
+                if (Live.ContainsKey(Key(userId, threadId)))
                 {
-                    Queues[userId] = queue = new();
+                    return null;
                 }
-                queue.Enqueue(entry);
-            }
-            else
-            {
-                Launch(entry);
+                Live[Key(userId, threadId)] = entry;
+                queued = RunningCount(userId) >= limits.MaxRunningPerUser;
+                SessionManager.SetStatus(session.User, threadId, queued ? SessionStatuses.Queued : SessionStatuses.Running);
+                if (queued)
+                {
+                    if (!Queues.TryGetValue(userId, out Queue<Entry> queue))
+                    {
+                        Queues[userId] = queue = new();
+                    }
+                    queue.Enqueue(entry);
+                }
+                else
+                {
+                    Launch(entry);
+                }
             }
         }
         if (queued && invocation is not null)
@@ -184,6 +194,15 @@ public static class BackgroundTurnService
         return true;
     }
 
+    /// <summary>Stop a session and report whether its worker actually ended before deletion removes its chat.</summary>
+    internal static async Task<bool> StopForDeletionAsync(User user, string threadId, int waitMs = 10_000)
+    {
+        Entry entry = RequestStop(user, threadId, null);
+        if (entry is null || !entry.Started) return true;
+        GenerationCancellationRegistry.Cancel(threadId);
+        return await Task.WhenAny(entry.Completion, Task.Delay(waitMs)) == entry.Completion;
+    }
+
     /// <summary>A schedule cancellation only removes its own queued entry. Once launched, that turn observes its own token.
     /// A late callback must never stop a later turn on the same persistent chat.</summary>
     private static Entry RequestStop(User user, string threadId, Entry queuedOnly)
@@ -191,7 +210,8 @@ public static class BackgroundTurnService
         Entry entry;
         lock (Gate)
         {
-            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry) || queuedOnly is not null && (entry != queuedOnly || entry.Started))
+            if (!Live.TryGetValue(Key(user.UserID, threadId), out entry) || !ReferenceEquals(entry.Session?.User, user)
+                || queuedOnly is not null && (entry != queuedOnly || entry.Started))
             {
                 return null;
             }

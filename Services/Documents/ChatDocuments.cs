@@ -404,10 +404,15 @@ public static class ChatDocuments
             }
             ids.ExceptWith(IdsIn(thread));
         }
-        string root = ChatDocumentStore.RootFor(user);
-        foreach (string id in ids)
+        // Do not delete files belonging to a recreated account after an old deletion request resumes.
+        lock (user.SessionHandlerSource.DBLock)
         {
-            ChatDocumentStore.Delete(root, id);
+            if (!user.MayCreateSessions) return;
+            string root = ChatDocumentStore.RootFor(user);
+            foreach (string id in ids)
+            {
+                ChatDocumentStore.Delete(root, id);
+            }
         }
     }
 }

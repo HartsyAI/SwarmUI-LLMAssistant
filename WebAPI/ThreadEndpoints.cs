@@ -48,26 +48,54 @@ public static class ThreadEndpoints
 
     public static async Task<JObject> LLMAssistantDeleteThread(Session session, string threadId)
     {
-        // Deleting a chat deletes the sessions it started, deepest first, and stops any that are working: they have nobody to report to.
-        foreach (string id in SessionManager.DescendantIds(session.User, threadId))
+        // Reserve the subtree before stopping anything. The reservation blocks new children and
+        // background starts, but holds no monitor while StopAsync awaits running sessions.
+        (SessionLifecycle.Deletion reservation, string error) = SessionLifecycle.BeginDeletion(session.User, threadId);
+        if (reservation is null) return new JObject { ["success"] = false, ["error"] = error };
+        using (reservation)
         {
-            await BackgroundTurnService.StopAsync(session.User, id);
-            ToolApprovals.Pending.CancelScope(session.User.UserID, id);
-            ToolApprovals.Grants.Clear(session.User.UserID, id);
-            ThreadStorageService.DeleteThread(session.User, id);
+            // Cancel pending approvals and stop the complete subtree before deleting any records.
+            // If a worker does not stop, leave the chats intact rather than deleting under it.
+            List<string> all = [.. reservation.Descendants, threadId];
+            foreach (string id in all)
+            {
+                ToolApprovals.Pending.CancelScope(session.User.UserID, id);
+                ToolApprovals.Grants.Clear(session.User.UserID, id);
+            }
+            bool[] stopped = await Task.WhenAll(all.Select(id => BackgroundTurnService.StopForDeletionAsync(session.User, id)));
+            if (stopped.Any(done => !done))
+            {
+                return new JObject { ["success"] = false, ["error"] = "A session did not stop in time. The chats were kept; try deleting again after it finishes." };
+            }
+            List<IDisposable> leases = [];
+            try
+            {
+                foreach (string id in all)
+                {
+                    IDisposable lease = WorkspaceOperationCoordinator.TryBeginChange(session.User, id, null, out string leaseError,
+                        requireCodeExpectation: false, allowMissing: true);
+                    if (lease is null)
+                    {
+                        return new JObject { ["success"] = false, ["error"] = $"The chats were kept. {leaseError}" };
+                    }
+                    leases.Add(lease);
+                }
+                foreach (string id in reservation.Descendants)
+                {
+                    ThreadStorageService.DeleteThread(session.User, id);
+                }
+                bool deleted = ThreadStorageService.DeleteThread(session.User, threadId);
+                if (!deleted)
+                {
+                    return new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." };
+                }
+                return new JObject { ["success"] = true };
+            }
+            finally
+            {
+                foreach (IDisposable lease in leases) lease.Dispose();
+            }
         }
-        await BackgroundTurnService.StopAsync(session.User, threadId);
-        bool deleted = ThreadStorageService.DeleteThread(session.User, threadId);
-        // A chat that is gone has nobody to answer for it: end any call still waiting for approval and forget what was allowed.
-        ToolApprovals.Pending.CancelScope(session.User.UserID, threadId);
-        ToolApprovals.Grants.Clear(session.User.UserID, threadId);
-        // Only include "error" on failure: the API layer treats the mere PRESENCE of an "error" key as a
-        // failure and logs it, so `error = null` on success produces a spurious empty-message error log.
-        if (!deleted)
-        {
-            return new JObject { ["success"] = false, ["error"] = $"Chat '{threadId}' not found." };
-        }
-        return new JObject { ["success"] = true };
     }
 
     /// <summary>Deletes a single message from a thread by message id. Server-authoritative: the

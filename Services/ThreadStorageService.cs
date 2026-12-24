@@ -100,7 +100,15 @@ public static class ThreadStorageService
     /// carries <c>parentId</c> and the thread carries <c>activeLeafId</c>) via lazy migration.</summary>
     public static JObject GetThread(User user, string threadId)
     {
-        string raw = user.GetGenericData(DataName, ThreadPrefix + threadId);
+        if (user is null || string.IsNullOrEmpty(threadId)) return null;
+        string raw;
+        // GenericData is keyed by user ID. A request holding a deleted User object must not
+        // read a different account recreated with the same ID while that request was in flight.
+        lock (user.SessionHandlerSource.DBLock)
+        {
+            if (!user.MayCreateSessions) return null;
+            raw = user.GetGenericData(DataName, ThreadPrefix + threadId);
+        }
         if (string.IsNullOrEmpty(raw))
         {
             return null;
@@ -313,6 +321,17 @@ public static class ThreadStorageService
     /// chat endpoint when the user sends a first message without an existing thread.
     /// Returns the freshly-created thread blob (caller can read the assigned <c>id</c>).</summary>
     public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null)
+        => CreateInitializedThread(user, assistantId, title, mode, workspace, thread =>
+        {
+            if (!string.IsNullOrEmpty(projectId) && projectRevision is > 0)
+            {
+                thread["projectId"] = projectId;
+                thread["projectRevision"] = projectRevision.Value;
+            }
+        });
+
+    /// <summary>Initializes a new thread completely before its first save makes it visible to other requests.</summary>
+    internal static JObject CreateInitializedThread(User user, string assistantId, string title, string mode, string workspace, Action<JObject> initialize)
     {
         string threadId = GenerateThreadId();
         string now = DateTime.UtcNow.ToString("o");
@@ -333,11 +352,7 @@ public static class ThreadStorageService
         {
             thread["workspace"] = workspace;
         }
-        if (!string.IsNullOrEmpty(projectId) && projectRevision is > 0)
-        {
-            thread["projectId"] = projectId;
-            thread["projectRevision"] = projectRevision.Value;
-        }
+        initialize?.Invoke(thread);
         SaveThread(user, thread);
         return thread;
     }
@@ -835,16 +850,27 @@ public static class ThreadStorageService
     /// satisfied either way. Reporting 404 here just traps them with a phantom entry they can never clear.</summary>
     public static bool DeleteThread(User user, string threadId)
     {
+        if (user is null || string.IsNullOrEmpty(threadId)) return false;
         // Read before it goes: its attached documents are removed with it.
         JObject deleted;
         bool existed;
         lock (ThreadWriteLock)
         {
-            deleted = GetThread(user, threadId);
-            bool blobDeleted = user.DeleteGenericData(DataName, ThreadPrefix + threadId);
+            bool blobDeleted;
+            // Core DeleteGenericData does not check account lifetime. Keep the check and delete
+            // under its own store lock so an old request cannot delete a recreated account's chat.
+            lock (user.SessionHandlerSource.DBLock)
+            {
+                if (!user.MayCreateSessions) return false;
+                deleted = GetThread(user, threadId);
+                blobDeleted = user.DeleteGenericData(DataName, ThreadPrefix + threadId);
+            }
             bool indexHadEntry = RemoveFromIndex(user, threadId);
             // What the chat's file tools changed (the saved earlier versions) goes with it.
-            ChangeJournalService.DeleteForThread(user, threadId);
+            lock (user.SessionHandlerSource.DBLock)
+            {
+                if (user.MayCreateSessions) ChangeJournalService.DeleteForThread(user, threadId);
+            }
             existed = blobDeleted || indexHadEntry;
         }
         // Outside the lock: this reads the user's other chats, to keep a document one of them still refers to.

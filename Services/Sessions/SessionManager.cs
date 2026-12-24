@@ -19,7 +19,8 @@ public static class SessionManager
     /// <param name="Model">The model, or null for the parent's.</param>
     /// <param name="ApprovalMode">How its tool calls are approved; never looser than the parent's.</param>
     /// <param name="ToolIds">The tools it may use, or null for all the parent's.</param>
-    public sealed record SpawnRequest(string Title, string AssistantId, string Model, string ApprovalMode, IReadOnlyList<string> ToolIds);
+    /// <param name="SpawnedByCall">The tool call that created it, when applicable.</param>
+    public sealed record SpawnRequest(string Title, string AssistantId, string Model, string ApprovalMode, IReadOnlyList<string> ToolIds, string SpawnedByCall = null);
 
     /// <summary>Whether a chat was started by another chat.</summary>
     public static bool IsSession(JObject thread) => !string.IsNullOrEmpty(thread?[SessionFields.Parent]?.ToString());
@@ -46,7 +47,22 @@ public static class SessionManager
             ids.UnionWith(ToolConstants.CodeIds);
         }
         ids.Add(ToolConstants.Skill);
-        return ids;
+        return RestrictToStoredTools(ids, thread);
+    }
+
+    /// <summary>Apply a session's saved ceiling before it can delegate tools to a child.</summary>
+    internal static HashSet<string> RestrictToStoredTools(HashSet<string> enabled, JObject thread)
+    {
+        JToken limit = thread?[SessionFields.ToolIds];
+        if (limit is JArray allowed)
+        {
+            enabled.IntersectWith(allowed.Where(token => token.Type == JTokenType.String).Select(token => token.Value<string>()));
+        }
+        else if (limit is not null && limit.Type != JTokenType.Null)
+        {
+            enabled.Clear();
+        }
+        return enabled;
     }
 
     /// <summary>The tools a new session gets: its assistant's (or the parent's), never one the parent lacks, then only the ones asked for, and no session tool when it
@@ -72,11 +88,13 @@ public static class SessionManager
     /// <summary>The tools a request may offer: the session's own list when it has one, else all of them.</summary>
     public static List<JObject> NarrowTools(List<JObject> enabled, JObject thread)
     {
-        if (thread?[SessionFields.ToolIds] is not JArray ids)
+        JToken limit = thread?[SessionFields.ToolIds];
+        if (limit is null || limit.Type == JTokenType.Null)
         {
             return enabled;
         }
-        HashSet<string> allowed = [.. ids.Select(i => i.ToString())];
+        if (limit is not JArray ids) return [];
+        HashSet<string> allowed = [.. ids.Where(i => i.Type == JTokenType.String).Select(i => i.Value<string>())];
         return [.. enabled.Where(t => allowed.Contains(t["id"]?.ToString() ?? ""))];
     }
 
@@ -88,7 +106,8 @@ public static class SessionManager
         {
             return true;
         }
-        return ThreadStorageService.GetThread(user, threadId)?[SessionFields.ToolIds] is not JArray ids || ids.Any(i => i.ToString() == toolId);
+        JToken limit = ThreadStorageService.GetThread(user, threadId)?[SessionFields.ToolIds];
+        return limit is null || limit.Type == JTokenType.Null || limit is JArray ids && ids.Any(i => i.Type == JTokenType.String && i.ToString() == toolId);
     }
 
     /// <summary>The session's own instructions, added to the end of the system prompt: it was started to do one job and its last message is its report.</summary>
@@ -108,16 +127,32 @@ public static class SessionManager
     public static (JObject Child, string Error) CreateChild(User user, JObject parent, string parentModel, SpawnRequest request, SessionLimits limits, JObject settings)
     {
         string parentId = parent?["id"]?.ToString();
-        if (string.IsNullOrEmpty(parentId))
+        if (user is null || string.IsNullOrEmpty(parentId))
         {
             return (null, "Sessions can only be started from a saved chat.");
         }
+        lock (SessionLifecycle.Gate)
+        {
+            if (SessionLifecycle.IsDeleting(user, parentId)) return (null, "This chat is being deleted.");
+            return ThreadStorageService.WithIndexLock<(JObject Child, string Error)>(user, (index, indexError) =>
+                CreateChildLocked(user, parentId, parentModel, request, limits, settings, index, indexError));
+        }
+    }
+
+    /// <summary>Re-read the parent and count children while creation and the thread index are serialized.</summary>
+    private static (JObject Child, string Error) CreateChildLocked(User user, string parentId, string parentModel, SpawnRequest request,
+        SessionLimits limits, JObject settings, JArray index, string indexError)
+    {
+        if (indexError is not null) return (null, indexError);
+        JObject parent = ThreadStorageService.GetThread(user, parentId);
+        if (parent is null) return (null, "This chat could not be found.");
         int depth = DepthOf(parent) + 1;
         if (depth > limits.MaxDepth)
         {
             return (null, depth == 1 ? "Sessions are switched off." : $"Sessions can start sessions only {limits.MaxDepth} deep; this one cannot start another.");
         }
-        if (ChildrenOf(user, parentId).Count >= limits.MaxChildrenPerParent)
+        int children = index.OfType<JObject>().Count(row => row[SessionFields.Parent]?.ToString() == parentId && row[SessionFields.Status]?.ToString() != SessionStatuses.Archived);
+        if (children >= limits.MaxChildrenPerParent)
         {
             return (null, $"This chat already has {limits.MaxChildrenPerParent} sessions. Wait for one to finish, or archive one with session_archive.");
         }
@@ -135,12 +170,9 @@ public static class SessionManager
         string[] toolIds = NarrowToolIds(parentTools, assistantId is null ? null : EffectiveToolIds(user, parent, assistantId), request.ToolIds, depth >= limits.MaxDepth);
         string approval = ApprovalPolicy.Stricter(parent["approvalMode"]?.ToString(), string.IsNullOrWhiteSpace(request.ApprovalMode) ? parent["approvalMode"]?.ToString() : request.ApprovalMode);
         string title = CleanTitle(request.Title);
-        // A session inherits its parent's workspace on its first save, before it is visible in the index.
-        JObject child = ThreadStorageService.CreateThread(user, assistantId ?? parent["assistantId"]?.ToString(), title,
-            parent["mode"]?.ToString(), parent["workspace"]?.Type == JTokenType.Null ? null : parent["workspace"]?.ToString());
-        string childId = child["id"].ToString();
-        // Everything a session is lives on the chat itself, written once under the thread lock.
-        return (ThreadStorageService.Mutate(user, childId, thread =>
+        // Build all session restrictions before the first save exposes the child in the index.
+        JObject child = ThreadStorageService.CreateInitializedThread(user, assistantId ?? parent["assistantId"]?.ToString(), title,
+            parent["mode"]?.ToString(), parent["workspace"]?.Type == JTokenType.Null ? null : parent["workspace"]?.ToString(), thread =>
         {
             thread[SessionFields.Parent] = parentId;
             thread[SessionFields.Depth] = depth;
@@ -148,9 +180,17 @@ public static class SessionManager
             thread[SessionFields.Model] = string.IsNullOrWhiteSpace(request.Model) ? parentModel : request.Model.Trim();
             thread[SessionFields.ToolIds] = new JArray(toolIds);
             thread["approvalMode"] = approval;
+            if (!string.IsNullOrEmpty(request.SpawnedByCall)) thread[SessionFields.SpawnedByCall] = request.SpawnedByCall;
             if (parent["workspace"] is { Type: not JTokenType.Null } workspace)
             {
                 thread["workspace"] = workspace;
+            }
+            foreach (string field in new[] { "projectId", "projectRevision" })
+            {
+                if (parent[field] is { Type: not JTokenType.Null } projectValue)
+                {
+                    thread[field] = projectValue.DeepClone();
+                }
             }
             if (parent["toolsEnabled"]?.Type == JTokenType.Boolean)
             {
@@ -160,8 +200,10 @@ public static class SessionManager
             PromptRewrite.RewritePolicy.CopyChatSwitch(parent, thread);
             // The title is the one the assistant gave; a generated one would replace it after the first turn.
             ThreadStorageService.MarkTitleClaimed(thread);
-            return true;
-        }), null);
+        });
+        // SaveGenericData can decline a write if the user was deleted during this operation.
+        return ThreadStorageService.GetThread(user, child["id"]?.ToString()) is null
+            ? (null, "This user or chat is no longer available.") : (child, null);
     }
 
     /// <summary>A session title the way the chat list shows it: one line, bounded, never empty.</summary>
@@ -195,15 +237,33 @@ public static class SessionManager
 
     /// <summary>The ids of every session below a chat, deepest first, so deleting in this order never leaves a child without its parent.</summary>
     public static List<string> DescendantIds(User user, string threadId)
+        => DescendantIds(ThreadStorageService.GetThreadIndex(user), threadId);
+
+    /// <summary>Find descendants from a consistent index snapshot, deepest first, without looping on damaged cycles.</summary>
+    internal static List<string> DescendantIds(JArray index, string threadId)
     {
-        JArray index = ThreadStorageService.GetThreadIndex(user);
-        List<string> found = [];
-        List<string> level = [threadId];
-        while (level.Count > 0 && found.Count < 1000)
+        Dictionary<string, List<string>> children = new(StringComparer.Ordinal);
+        foreach (JObject row in index.OfType<JObject>())
         {
-            List<string> next = [.. index.OfType<JObject>().Where(t => level.Contains(t[SessionFields.Parent]?.ToString() ?? "") && !found.Contains(t["id"]?.ToString())).Select(t => t["id"].ToString())];
-            found.AddRange(next);
-            level = next;
+            string parent = row.Value<string>(SessionFields.Parent), id = row.Value<string>("id");
+            if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(id)) continue;
+            if (!children.TryGetValue(parent, out List<string> list)) children[parent] = list = [];
+            list.Add(id);
+        }
+        List<string> found = [];
+        HashSet<string> seen = new(StringComparer.Ordinal) { threadId };
+        Queue<string> queue = new();
+        queue.Enqueue(threadId);
+        while (queue.Count > 0)
+        {
+            string parent = queue.Dequeue();
+            if (!children.TryGetValue(parent, out List<string> next)) continue;
+            foreach (string id in next)
+            {
+                if (!seen.Add(id)) continue;
+                found.Add(id);
+                queue.Enqueue(id);
+            }
         }
         found.Reverse();
         return found;

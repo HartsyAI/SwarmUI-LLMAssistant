@@ -80,22 +80,15 @@ public sealed class SessionStartTool : SessionToolBase
             return Failed($"There is no model '{model}'. Leave model out to use this chat's own.");
         }
         List<string> tools = ctx.Args["tools"] is JArray list ? [.. list.Select(t => t.ToString().Trim())] : null;
-        (JObject child, string error) = SessionManager.CreateChild(user, parent, ctx.ModelId, new SessionManager.SpawnRequest(title, Text(ctx, "assistantId"), model, Text(ctx, "approvalMode"), tools),
+        (JObject child, string error) = SessionManager.CreateChild(user, parent, ctx.ModelId, new SessionManager.SpawnRequest(title, Text(ctx, "assistantId"), model, Text(ctx, "approvalMode"), tools, ctx.CallId),
             limits, SettingsService.GetMergedSettings(user));
         if (child is null)
         {
             return Failed(error);
         }
         string childId = child["id"].ToString();
-        if (!string.IsNullOrEmpty(ctx.CallId))
-        {
-            ThreadStorageService.Mutate(user, childId, t =>
-            {
-                t[SessionFields.SpawnedByCall] = ctx.CallId;
-                return true;
-            });
-        }
         string status = BackgroundTurnService.Start(ctx.Session, childId, prompt, limits);
+        if (status is null) return Failed("The session could not start because it is no longer available or is already working.");
         return new JObject
         {
             ["success"] = true,
@@ -146,14 +139,14 @@ public sealed class SessionSendTool : SessionToolBase
         // A working session takes the message when its turn ends; one that is not working starts a new turn from it. Starting can find the session just taken up by
         // another call, in which case the message waits like the first kind.
         JObject working = new() { ["success"] = true, ["id"] = childId, ["status"] = SessionManager.StatusOf(child), ["note"] = "The session is working. It will read your message when its current turn ends." };
-        if (BackgroundTurnService.TryEnqueue(user.UserID, childId, message))
+        if (BackgroundTurnService.TryEnqueue(user, childId, message))
         {
             return Task.FromResult(working);
         }
         string status = BackgroundTurnService.Start(ctx.Session, childId, message, limits);
         if (status is null)
         {
-            return Task.FromResult(BackgroundTurnService.TryEnqueue(user.UserID, childId, message) ? working : Failed("The session could not take the message; try again."));
+            return Task.FromResult(BackgroundTurnService.TryEnqueue(user, childId, message) ? working : Failed("The session could not take the message; try again."));
         }
         return Task.FromResult(new JObject { ["success"] = true, ["id"] = childId, ["status"] = status });
     }
