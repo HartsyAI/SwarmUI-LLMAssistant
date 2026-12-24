@@ -142,7 +142,7 @@ test('failed reconciliation blocks actions until reopening the chat', async ({ l
     await expect.poll(() => llm.evaluate((id) => (0, eval)('llmaLeafCoordinator').unconfirmed.has(id) && !(0, eval)('llmaLeafCoordinator').writes.has(id), id)).toBe(true);
     await llm.locator('#llma-input').fill('keep this');
     await llm.locator('#llma-input').press('Enter');
-    await expect(llm.locator('.llma-toast')).toContainText('Could not confirm the branch');
+    await expect(llm.locator('.llma-toast')).toContainText('Could not confirm the chat');
     await expect(llm.locator('#llma-input')).toHaveValue('keep this');
     await llm.locator(`.llma-thread-item[data-id="${id}"]`).click();
     await expect(lastAssistant(llm)).toContainText('reply two');

@@ -192,11 +192,8 @@ test('a session that needs approval waits for the user, shows it, and carries on
     // The chat list shows it, and opening the session shows the call with the three answers.
     await reopen(llm);
     await expect(llm.locator('.llma-thread-child .llma-session-dot[data-status="awaiting_approval"]')).toHaveCount(1);
-    await llm.locator(`.llma-thread-item[data-id="${parent}"] .llma-thread-name`).click();
-    await llm.locator('label[for="llma-mode-code"]').click();
-    await llm.locator('[data-code-tab="tasks"]').click();
-    await expect(llm.locator('.llma-agent-list')).toContainText('Writer');
-    await llm.locator('.llma-agent-list').getByRole('button', { name: 'Review' }).click();
+    // Sessions inherit the parent's Chat mode and remain reviewable directly in its sidebar tree.
+    await llm.locator(`.llma-thread-item[data-id="${child}"] .llma-thread-name`).click();
     await expect(llm.locator('#llma-session-banner')).toContainText('Needs approval');
     await expect(llm.locator('#llma-session-banner .llma-session-approval')).toContainText('Allow file write?');
     await llm.locator('#llma-session-banner button[data-decision="allow"]').click();
@@ -206,6 +203,22 @@ test('a session that needs approval waits for the user, shows it, and carries on
     expect((await thread(llm, child)).lastReport).toBe('Wrote it.');
     await expect(llm.locator('#llma-session-banner')).toContainText('Done');
     await expect(llm.locator('.llma-msg-row.assistant .llma-msg-bubble').last()).toContainText('Wrote it.');
+});
+
+test('a parent with sessions cannot be moved into a different mode', async ({ llm }) => {
+    test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canUseCode, 'This user does not hold llm_code_mode.');
+    let parent = await newChat(llm);
+    await setScenarios([{ match: 'session-mode-check', rounds: [{ text: 'Finished.' }] }]);
+    let child = await start(llm, parent, 'Child mode test', 'session-mode-check');
+    await waitStatus(llm, child, 'done');
+    await reopen(llm);
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    await llm.locator(`.llma-thread-item[data-id="${parent}"]`).getByRole('button', { name: 'Organize chat' }).click();
+    await llm.locator(`.llma-chat-organize[data-id="${parent}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    await expect(llm.locator('.llma-toast')).toContainText('chat with sessions');
+    await expect(llm.locator('.llma-mode-dialog')).toHaveCount(0);
+    expect((await thread(llm, parent)).mode).toBe('chat');
+    expect((await thread(llm, child)).mode).toBe('chat');
 });
 
 test('denying a session\'s call, and an unanswered call, both refuse it and let the session finish', async ({ llm }) => {

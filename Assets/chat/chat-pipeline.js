@@ -95,6 +95,10 @@
 
     /** Send the current composer contents or queue a follow-up during a reply. */
     async function llmaSendMessage() {
+        if (typeof llmaAttachmentReading === 'function' && llmaAttachmentReading()) {
+            llmaShowToast(translate('Wait for the attachment to finish loading.'), 'info');
+            return;
+        }
         const originId = LLMAState.activeThreadId;
         const originVersion = llmaThreadNavigationVersion;
         let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);

@@ -78,6 +78,20 @@ class LLMALibrary {
         this.runLater();
     }
 
+    /** Search results and totals belong to one mode; discard in-flight pages when the mode changes. */
+    onModeChanged() {
+        this.seq++;
+        this.results = null;
+        this.total = 0;
+        this.hasMore = false;
+        this.failed = false;
+        this.partial = false;
+        this.loading = this.query.length >= this.minChars;
+        if (this.loading) {
+            this.runLater();
+        }
+    }
+
     /** Clears the box and the results. */
     clear() {
         let box = document.getElementById('llma-thread-search');
@@ -111,14 +125,15 @@ class LLMALibrary {
     async fetchPage(query, seq, offset) {
         let reply = null;
         let failed = false;
+        let mode = llmaCodeMode.mode;
         try {
-            reply = await llmaRequest('LLMAssistantSearchThreads', { query, limit: this.pageSize, offset });
+            reply = await llmaRequest('LLMAssistantSearchThreads', { query, limit: this.pageSize, offset, mode });
             failed = !reply || reply.success == false;
         }
         catch (e) {
             failed = true;
         }
-        if (seq != this.seq || query != this.query) {
+        if (seq != this.seq || query != this.query || mode != llmaCodeMode.mode) {
             return;
         }
         this.loading = false;

@@ -123,7 +123,7 @@ const llmaLeafCoordinator = {
     },
     notify(id) {
         llmaShowToast(this.users.has(id) ? translate('Wait for the current chat action to finish, then try again.') : this.unconfirmed.has(id) && !this.writes.has(id)
-            ? translate('Could not confirm the branch. Select a branch or reopen this chat.')
+            ? translate('Could not confirm the chat. Select a branch or reopen this chat.')
             : translate('Wait for the branch change to finish, then try again.'), 'info');
     },
     acquire(id) {
@@ -153,6 +153,10 @@ const llmaLeafCoordinator = {
 // persist server-side and adopt the authoritative thread.
 async function llmaSetActiveLeaf(leafId, opts = {}) {
     if (!LLMAState.activeThreadId || !leafId) return;
+    if (llmaAttachmentReading()) {
+        llmaShowToast(translate('Wait for the attachment to finish loading before switching chats.'), 'info');
+        return;
+    }
     // Every way of changing the branch comes through here (pager, sidebar, search result, Show later messages, Keep this one).
     if (llmaActions.refuseIfBusy('Stop generation before switching branches')) return;
     const threadId = LLMAState.activeThreadId;
@@ -325,15 +329,24 @@ function llmaRenderThreadBranchesHtml(thread) {
 function llmaRenderThreadList(threads) {
     const list = document.getElementById('llma-thread-list');
     if (!list) return;
+    let editingGroup = document.activeElement?.id == 'llma-group-name';
+    let groupSelection = editingGroup ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    let focusedGroup = document.activeElement?.closest?.('.llma-custom-group');
+    let focusedGroupId = focusedGroup?.dataset.groupId;
+    let focusedDisclosure = document.activeElement?.classList?.contains('llma-custom-group-toggle');
+
+    // Chat and Code are separate views; an older thread with no saved mode is a Chat.
+    threads = threads.filter(thread => llmaCodeMode.matchesMode(thread));
+    let customGroups = llmaThreadGroupMode() == 'groups' && !llmaLibrary.searching;
 
     // The "+" new-chat icon and the multi-select toggle only make sense once chats exist — the empty
     // state carries its own primary "New Chat" button — so hide them when the list is empty.
     const hasChats = threads.length > 0;
     document.getElementById('llma-new-thread-btn')?.style.setProperty('display', hasChats ? '' : 'none');
     document.getElementById('llma-thread-select-toggle')?.style.setProperty('display', hasChats ? '' : 'none');
-    document.getElementById('llma-thread-group-toggle')?.style.setProperty('display', hasChats ? '' : 'none');
+    document.getElementById('llma-thread-group-toggle')?.style.setProperty('display', '');
 
-    if (!hasChats) {
+    if (!hasChats && (!customGroups || !llmaGroups.loaded || (!(llmaGroups.data.groups || []).some(g => g.mode == llmaGroups.mode()) && !llmaGroups.editor))) {
         list.innerHTML = `
             <div class="llma-threads-empty">
                 <button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button>
@@ -354,15 +367,23 @@ function llmaRenderThreadList(threads) {
     let roots = split.roots;
     let kids = split.kids;
     let entries;
+    let customEntries = [];
     if (searching) {
         // No group label: the note above says how many there are.
         entries = [['', roots]];
     }
     else {
         let newestFirst = roots.sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
+        if (customGroups && llmaGroups.loaded) {
+            customEntries = llmaGroups.entries(newestFirst);
+            entries = customEntries.map(entry => [entry.label, entry.threads, entry.id]);
+        }
         let pinned = newestFirst.filter(t => t.pinned && llmaLibrary.canPin(t));
         let rest = pinned.length ? newestFirst.filter(t => !pinned.includes(t)) : newestFirst;
-        if (llmaThreadGroupMode() == 'workspace') {
+        if (customGroups && llmaGroups.loaded) {
+            // Custom groups retain pinned chats at the top of their own group.
+        }
+        else if (llmaThreadGroupMode() == 'workspace') {
             let byWorkspace = new Map();
             for (let thread of rest) {
                 let key = thread.workspace || (thread.mode == 'code' ? 'user:default' : '');
@@ -376,15 +397,24 @@ function llmaRenderThreadList(threads) {
         else {
             entries = Object.entries(llmaThreadGroupMode() == 'assistant' ? llmaGroupByAssistant(rest) : llmaGroupByDate(rest));
         }
-        if (pinned.length) {
+        if (pinned.length && !(customGroups && llmaGroups.loaded)) {
             entries.unshift(['Pinned', pinned]);
         }
     }
     let html = searching ? llmaLibrary.statusHtml(roots.length) : '';
+    if (customGroups && llmaGroups.editor && !llmaGroups.editor.id) html += llmaGroups.editorHtml();
+    if (customGroups && llmaGroups.failed) html += `<div class="llma-threads-empty-sub">${translate('Could not load groups. Chats are shown by date.')}</div>`;
 
-    for (const [label, group] of entries) {
-        if (group.length === 0) continue;
-        html += !label ? '' : `<div class="llma-thread-group-label${llmaThreadSelectMode ? ' selectable' : ''}" data-ids="${llmaEscapeHtml(group.map(t => t.id).join(','))}"${llmaThreadSelectMode ? ` title="${llmaEscapeHtml(translate('Select this group'))}"` : ''}>${llmaEscapeHtml(translate(label))}</div>`;
+    for (const [label, group, groupId] of entries) {
+        if (group.length === 0 && !(customGroups && llmaGroups.loaded)) continue;
+        if (customGroups && llmaGroups.loaded) {
+            let entry = customEntries.find(e => e.id == groupId);
+            let realGroups = customEntries.filter(e => e.id);
+            html += llmaGroups.headerHtml(entry, realGroups.findIndex(e => e.id == groupId), realGroups.length);
+        }
+        else {
+            html += !label ? '' : `<div class="llma-thread-group-label${llmaThreadSelectMode ? ' selectable' : ''}" data-ids="${llmaEscapeHtml(group.map(t => t.id).join(','))}"${llmaThreadSelectMode ? ` title="${llmaEscapeHtml(translate('Select this group'))}"` : ''}>${llmaEscapeHtml(translate(label))}</div>`;
+        }
         const rows = [];
         const addRows = (thread, depth) => {
             rows.push([thread, depth]);
@@ -394,8 +424,10 @@ function llmaRenderThreadList(threads) {
                 }
             }
         };
-        for (const thread of group) {
-            addRows(thread, 0);
+        if (!(customGroups && llmaGroups.collapsed.has(groupId || `${llmaGroups.mode()}:ungrouped`))) {
+            for (const thread of group) {
+                addRows(thread, 0);
+            }
         }
         for (const [thread, depth] of rows) {
             const isActive  = thread.id === LLMAState.activeThreadId;
@@ -422,9 +454,10 @@ function llmaRenderThreadList(threads) {
             html += `
                 <div class="llma-thread-item${isActive ? ' active' : ''}${llmaThreadSelectMode ? ' select-mode' : ''}${depth > 0 ? ' llma-thread-child' : ''}${thread.pinned ? ' pinned' : ''}"
                      data-id="${llmaEscapeHtml(thread.id)}"
-                     data-depth="${depth}"
+                     data-depth="${depth}"${customGroups && llmaGroups.loaded && !llmaThreadSelectMode && depth == 0 && !llmaSessions.isSession(thread) ? ' draggable="true"' : ''}
                      title="${llmaEscapeHtml(displayTitle)} \u2014 ${llmaEscapeHtml(llmaRelativeTime(thread.updatedAt || thread.createdAt))}">
                     ${checkbox}
+                    ${customGroups && llmaGroups.loaded && !llmaThreadSelectMode && depth == 0 && !llmaSessions.isSession(thread) ? `<span class="llma-chat-drag-handle" title="${llmaEscapeHtml(translate('Drag to move or reorder'))}" aria-hidden="true">⠿</span>` : ''}
                     ${llmaSessions.isSession(thread) ? llmaSessions.dotHtml(thread.sessionStatus) : badge}
                     <button type="button" class="llma-thread-name"${current}>${llmaEscapeHtml(displayTitle)}</button>
                     ${llmaSessions.parentAddonsHtml(thread, kids)}
@@ -432,21 +465,35 @@ function llmaRenderThreadList(threads) {
                     ${thread.scheduleId ? `<span class="badge text-bg-secondary llma-thread-mode-badge">${translate('schedule')}</span>` : ''}
                     ${branchToggle}
                     ${pinButton}
+                    ${customGroups && llmaGroups.loaded && !llmaThreadSelectMode && depth == 0 && !llmaSessions.isSession(thread) ? `<button type="button" class="llma-chat-organize-toggle" aria-label="${llmaEscapeHtml(translate('Organize chat') + ' ' + displayTitle)}" title="${llmaEscapeHtml(translate('Organize chat'))}">⋯</button>` : ''}
                     <button class="llma-thread-rename" data-id="${llmaEscapeHtml(thread.id)}"
                             title="${llmaEscapeHtml(translate('Rename chat'))}" aria-label="${llmaEscapeHtml(translate('Rename chat'))}">&#9998;</button>
                     <button class="llma-thread-del" data-id="${llmaEscapeHtml(thread.id)}"
                             title="${llmaEscapeHtml(translate('Delete chat'))}" aria-label="${llmaEscapeHtml(translate('Delete chat'))}">&times;</button>
                 </div>
+                ${customGroups && llmaGroups.loaded && depth == 0 && !llmaSessions.isSession(thread) ? llmaGroups.menuHtml(thread, customEntries) : ''}
                 ${llmaRenderThreadBranchesHtml(thread)}
                 ${searching ? llmaLibrary.snippetsHtml(thread) : ''}`;
         }
+        if (customGroups && llmaGroups.loaded) html += '</section>';
     }
+    if (!hasChats) html += `<div class="llma-threads-empty"><button class="basic-button llma-empty-new-btn" type="button">+ ${translate('New Chat')}</button><div class="llma-threads-empty-sub">${translate('Pick an assistant to start a conversation.')}</div></div>`;
     if (searching) {
         html += llmaLibrary.moreHtml();
     }
 
     llmaA11y.keepFocus(list, () => list.innerHTML = html);
     llmaBindThreadListEvents(list);
+    list.querySelector('.llma-empty-new-btn')?.addEventListener('click', () => document.getElementById('llma-new-thread-btn')?.click());
+    if (customGroups && llmaGroups.loaded) llmaGroups.bind(list, customEntries);
+    if (editingGroup) {
+        let input = list.querySelector('#llma-group-name');
+        if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(...groupSelection); }
+    }
+    else if (focusedDisclosure && focusedGroupId !== undefined) {
+        Array.from(list.querySelectorAll('.llma-custom-group')).find(section => section.dataset.groupId == focusedGroupId)
+            ?.querySelector('.llma-custom-group-toggle')?.focus({ preventScroll: true });
+    }
     if (llmaThreadSelectMode) {
         llmaUpdateBulkCount(); // the visible set changed (search, new chat): refresh Select-all state
     }
@@ -463,7 +510,7 @@ function llmaBindThreadListEvents(list) {
     list.querySelectorAll('.llma-thread-item').forEach(item => {
         item.addEventListener('click', (e) => {
             // Swallow clicks on hover-only action buttons; they handle their own events.
-            if (e.target.closest('.llma-thread-del, .llma-thread-rename, .llma-thread-pin, .llma-thread-rename-input, .llma-thread-branch-toggle, .llma-session-toggle')) {
+            if (e.target.closest('.llma-thread-del, .llma-thread-rename, .llma-thread-pin, .llma-thread-rename-input, .llma-thread-branch-toggle, .llma-session-toggle, .llma-chat-organize-toggle')) {
                 return;
             }
             // In select mode, clicking the row toggles the checkbox instead of switching threads.
@@ -481,7 +528,7 @@ function llmaBindThreadListEvents(list) {
                 llmaSwitchThread(item.dataset.id);
             }
             else {
-                llmaInvalidateThreadNavigation();
+                if (!llmaAttachmentReading()) llmaInvalidateThreadNavigation();
             }
         });
         item.addEventListener('keydown', (e) => {
@@ -531,20 +578,20 @@ function llmaBindThreadListEvents(list) {
     });
 }
 
-/** Current sidebar grouping: 'date' (default), 'assistant' or 'workspace'. Remembered per browser. */
+/** Current sidebar grouping, remembered per browser. */
 function llmaThreadGroupMode() {
     try {
         let mode = localStorage.getItem('llma_thread_group');
-        return ['workspace', 'assistant'].includes(mode) ? mode : 'date';
+        return ['workspace', 'assistant', 'date', 'groups'].includes(mode) ? mode : 'date';
     }
     catch {
         return 'date';
     }
 }
 
-/** Flip the sidebar grouping, remember it, and re-render. */
-function llmaToggleThreadGroupMode() {
-    let next = { date: 'assistant', assistant: 'workspace', workspace: 'date' }[llmaThreadGroupMode()];
+/** Change the sidebar grouping, remember it, and re-render. */
+function llmaSetThreadGroupMode(next) {
+    if (!['groups', 'date', 'assistant', 'workspace'].includes(next)) return;
     try {
         localStorage.setItem('llma_thread_group', next);
     }
@@ -557,7 +604,7 @@ function llmaToggleThreadGroupMode() {
 function llmaSyncGroupToggle() {
     const btn = document.getElementById('llma-thread-group-toggle');
     if (btn) {
-        btn.textContent = translate({ assistant: 'By assistant', date: 'By date', workspace: 'By workspace' }[llmaThreadGroupMode()]);
+        btn.value = llmaThreadGroupMode();
     }
 }
 
@@ -674,8 +721,21 @@ function llmaSetupBulkBar() {
     const groupBtn = document.getElementById('llma-thread-group-toggle');
     if (groupBtn && !groupBtn.dataset.llmaBound) {
         groupBtn.dataset.llmaBound = '1';
-        groupBtn.addEventListener('click', llmaToggleThreadGroupMode);
+        groupBtn.addEventListener('change', () => llmaSetThreadGroupMode(groupBtn.value));
         llmaSyncGroupToggle();
+    }
+    const newGroup = document.getElementById('llma-group-new');
+    if (newGroup && !newGroup.dataset.llmaBound) {
+        newGroup.dataset.llmaBound = '1';
+        newGroup.addEventListener('click', async () => {
+            if (!llmaGroups.loaded) await llmaGroups.load({ notify: true });
+            if (!llmaGroups.loaded) return;
+            llmaLibrary.clear();
+            llmaGroups.editor = { id: '', name: '' };
+            llmaGroups.uiVersion++;
+            llmaGroups.focusEditor = true;
+            llmaSetThreadGroupMode('groups');
+        });
     }
     const toggle = document.getElementById('llma-thread-select-toggle');
     if (toggle && !toggle.dataset.llmaBound) {
@@ -873,6 +933,10 @@ async function llmaCreateThread(assistantId) {
 
 // -- Switch Thread --
 async function llmaSwitchThread(threadId) {
+    if (llmaAttachmentReading()) {
+        llmaShowToast(translate('Wait for the attachment to finish loading before switching chats.'), 'info');
+        return;
+    }
     if (LLMAState.isGenerating) {
         llmaShowToast('Stop generation before switching chats', 'info');
         return;
@@ -883,16 +947,27 @@ async function llmaSwitchThread(threadId) {
     try {
         await llmaLeafCoordinator.settled(threadId);
         if (navigationVersion != llmaThreadNavigationVersion) return;
+        let modeRevision = llmaCodeMode.modeRevision(threadId);
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
         // A turn may have started while the chat was loading. Keep its live approval controls attached.
         if (LLMAState.isGenerating || navigationVersion != llmaThreadNavigationVersion) {
             return;
         }
+        if (modeRevision != llmaCodeMode.modeRevision(threadId)) {
+            // A conversion completed while this older thread snapshot was in flight.
+            return await llmaSwitchThread(threadId);
+        }
         const thread = result?.thread
             ? (typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread)
             : null;
         if (!thread) { llmaShowToast('Chat not found', 'error'); return; }
+        if (thread.mode == 'code' && !llmaCodeMode.canUse) {
+            llmaShowToast(translate('Code mode needs the LLM Code Mode permission.'), 'error');
+            return;
+        }
         llmaLeafCoordinator.unconfirmed.delete(threadId);
+
+        if (!llmaCodeMode.saveDraft()) return;
 
         LLMAState.activeThreadId    = thread.id;
         LLMAState.activeThreadContextProfile = thread.contextProfile || null;
@@ -909,6 +984,7 @@ async function llmaSwitchThread(threadId) {
         if (typeof llmaUpdateMemoryToggleBtn === 'function') llmaUpdateMemoryToggleBtn();
         if (typeof llmaSetApprovalMode === 'function') llmaSetApprovalMode(thread.approvalMode || 'auto', false);
         llmaCodeMode.onThreadLoaded(thread);
+        llmaCodeMode.restoreDraft();
         llmaSessions.onThreadLoaded(thread);
         llmaSessions.adoptStatus(thread);
         llmaRewriteControls.onThreadLoaded(thread);
@@ -1170,7 +1246,28 @@ function llmaFilterThreads(query) {
 }
 
 // -- UI State Helpers --
-function llmaShowWelcome() {
+function llmaShowWelcome({ saveCurrent = true } = {}) {
+    let hadActiveThread = !!LLMAState.activeThreadId;
+    if (saveCurrent && llmaAttachmentReading()) {
+        llmaShowToast(translate('Wait for the attachment to finish loading before switching chats.'), 'info');
+        return;
+    }
+    if (saveCurrent && !hadActiveThread && (LLMAState.attachedImage || llmaChatDocuments.hasPending())) {
+        llmaShowToast(translate('Send or remove the attachment before switching chats.'), 'info');
+        return;
+    }
+    if (saveCurrent && LLMAState.activeThreadId) {
+        if (LLMAState.isGenerating) {
+            llmaShowToast(translate('Stop generation before switching chats'), 'info');
+            return;
+        }
+        if (!llmaCodeMode.saveDraft()) return;
+        let input = document.getElementById('llma-input');
+        if (input) {
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
     llmaInvalidateThreadNavigation();
     const welcome = document.getElementById('llma-welcome');
     const chat    = document.getElementById('llma-chat-panel');
@@ -1178,6 +1275,7 @@ function llmaShowWelcome() {
     if (chat)    chat.style.display    = 'none';
     llmaPlaceModelPicker();
     LLMAState.activeThreadId = null;
+    if (saveCurrent && hadActiveThread) llmaCodeMode.restoreDraft();
     llmaSessions.onThreadLoaded(null);
     LLMAState.activeThreadAssistantId = null;
     LLMAState.messages = [];

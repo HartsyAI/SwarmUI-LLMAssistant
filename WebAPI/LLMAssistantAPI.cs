@@ -252,6 +252,8 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(ModelEndpoints.LLMAssistantDownloadModel, true, PermSharedWrite);
         // Threads
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantGetThreads, false, PermThreads);
+        API.RegisterAPICall(ChatOrganizationEndpoints.LLMAssistantGetChatOrganization, false, PermThreads);
+        API.RegisterAPICall(ChatOrganizationEndpoints.LLMAssistantOrganizeChats, true, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantGetThread, false, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantDeleteThread, true, PermThreads);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantRenameThread, true, PermThreads);

@@ -368,7 +368,7 @@ public static class ThreadEndpoints
         // Reading the chats the first time (or after they changed) is storage work: off the request thread.
         List<SearchDoc> docs = await Task.Run(() => cache.Refresh(threadIndex, id => ThreadStorageService.GetThread(session.User, id), row =>
             row["sessionStatus"]?.ToString() != SessionStatuses.Archived
-            && (string.IsNullOrEmpty(mode) || (row["mode"]?.ToString() ?? ThreadModes.Chat) == mode)));
+            && (string.IsNullOrEmpty(mode) || (row["mode"]?.ToString() == ThreadModes.Code ? ThreadModes.Code : ThreadModes.Chat) == mode)));
         SearchPage page = ThreadSearch.Search(docs, query, limit, offset);
         JArray results = [];
         foreach (SearchHit hit in page.Hits)

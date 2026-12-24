@@ -40,6 +40,54 @@ public static class ThreadStorageService
         }
     }
 
+    /// <summary>Runs an extension-owned metadata operation with a current, readable index under the thread write lock. Unlike the ordinary
+    /// sidebar reader, it reports a damaged index so a metadata edit cannot replace a saved layout with an empty one. Callers must take any
+    /// other locks only inside <paramref name="operation"/>, after this lock, and must not hold them while entering this method.</summary>
+    internal static T WithIndexLock<T>(User user, Func<JArray, string, T> operation)
+    {
+        lock (ThreadWriteLock)
+        {
+            // This metadata operation must read the current user record: GenericDataCache is keyed by user ID and can outlive a deleted/recreated user.
+            // The thread write lock keeps this direct read in step with the normal write-through index updates.
+            string raw = user.GetGenericData(DataName, IndexKey);
+            if (string.IsNullOrEmpty(raw))
+            {
+                return operation([], null);
+            }
+            JArray index;
+            try
+            {
+                index = JArray.Parse(raw);
+            }
+            catch (JsonException)
+            {
+                return operation(null, "The chat index could not be read; chat organization was not changed.");
+            }
+            // An incomplete row could hide a real chat or misclassify its mode. Refuse to mutate its organization rather than prune it.
+            if (index.Any(token => token is not JObject row || row["id"]?.Type != JTokenType.String || string.IsNullOrEmpty(row.Value<string>("id"))
+                || row["mode"] is { Type: not (JTokenType.String or JTokenType.Null) }
+                || row["mode"]?.Type == JTokenType.String && !string.IsNullOrEmpty(row.Value<string>("mode")) && !ThreadModes.IsValid(row.Value<string>("mode"))
+                || row[Sessions.SessionFields.Parent] is { Type: not (JTokenType.String or JTokenType.Null) }))
+            {
+                return operation(null, "The chat index could not be read; chat organization was not changed.");
+            }
+            // An old index can contain duplicate rows. Equivalent classifications are harmless, but conflicting ones make it unsafe to decide which placements to retain.
+            Dictionary<string, (string Mode, bool IsSession)> seen = new(StringComparer.Ordinal);
+            foreach (JObject row in index.OfType<JObject>())
+            {
+                string id = row.Value<string>("id");
+                (string Mode, bool IsSession) classification = (row.Value<string>("mode") == ThreadModes.Code ? ThreadModes.Code : ThreadModes.Chat,
+                    !string.IsNullOrEmpty(row.Value<string>(Sessions.SessionFields.Parent)));
+                if (seen.TryGetValue(id, out (string Mode, bool IsSession) previous) && previous != classification)
+                {
+                    return operation(null, "The chat index could not be read; chat organization was not changed.");
+                }
+                seen[id] = classification;
+            }
+            return operation(index, null);
+        }
+    }
+
     /// <summary>Gets a full thread by ID. The returned blob is guaranteed branch-shaped (every message
     /// carries <c>parentId</c> and the thread carries <c>activeLeafId</c>) via lazy migration.</summary>
     public static JObject GetThread(User user, string threadId)

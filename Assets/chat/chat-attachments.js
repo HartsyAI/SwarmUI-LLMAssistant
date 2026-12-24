@@ -8,6 +8,9 @@
 (function () {
     'use strict';
 
+    /** Image files being read before their previews can be attached to the current chat. */
+    let imageReads = 0;
+
     // Caption styles. Mirrors CaptionImageTool.StyleInstructions on the server. If you add a style
     // in C# also add it here so the dropdown stays in sync (defaults match the server's enum).
     const LLMA_CAPTION_STYLES = [
@@ -114,16 +117,31 @@
             if (attachFile) attachFile.value = '';
             return;
         }
-        const dataUrl = await llmaFileToBase64(file);
-        llmaReleaseAttachment();
-        LLMAState.attachedImage = {
-            kind:      'image',
-            base64:    llmaDataUrlToBase64(dataUrl),
-            mediaType: llmaDataUrlMediaType(dataUrl),
-            dataUrl:   dataUrl,
-        };
-        llmaShowAttachmentPreview(dataUrl);
-        if (attachFile) attachFile.value = '';
+        const threadId = LLMAState.activeThreadId;
+        const navigationVersion = llmaThreadNavigationVersion;
+        imageReads++;
+        try {
+            const dataUrl = await llmaFileToBase64(file);
+            if (threadId != LLMAState.activeThreadId || navigationVersion != llmaThreadNavigationVersion) {
+                llmaShowToast(translate('The chat changed before the image was ready. Attach it again.'), 'info');
+                return;
+            }
+            llmaReleaseAttachment();
+            LLMAState.attachedImage = {
+                kind:      'image',
+                base64:    llmaDataUrlToBase64(dataUrl),
+                mediaType: llmaDataUrlMediaType(dataUrl),
+                dataUrl:   dataUrl,
+            };
+            llmaShowAttachmentPreview(dataUrl);
+        }
+        catch (error) {
+            llmaShowToast(translate('Could not read the image.'), 'error');
+        }
+        finally {
+            imageReads--;
+            if (attachFile) attachFile.value = '';
+        }
     }
 
     /** "12.3 MB" style size text. File-private. */
@@ -444,6 +462,7 @@
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaHandlePaste         = llmaHandlePaste;
     window.llmaHandleAttach        = llmaHandleAttach;
+    window.llmaAttachmentReading   = () => imageReads > 0;
     window.llmaAttachKind          = llmaAttachKind;
     window.llmaClearAttachment     = llmaClearAttachment;
     window.llmaRestoreAttachment   = llmaRestoreAttachment;
