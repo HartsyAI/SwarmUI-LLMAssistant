@@ -291,9 +291,9 @@ public sealed partial class TaskRuntime
 
     internal ScheduleRunResult StartLocal()
     {
-        IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(_schedule))
+        IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(_user, _schedule))
             ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
-        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(_schedule)) && scopeLease is null)
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(_user, _schedule)) && scopeLease is null)
             return new(false, null, null, "Workspace settings are changing. Try again.");
         try { Begin(); }
         catch { scopeLease?.Dispose(); throw; }

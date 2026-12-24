@@ -235,9 +235,9 @@ public static class ScheduleService
         {
             return Skipped(user, scheduleId, "The user no longer has permission to run schedules.", nowUtc);
         }
-        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule))
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule))
             ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
-        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
         {
             if (scopeLease is null) return Skipped(user, scheduleId, "Workspace settings are changing. Try again.", nowUtc);
             if (ScheduleWorkspaceScope.Error(user, schedule) is string scopeError) return Skipped(user, scheduleId, scopeError, nowUtc);
@@ -421,12 +421,12 @@ public static class ScheduleService
     {
         thread[ScheduleFields.HostMarker] = schedule[ScheduleFields.Id];
         thread["approvalMode"] = mode;
+        ScheduleWorkspaceScope.ApplyToThread(schedule, thread);
         if (schedule["task"] is JObject task)
         {
             thread["assistantId"] = TaskRuntime.AssistantFor(user, schedule, settings);
             thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
             thread["workspace"] = task["workspace"];
-            ScheduleWorkspaceScope.ApplyToThread(schedule, thread);
         }
         PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
         if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())

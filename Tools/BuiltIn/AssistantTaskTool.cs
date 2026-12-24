@@ -218,9 +218,9 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
         {
             return Failed(error);
         }
-        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(record))
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, record))
             ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
-        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(record)))
+        if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, record)))
         {
             if (scopeLease is null) return Failed("Workspace settings are changing. Try again.");
             if (previous is null)

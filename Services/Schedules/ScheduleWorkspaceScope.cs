@@ -14,9 +14,31 @@ internal static class ScheduleWorkspaceScope
         or NotSupportedException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException;
     internal static string Workspace(JObject schedule) => schedule?["task"]?.Value<string>("workspace");
 
-    internal static JObject Descriptor(JObject schedule) => new()
+    /// <summary>Legacy Chat schedules can explicitly enable Code handlers without naming a workspace; they use the default.</summary>
+    internal static string ForTask(User user, JObject schedule)
     {
-        ["mode"] = "code", ["workspace"] = Workspace(schedule),
+        string workspace = Workspace(schedule);
+        if (!string.IsNullOrEmpty(workspace)) return workspace;
+        if (schedule?[ScheduleFields.ToolIds] is not JArray ids) return null;
+        JObject settings = null;
+        foreach (JToken item in ids)
+        {
+            if (item.Type != JTokenType.String) continue;
+            string id = item.Value<string>();
+            if (ToolConstants.CodeIds.Contains(id)) return "user:default";
+            settings ??= SettingsService.GetMergedSettings(user);
+            string handler = ToolRegistryService.GetTool(id, settings, user)?.Value<string>("handlerId");
+            if (ToolConstants.CodeIds.Contains(handler)) return "user:default";
+        }
+        return null;
+    }
+
+    internal static Workspace Resolve(User user, string id)
+        => WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
+
+    internal static JObject Descriptor(User user, JObject schedule) => new()
+    {
+        ["mode"] = "code", ["workspace"] = ForTask(user, schedule),
         ["projectId"] = schedule[Project]?.DeepClone(), ["projectRevision"] = schedule[Revision]?.DeepClone()
     };
 
@@ -39,12 +61,12 @@ internal static class ScheduleWorkspaceScope
 
     private static string Check(User user, JObject schedule)
     {
-        string workspace = Workspace(schedule);
+        string workspace = ForTask(user, schedule);
         if (string.IsNullOrEmpty(workspace)) return null;
-        if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || WorkspaceService.Resolve(user, workspace) is null)
+        if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || Resolve(user, workspace) is null)
             return "The task's workspace is no longer available. Review it in Tasks.";
         string saved = schedule.Value<string>(Token);
-        string live = WorkspaceScope.Compute(user, Descriptor(schedule));
+        string live = WorkspaceScope.Compute(user, Descriptor(user, schedule));
         return string.IsNullOrEmpty(saved) || live is null || saved != live
             ? "The task's workspace needs review. Open Tasks and confirm its current folders before running it." : null;
     }
@@ -58,8 +80,8 @@ internal static class ScheduleWorkspaceScope
 
     private static string BindCurrent(User user, JObject schedule, bool refreshProject)
     {
-        string workspace = Workspace(schedule);
-        if (string.IsNullOrEmpty(workspace) || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || WorkspaceService.Resolve(user, workspace) is null)
+        string workspace = ForTask(user, schedule);
+        if (string.IsNullOrEmpty(workspace) || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || Resolve(user, workspace) is null)
             return "Choose an available workspace.";
         if (schedule.Value<string>(Project) is { Length: > 0 } projectId)
         {
@@ -70,7 +92,7 @@ internal static class ScheduleWorkspaceScope
                 return "A project folder is unavailable. Review the project before confirming this task.";
             if (refreshProject) schedule[Revision] = project.Value<long>("revision");
         }
-        string token = WorkspaceScope.Compute(user, Descriptor(schedule));
+        string token = WorkspaceScope.Compute(user, Descriptor(user, schedule));
         if (token is null) return "The workspace could not be confirmed. Review its project and folders.";
         schedule[Token] = token;
         return null;

@@ -81,6 +81,30 @@ public class ScheduleWorkspaceScopeTests
             (JObject replacement, string replacementError) = ScheduleService.EnsureHost(user, ScheduleStore.Get(user, "task-one"), new JObject());
             Assert.Null(replacementError);
             Assert.Equal(token, replacement.Value<string>("scopeToken"));
+            JObject ordinary = new() { ["id"] = "roleplay", ["toolIds"] = new JArray("memory_read") };
+            Assert.Null(ScheduleWorkspaceScope.ForTask(user, ordinary));
+            Assert.Null(ScheduleWorkspaceScope.Error(user, ordinary));
+            JObject legacyCode = new() { ["id"] = "legacy-code", ["title"] = "Legacy Code", ["assistantId"] = "default", ["approvalMode"] = "ask",
+                ["toolIds"] = new JArray(ToolConstants.CodeRead), ["trigger"] = new JObject { ["kind"] = "every", ["everyMinutes"] = 60 } };
+            Assert.Equal("user:default", ScheduleWorkspaceScope.ForTask(user, legacyCode));
+            Assert.Contains("review", ScheduleWorkspaceScope.Error(user, legacyCode), StringComparison.OrdinalIgnoreCase);
+            Assert.True(ScheduleStore.Save(user, legacyCode));
+            JObject legacyPreview = (JObject)legacyCode.DeepClone();
+            Assert.Null(ScheduleWorkspaceScope.Bind(user, legacyPreview, true));
+            string legacyToken = legacyPreview.Value<string>(ScheduleWorkspaceScope.Token);
+            JObject legacyConfirmed = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "legacy-code", ["confirmWorkspaceScope"] = legacyToken });
+            Assert.True(legacyConfirmed.Value<bool>("success"));
+            (JObject legacyRunHost, string legacyHostError) = ScheduleService.EnsureHost(user, ScheduleStore.Get(user, "legacy-code"), new JObject());
+            Assert.Null(legacyHostError);
+            Assert.Equal("chat", legacyRunHost.Value<string>("mode"));
+            Assert.Equal(legacyToken, legacyRunHost.Value<string>("scopeToken"));
+            (JObject legacyRun, string legacyRunError) = SessionManager.CreateChild(user, legacyRunHost, "model", new("Run", null, null, "ask", null), new() { MaxDepth = 1, MaxChildrenPerParent = 4 }, new JObject());
+            Assert.Null(legacyRunError);
+            Assert.Equal(legacyToken, legacyRun.Value<string>("scopeToken"));
+            JObject advancedChat = new() { ["id"] = "advanced-chat", ["toolIds"] = new JArray(ToolConstants.CodeRead),
+                ["task"] = new JObject { ["mode"] = "independent" } };
+            Assert.Equal("user:default", ScheduleWorkspaceScope.ForTask(user, advancedChat));
+            Assert.Contains("review", ScheduleWorkspaceScope.Error(user, advancedChat), StringComparison.OrdinalIgnoreCase);
             saved[ScheduleWorkspaceScope.Token] = "old";
             Assert.Contains("review", ScheduleWorkspaceScope.Error(user, saved), StringComparison.OrdinalIgnoreCase);
 

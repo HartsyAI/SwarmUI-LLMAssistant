@@ -32,7 +32,7 @@ public static class ScheduleEndpoints
             schedule["triggerText"] = TaskRules.Describe(schedule, now);
             try
             {
-                if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.Workspace(schedule)))
+                if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
                 {
                     using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
                     if (scopeLease is not null && ScheduleWorkspaceScope.Error(user, schedule) is string scopeError)
@@ -47,8 +47,8 @@ public static class ScheduleEndpoints
                                 (JObject project, _) = ProjectStore.Get(user, projectId);
                                 roots.AddRange((project?["members"] as JArray ?? []).OfType<JObject>().Select(m => m.Value<string>("workspaceId")));
                             }
-                            else roots.Add(ScheduleWorkspaceScope.Workspace(preview));
-                            schedule["scopeReviewFolders"] = new JArray(roots.Select(id => WorkspaceService.Resolve(user, id)?.Root)
+                            else roots.Add(ScheduleWorkspaceScope.ForTask(user, preview));
+                            schedule["scopeReviewFolders"] = new JArray(roots.Select(id => ScheduleWorkspaceScope.Resolve(user, id)?.Root)
                                 .Where(path => path is not null).Select(path => PathSandbox.RealPath(Path.GetFullPath(path))));
                             schedule["scopeReviewToken"] = preview[ScheduleWorkspaceScope.Token];
                         }
@@ -289,12 +289,12 @@ public static class ScheduleEndpoints
         {
             return Fail(error);
         }
-        string workspaceForScope = ScheduleWorkspaceScope.Workspace(schedule);
+        string workspaceForScope = ScheduleWorkspaceScope.ForTask(user, schedule);
         using IDisposable scopeLease = !string.IsNullOrEmpty(workspaceForScope) ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
         if (!string.IsNullOrEmpty(workspaceForScope))
         {
             if (scopeLease is null) return Fail("Workspace settings are changing. Try again.");
-            if (existing is null || workspaceForScope != ScheduleWorkspaceScope.Workspace(existing))
+            if (existing is null || workspaceForScope != ScheduleWorkspaceScope.ForTask(user, existing))
             {
                 // A selector shows an identifier, not necessarily the current physical folders.
                 // Explicit review binds that scope after the saved task can display the roots.
