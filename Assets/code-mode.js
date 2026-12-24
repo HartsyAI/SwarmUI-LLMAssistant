@@ -813,7 +813,8 @@ class LLMACodeMode {
         let project = this.project && llmaProjects.projects.find(item => item.id == this.project.id);
         let projectConfirmed = !this.project;
         let actualProject = this.project ? { ...this.project } : null;
-        let actualScope = this.scopeToken;
+        let previousScope = this.scopeToken;
+        let actualScope = previousScope;
         const workspaceValue = value => {
             if (value === null || value === undefined || value === '') return 'user:default';
             if (typeof value != 'string' || !value.trim()) throw new Error('Invalid workspace');
@@ -860,7 +861,7 @@ class LLMACodeMode {
                 if (project) projectConfirmed = thread.projectId == project.id && thread.projectRevision == project.revision;
                 actualScope = thread.scopeToken || null;
                 // A transport failure may mean the write is still in flight even if this read is older.
-                if (uncertain) actual = null;
+                if (uncertain && (actual != requested || !actualScope || actualScope == previousScope)) actual = null;
             }
             catch { actual = null; }
         }
