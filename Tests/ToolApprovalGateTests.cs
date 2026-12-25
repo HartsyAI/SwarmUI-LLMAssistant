@@ -40,6 +40,24 @@ public class ToolApprovalGateTests
     }
 
     [Fact]
+    public async Task ForcedIsolationApprovalInAutoShowsPinnedRepositoryAndCommitAndHonorsDenial()
+    {
+        JObject seen = null;
+        (ToolApprovalGate gate, RecordingChatSink sink, PendingRequestRegistry<string> pending, _) = Make("auto");
+        sink.OnApproval = request =>
+        {
+            seen = request;
+            pending.TryResolve(Owner, request["approvalId"].ToString(), "deny");
+            return Task.CompletedTask;
+        };
+        JObject args = new() { ["isolation"] = "worktree", ["workspaceId"] = "root:repo", ["baseCommit"] = new string('a', 40) };
+        JObject refusal = await gate.CheckAsync("session_start", ToolRisk.Exec, args, "isolated", CancellationToken.None, forceAsk: true);
+        Assert.True(refusal.Value<bool>("denied"));
+        Assert.Equal("root:repo", seen["arguments"]?["workspaceId"]?.ToString());
+        Assert.Equal(new string('a', 40), seen["arguments"]?["baseCommit"]?.ToString());
+    }
+
+    [Fact]
     public async Task AskModeLetsReadsThroughWithoutAsking()
     {
         (ToolApprovalGate gate, RecordingChatSink sink, _, _) = Make("ask");

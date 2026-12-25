@@ -191,6 +191,25 @@ public static class ToolExecutorService
                 grantScope = new JArray(selectedWorkspace.Id, selectedRoot,
                     scopedThread?["projectId"]?.DeepClone(), scopedThread?["projectRevision"]?.DeepClone(), scopedThread?["scopeToken"]?.DeepClone()).ToString(Newtonsoft.Json.Formatting.None);
             }
+            bool isolatedSession = handler is Tools.BuiltIn.SessionStartTool && args?["isolation"]?.Type == JTokenType.String
+                && args.Value<string>("isolation")?.Trim() == "worktree";
+            if (isolatedSession && (session?.User?.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec) != true || gate?.InteractiveChat != true))
+                return Error("An isolated session requires shell permission and an interactive approval in chat.");
+            if (isolatedSession && ValidateWorkspaceScope(session, threadId, expectedScope) is JObject isolationScopeError) return isolationScopeError;
+            if (isolatedSession)
+            {
+                if (SwarmUI.Core.Program.NoPersist) return Error(ProjectWorktrees.NoPersistError);
+                if (args["workspaceId"] is JToken selectedId && selectedId.Type != JTokenType.String) return Error("workspaceId must be a string.");
+                JObject parent = ThreadStorageService.GetThread(session.User, threadId);
+                (Workspace checkout, string memberError) = ProjectWorktrees.ResolveMember(session.User, parent, args.Value<string>("workspaceId")?.Trim());
+                if (checkout is null) return Error(memberError);
+                (string commit, string headError) = await ProjectWorktrees.Head(checkout, ct);
+                if (headError is not null) return Error(headError);
+                // These are computed by the server, not trusted model arguments, and are shown in the approval.
+                args["workspaceId"] = checkout.Id;
+                args["baseCommit"] = commit;
+            }
+            if (isolatedSession) forceAsk = true;
             // Approval: ask the user (or refuse, in plan mode) before anything that changes something. Placed after permissions, so a user who may
             // not run the tool is never asked, and before the rate limit, so a refused call does not use up the budget. Waiting here is not
             // part of the tool's own timeout, which starts below.
@@ -219,6 +238,10 @@ public static class ToolExecutorService
                 if (current.Id != selectedWorkspace.Id || !string.Equals(PathSandbox.RealPath(Path.GetFullPath(current.Root)), selectedRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     return Error("The workspace changed while approval was pending. Please try again.");
             }
+            if (isolatedSession && ValidateWorkspaceScope(session, threadId, expectedScope) is JObject isolationChanged) return isolationChanged;
+            if (isolatedSession && (session?.User?.HasPermission(LLMAssistantAPI.PermToolSessions) != true
+                || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode) || !session.User.HasPermission(LLMAssistantAPI.PermToolShellExec)))
+                return Error("Session, Code Mode or shell permission was revoked while approval was pending.");
             // Permission may have been revoked while a hook or approval was waiting. Recheck every
             // Code handler, including aliases and noninteractive calls, just before it can run.
             if (handler is Tools.BuiltIn.CodeToolBase && (session?.User is null || !session.User.HasPermission(LLMAssistantAPI.PermCodeMode)))
@@ -251,6 +274,7 @@ public static class ToolExecutorService
                 ThreadId = threadId,
                 ModelId = modelId,
                 ApprovalMode = gate?.Mode,
+                ExpectedScope = expectedScope,
                 ToolId = toolId,
                 CallId = callId,
                 ToolDef = tool,

@@ -33,6 +33,7 @@ public static class WorkspaceEndpoints
         if (detachProject)
         {
             if (string.IsNullOrEmpty(projectId)) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat is not bound to a project." });
+            if (thread[ProjectWorktrees.Field] is not null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat has worktrees. Start a new standalone chat; the existing worktree files will be preserved." });
             thread.Remove("projectId");
             thread.Remove("projectRevision");
         }
@@ -470,7 +471,7 @@ public static class WorkspaceEndpoints
                 failure = new JObject { ["success"] = false, ["error"] = "This chat's project binding is invalid." };
                 return null;
             }
-            (Workspace member, string error) = ProjectStore.ResolveMember(session.User, thread.Value<string>("projectId"), workspaceId, revision);
+            (Workspace member, string error) = ProjectWorktrees.ResolveMember(session.User, thread, workspaceId);
             if (member is null)
             {
                 failure = new JObject { ["success"] = false, ["error"] = error };

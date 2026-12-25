@@ -69,7 +69,7 @@ public abstract class CodeToolBase : ToolHandler
                 failure = Fail("This chat's project binding is invalid. Open a new project chat.");
                 return null;
             }
-            (Workspace member, string error) = ProjectStore.ResolveMember(user, projectId, selected, revision);
+            (Workspace member, string error) = ProjectWorktrees.ResolveMember(user, thread, selected);
             if (member is null) failure = Fail(error);
             else if (WorkspaceService.ResolveForThread(user, thread) is null)
             {

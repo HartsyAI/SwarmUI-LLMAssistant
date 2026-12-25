@@ -263,6 +263,12 @@ public static class ScheduleEndpoints
             return Fail($"There is no assistant '{assistantId}'.");
         }
         HashSet<string> allowed = SessionManager.EffectiveToolIds(user, null, assistantId);
+        string linkedId = ((request["task"] ?? existing?["task"]) as JObject)?["threadId"]?.ToString();
+        // A new link and a worktree bind must not pass their checks concurrently. Existing linked
+        // schedules already prevent a chat's workspace from being changed and remain editable.
+        bool newLink = !string.IsNullOrEmpty(linkedId) && linkedId != existing?["task"]?["threadId"]?.ToString();
+        using IDisposable linkedLease = newLink ? WorkspaceOperationCoordinator.TryBegin(user, linkedId, null, out _) : null;
+        if (newLink && linkedLease is null) return Fail("This conversation's workspace is unavailable or changing. Open it and try again.");
         if ((request["task"] ?? existing?["task"]) is JObject task)
         {
             if (task["threadId"]?.ToString() is { Length: > 0 } chatId
@@ -270,6 +276,9 @@ public static class ScheduleEndpoints
             {
                 return Fail("Choose one of your own conversations.");
             }
+            if (task["threadId"]?.ToString() is { Length: > 0 } linked
+                && ScheduleWorkspaceScope.ThreadError(ThreadStorageService.GetThread(user, linked)) is string worktreeError)
+                return Fail(worktreeError);
             if (task["workspace"]?.ToString() is { Length: > 0 } workspace)
             {
                 if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || string.IsNullOrWhiteSpace(workspace) || WorkspaceService.Resolve(user, workspace) is null)

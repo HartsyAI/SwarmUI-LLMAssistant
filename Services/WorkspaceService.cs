@@ -120,6 +120,7 @@ public static class WorkspaceService
     /// <summary>The workspace a thread works in: the one saved on it, or the user's default when it has none. Null when it names one the user may no longer use.</summary>
     public static Workspace ResolveForThread(User user, JObject thread)
     {
+        if (thread?["worktreePending"] is not null) return null;
         if (thread?["projectId"] is { Type: not JTokenType.Null })
         {
             if (thread["projectId"].Type != JTokenType.String || thread["workspace"]?.Type != JTokenType.String
@@ -127,7 +128,7 @@ public static class WorkspaceService
             {
                 return null;
             }
-            return ProjectStore.ResolveMember(user, thread.Value<string>("projectId"), thread.Value<string>("workspace"), revision).Workspace;
+            return ProjectWorktrees.ResolveMember(user, thread, thread.Value<string>("workspace")).Workspace;
         }
         return Resolve(user, thread?["workspace"]?.ToString());
     }

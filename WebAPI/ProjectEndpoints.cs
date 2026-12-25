@@ -24,6 +24,8 @@ public static class ProjectEndpoints
             : WorkspaceOperationCoordinator.TryBeginChange(session.User, threadId, expectedWorkspace, out error, expectedScope: expectedScope, allowStaleScope: true);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = error });
         JObject binding = ThreadStorageService.GetThread(session.User, threadId);
+        if (binding?[ProjectWorktrees.Field] is not null)
+            return Task.FromResult(new JObject { ["success"] = false, ["error"] = "This chat has worktrees. Start a new standalone chat; the existing worktree files will be preserved." });
         if (binding?.Value<string>("mode") != "code" || binding.Value<string>("projectId") != expectedProjectId
             || WorkspaceService.Resolve(session.User, workspaceId == "user:default" ? "" : workspaceId) is null)
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = "The chat or target workspace is unavailable." });

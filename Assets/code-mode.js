@@ -44,6 +44,7 @@ class LLMACodeMode {
         /** A project draft or the project bound to the visible chat. */
         this.pendingProject = null;
         this.project = null;
+        this.worktrees = {};
         /** The chat's task list: [{content, status}]. */
         this.todos = [];
         /** The panel tab showing: 'files', 'changes', 'terminal' or 'tasks'. */
@@ -424,6 +425,7 @@ class LLMACodeMode {
         this.pendingWorkspace = '';
         this.pendingProject = null;
         this.project = thread?.projectId ? { id: thread.projectId, revision: thread.projectRevision } : null;
+        this.worktrees = thread?.worktrees || {};
         this.savedMode = thread?.mode == 'code' ? 'code' : 'chat';
         this.mode = this.savedMode == 'code' && this.canUse ? 'code' : 'chat';
         if (oldMode != this.mode) {
@@ -560,6 +562,7 @@ class LLMACodeMode {
         this.pendingWorkspace = this.workspaceId || this.pendingWorkspace;
         this.pendingProject = this.project || this.pendingProject;
         this.project = null;
+        this.worktrees = {};
         this.workspaceId = '';
         this.scopeToken = null;
         this.detachSourceCandidate = null;
@@ -629,7 +632,11 @@ class LLMACodeMode {
         let activeProject = this.project || this.pendingProject;
         let project = activeProject && llmaProjects.projects.find(item => item.id == activeProject.id);
         let choices = activeProject ? this.workspaces.filter(w => project?.members.some(member => member.workspaceId == w.id)) : this.workspaces;
-        let options = choices.map(w => `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`)}</option>`);
+        let options = choices.map(w => {
+            let label = w.userOwned ? w.label : `${w.label} (${translate('shared folder')})`;
+            if (this.worktrees?.[w.id]) label += ` — ${translate('worktree created on')}: ${this.worktrees[w.id].branch}`;
+            return `<option value="${llmaEscapeHtml(w.id)}">${llmaEscapeHtml(label)}</option>`;
+        });
         // A revoked or missing workspace must not appear to have silently changed to another one.
         if (!choices.some(w => w.id == current)) {
             options.unshift(`<option value="${llmaEscapeHtml(current)}" disabled>${llmaEscapeHtml(translate('Unavailable workspace') + ': ' + current)}</option>`);
@@ -1062,9 +1069,11 @@ class LLMACodeMode {
             + `<li class="nav-item"><button type="button" class="nav-link${open('tasks')}" data-code-tab="tasks"${current('tasks')}>${translate('Tasks')}${badge(this.todos.length)}</button></li>`
             + (LLMAState.activeThreadId && !this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-review-workspace" title="${translate('Review this chat’s workspace')}">${translate('Review folder')}</button></li>` : '')
             + (LLMAState.activeThreadId && this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-detach-project">${translate('Detach project')}</button></li>` : '')
+            + (LLMAState.activeThreadId && this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-manage-worktree">${translate('Worktrees')}</button></li>` : '')
+            + (LLMAState.activeThreadId && this.project ? `<li class="nav-item"><button type="button" class="btn btn-sm llma-preview-stack">${translate('PR stack')}</button></li>` : '')
             + `<li class="nav-item ms-auto"><button type="button" class="basic-button llma-wide-toggle" aria-label="${translate('Expand workspace')}" aria-pressed="${document.getElementById('llma-container').classList.contains('llma-wide')}">&#x2194;</button></li>`
             + `<li class="nav-item"><button type="button" class="btn btn-sm llma-code-refresh" title="${refresh}" aria-label="${refresh}">&#x21BB;</button></li>`
-            + '</ul>' + (this.sharedOutputWorkspaces ? `<div class="llma-shared-output-warning small p-2" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</div>` : '')
+            + '</ul>' + (this.worktrees?.[this.workspaceId || 'user:default'] ? `<div class="small p-2">${translate('Worktree created on branch')}: ${llmaEscapeHtml(this.worktrees[this.workspaceId || 'user:default'].branch)}</div>` : '') + (this.sharedOutputWorkspaces ? `<div class="llma-shared-output-warning small p-2" role="note">${translate('User workspace folders are shared between Code users on this server. Do not treat their files as private.')}</div>` : '')
             + '<div class="llma-code-body" id="llma-code-body"></div>';
         for (let button of inner.querySelectorAll('[data-code-tab]')) {
             button.addEventListener('click', () => {
@@ -1082,6 +1091,8 @@ class LLMACodeMode {
         inner.querySelector('.llma-code-refresh').addEventListener('click', () => this.reload());
         inner.querySelector('.llma-review-workspace')?.addEventListener('click', () => this.setWorkspace(this.workspaceId || 'user:default', { confirmProject: true }));
         inner.querySelector('.llma-detach-project')?.addEventListener('click', () => this.detachProjectDialog());
+        inner.querySelector('.llma-manage-worktree')?.addEventListener('click', () => llmaProjects.worktreeDialog());
+        inner.querySelector('.llma-preview-stack')?.addEventListener('click', () => llmaProjects.previewStack());
         if (focused) {
             inner.querySelector(`[data-code-tab="${focused}"]`)?.focus();
         }
