@@ -1,4 +1,4 @@
-import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn, setMode, enableCodeToolsGlobally, resetCodeTools, enableSessionTools, resetSessionTools, CODE } from './fixtures';
+import { test, expect, api, reopen, send, lastAssistant, setScenarios, turn, setMode, enableCodeToolsGlobally, resetCodeTools, enableSessionTools, resetSessionTools, CODE, toolResults, clearSchedules } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -131,11 +131,15 @@ test('two project chats use separate worktrees and preserve the dirty source che
             await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
             let dialog = llm.locator('dialog.llma-worktree-dialog');
             await expect(dialog).toContainText('uncommitted and untracked files are not copied');
-            await expect(dialog).toContainText('Other project folders remain shared');
+            await expect(dialog).toContainText('Other project folders stay shared');
             await expect(dialog).toContainText('shell execution permission');
-            if (!index) await llm.screenshot({ path: testInfo.outputPath('worktree-dialog.png') });
+            if (!index) {
+                await expect(dialog.locator('.llma-worktree-empty')).toBeVisible();
+                await llm.screenshot({ path: testInfo.outputPath('worktree-dialog.png') });
+            }
             await dialog.getByRole('button', { name: 'Create worktree' }).click();
-            await expect(dialog).toHaveCount(0);
+            await expect(dialog.locator('.llma-worktree-card').filter({ hasText: 'This chat' })).toHaveCount(1);
+            await dialog.getByRole('button', { name: 'Close', exact: true }).click();
             let thread = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
             branches.push(thread.worktrees[fixture.workspaceId].branch);
             await expect(llm.locator('#llma-panel-inner')).toContainText(branches[index]);
@@ -154,12 +158,13 @@ test('two project chats use separate worktrees and preserve the dirty source che
         await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
         let inspection = llm.locator('dialog.llma-worktree-dialog');
         await expect(inspection.getByRole('button', { name: 'Create worktree' })).toBeDisabled();
-        await inspection.getByRole('button', { name: 'Inspect managed worktrees' }).click();
-        await expect(inspection.locator('.llma-worktree-results')).toContainText('may be in use or unbound');
-        await expect(inspection.locator('.llma-worktree-results')).toContainText(branches[0]);
-        await expect(inspection.locator('.llma-worktree-results')).toContainText(branches[1]);
+        await inspection.getByRole('button', { name: 'Refresh' }).click();
+        await expect(inspection.locator('.llma-worktree-card')).toHaveCount(2);
+        await expect(inspection.locator('.llma-worktree-path').first()).toBeHidden();
+        let displayedBranches = await inspection.locator('.llma-worktree-branch').evaluateAll(nodes => nodes.map(node => node.getAttribute('title')));
+        expect(displayedBranches).toEqual(expect.arrayContaining(branches));
         await llm.screenshot({ path: testInfo.outputPath('worktree-inspection.png') });
-        await inspection.getByRole('button', { name: 'Close' }).click();
+        await inspection.getByRole('button', { name: 'Close', exact: true }).click();
         for (let [index, id] of [one, two].entries()) {
             await openChat(llm, id);
             await setMode(llm, 'ask');
@@ -178,6 +183,220 @@ test('two project chats use separate worktrees and preserve the dirty source che
         expect(fs.readFileSync(path.join(fixture.folder, 'sample.txt'), 'utf8')).toBe('dirty source\n');
     }
     finally {
+        await resetCodeTools(llm);
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
+        cleanFixture(fixture);
+    }
+});
+
+test('release, reattach and safely remove an unused managed worktree', async ({ llm }, testInfo) => {
+    test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
+    let fixture = await createFixture(llm);
+    try {
+        let id = await createChat(llm, fixture, 'Worktree lifecycle');
+        await openChat(llm, id);
+        await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+        let dialog = llm.locator('dialog.llma-worktree-dialog');
+        await dialog.getByRole('button', { name: 'Create worktree' }).click();
+        let row = dialog.locator('.llma-worktree-card');
+        await expect(row).toContainText('This chat');
+        let thread = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+        let branch = thread.worktrees[fixture.workspaceId].branch;
+        let entry = git(fixture.folder, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/).find(item => item.includes(`branch refs/heads/${branch}`));
+        expect(entry).toBeTruthy();
+        let worktree = entry!.split(/\r?\n/)[0].slice('worktree '.length);
+        await expect(row.locator('.llma-worktree-path')).toBeHidden();
+        await row.locator('.llma-worktree-actions summary').click();
+        llm.once('dialog', prompt => prompt.accept());
+        await row.getByRole('button', { name: 'Release from chat' }).click();
+        await expect(row).toContainText('Available');
+        expect(fs.existsSync(worktree)).toBe(true);
+        fs.writeFileSync(path.join(worktree, 'sample.txt'), 'unsaved changes\n');
+        await dialog.getByRole('button', { name: 'Refresh' }).click();
+        await expect(row).toContainText('Uncommitted changes');
+        await row.locator('.llma-worktree-actions summary').click();
+        await expect(row.getByRole('button', { name: 'Remove worktree' })).toHaveCount(0);
+        llm.once('dialog', prompt => prompt.accept());
+        await row.getByRole('button', { name: 'Use in this chat' }).click();
+        await expect(row).toContainText('This chat');
+        expect(fs.readFileSync(path.join(worktree, 'sample.txt'), 'utf8')).toBe('unsaved changes\n');
+        await row.locator('.llma-worktree-actions summary').click();
+        llm.once('dialog', prompt => prompt.accept());
+        await row.getByRole('button', { name: 'Release from chat' }).click();
+        await expect(row).toContainText('Available');
+        fs.writeFileSync(path.join(worktree, 'sample.txt'), 'committed\n');
+        await dialog.getByRole('button', { name: 'Refresh' }).click();
+        await row.locator('.llma-worktree-actions summary').click();
+        await expect(row.getByRole('button', { name: 'Remove worktree' })).toBeVisible();
+        await llm.screenshot({ path: testInfo.outputPath('worktree-lifecycle.png') });
+        llm.once('dialog', prompt => prompt.accept());
+        await row.getByRole('button', { name: 'Remove worktree' }).click();
+        await expect(dialog.locator('.llma-worktree-card')).toHaveCount(0);
+        expect(fs.existsSync(worktree)).toBe(false);
+        expect(git(fixture.folder, 'branch', '--list', branch)).toContain(branch);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
+        cleanFixture(fixture);
+    }
+});
+
+test('an unavailable worktree can be released after reviewing the original project folders', async ({ llm }) => {
+    test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
+    let fixture = await createFixture(llm);
+    try {
+        let id = await createChat(llm, fixture, 'Unavailable worktree');
+        await openChat(llm, id);
+        await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+        let dialog = llm.locator('dialog.llma-worktree-dialog');
+        await dialog.getByRole('button', { name: 'Create worktree' }).click();
+        await expect(dialog.locator('.llma-worktree-card').filter({ hasText: 'This chat' })).toHaveCount(1);
+        let before = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+        let branch = before.worktrees[fixture.workspaceId].branch;
+        let entry = git(fixture.folder, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/).find(item => item.includes(`branch refs/heads/${branch}`));
+        expect(entry).toBeTruthy();
+        let worktree = entry!.split(/\r?\n/)[0].slice('worktree '.length);
+        // This repository and worktree were created by this test; simulate external loss of the clean worktree.
+        git(fixture.folder, 'worktree', 'remove', worktree);
+        await dialog.getByRole('button', { name: 'Refresh' }).click();
+        let row = dialog.locator('.llma-worktree-card');
+        await expect(row).toContainText('Unavailable');
+        await row.locator('.llma-worktree-actions summary').click();
+        let reviewed = '';
+        llm.once('dialog', prompt => { reviewed = prompt.message(); return prompt.accept(); });
+        await row.getByRole('button', { name: 'Release from chat' }).click();
+        await expect(dialog.locator('.llma-worktree-card')).toHaveCount(0);
+        expect(reviewed).toContain('Original folders may contain unrelated uncommitted changes');
+        let after = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+        expect(after.worktrees?.[fixture.workspaceId]).toBeUndefined();
+        expect(after.scopeToken).toBeTruthy();
+        expect(after.scopeToken).not.toBe(before.scopeToken);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
+        cleanFixture(fixture);
+    }
+});
+
+for (let change of ['deleted', 'revised'] as const) {
+    test(`reviewed standalone detach preserves worktree files when its project was ${change}`, async ({ llm }) => {
+        test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
+        let fixture = await createFixture(llm);
+        try {
+            let id = await createChat(llm, fixture, `Repair ${change} project`);
+            await openChat(llm, id);
+            await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+            let treeDialog = llm.locator('dialog.llma-worktree-dialog');
+            await treeDialog.getByRole('button', { name: 'Create worktree' }).click();
+            await expect(treeDialog.locator('.llma-worktree-card').filter({ hasText: 'This chat' })).toHaveCount(1);
+            await treeDialog.getByRole('button', { name: 'Close', exact: true }).click();
+            let before = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+            let branch = before.worktrees[fixture.workspaceId].branch;
+            let entry = git(fixture.folder, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/).find(item => item.includes(`branch refs/heads/${branch}`));
+            expect(entry).toBeTruthy();
+            let worktree = entry!.split(/\r?\n/)[0].slice('worktree '.length);
+            fs.writeFileSync(path.join(worktree, 'keep.txt'), 'preserved worktree edits');
+            let command = change == 'deleted'
+                ? { action: 'delete', projectId: fixture.project.id, expectedRevision: fixture.project.revision }
+                : { action: 'update', projectId: fixture.project.id, expectedRevision: fixture.project.revision, name: fixture.project.name, members: fixture.project.members };
+            await expect.poll(async () => (await api(llm, 'LLMAssistantChangeProject', { command })).success).toBe(true);
+            await openChat(llm, id);
+            await llm.getByRole('button', { name: 'Detach project' }).click();
+            let detach = llm.locator('.llma-detach-project-dialog');
+            await expect(detach).toContainText('All worktree bindings in this chat will be released');
+            await detach.locator('[name="workspace"]').selectOption(fixture.workspaceId);
+            let reviewed = '';
+            llm.once('dialog', prompt => { reviewed = prompt.message(); return prompt.accept(); });
+            await detach.getByRole('button', { name: 'Review and detach' }).click();
+            await expect(detach).toHaveCount(0);
+            expect(reviewed).toContain(fixture.workspaceId);
+            let after = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+            expect(after.projectId).toBeFalsy();
+            expect(after.worktrees).toBeFalsy();
+            expect(after.scopeToken).toBeTruthy();
+            expect(after.scopeToken).not.toBe(before.scopeToken);
+            expect(fs.readFileSync(path.join(worktree, 'keep.txt'), 'utf8')).toBe('preserved worktree edits');
+            expect(git(fixture.folder, 'branch', '--list', branch)).toContain(branch);
+        }
+        finally {
+            await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
+            cleanFixture(fixture);
+        }
+    });
+}
+
+test('a scheduled task shares the linked chat worktree and keeps its binding while disabled', async ({ llm }, testInfo) => {
+    test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
+    let fixture = await createFixture(llm);
+    let taskTool: any;
+    try {
+        await enableCodeToolsGlobally(llm);
+        taskTool = ((await api(llm, 'LLMAssistantGetTools')).tools as any[]).find(t => t.id == 'task_create');
+        expect(taskTool).toBeTruthy();
+        expect((await api(llm, 'LLMAssistantSaveTool', { tool: { ...taskTool, enabled: true }, scope: 'shared' })).success).toBe(true);
+        let assistant = (await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant;
+        expect((await api(llm, 'LLMAssistantSaveAssistant', { assistant: { ...assistant, enabledToolIds: [...new Set([...(assistant.enabledToolIds || []), 'task_create', 'code_read'])] }, scope: 'personal' })).success).toBe(true);
+        let id = await createChat(llm, fixture, 'Scheduled worktree');
+        await openChat(llm, id);
+        await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+        let dialog = llm.locator('dialog.llma-worktree-dialog');
+        await dialog.getByRole('button', { name: 'Create worktree' }).click();
+        await expect(dialog.locator('.llma-worktree-card').filter({ hasText: 'This chat' })).toHaveCount(1);
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        let sourceThread = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
+        let branch = sourceThread.worktrees[fixture.workspaceId].branch;
+        let entry = git(fixture.folder, 'worktree', 'list', '--porcelain').split(/\r?\n\r?\n/).find(item => item.includes(`branch refs/heads/${branch}`));
+        expect(entry).toBeTruthy();
+        let worktree = entry!.split(/\r?\n/)[0].slice('worktree '.length);
+        fs.writeFileSync(path.join(fixture.folder, 'sample.txt'), 'source only\n');
+        fs.writeFileSync(path.join(worktree, 'sample.txt'), 'scheduled worktree\n');
+        await setMode(llm, 'ask');
+        await setScenarios([
+            turn('schedule worktree check', [{ name: 'task_create', arguments: { title: 'Worktree check', prompt: 'read scheduled worktree', everyMinutes: 30, activate: true, tools: ['code_read'] } }], 'Worktree task saved.'),
+            turn('read scheduled worktree', [{ name: 'code_read', arguments: { path: 'sample.txt' } }], 'Worktree task completed.')
+        ]);
+        await send(llm, 'schedule worktree check');
+        let approval = llm.locator('.llma-tool-approval').last();
+        await expect(approval).toBeVisible();
+        await approval.locator('button[data-decision="allow"]').click();
+        await expect(lastAssistant(llm)).toContainText('Worktree task saved.');
+        let list = async () => (await api(llm, 'LLMAssistantGetSchedules')).schedules as any[];
+        let schedule = (await list()).find(item => item.title == 'Worktree check');
+        expect(schedule).toBeTruthy();
+        expect(schedule.workspaceWorktrees?.[fixture.workspaceId]?.id).toBe(sourceThread.worktrees[fixture.workspaceId].id);
+        expect(schedule.scopeHasWorktrees).toBe(true);
+        await reopen(llm);
+        let reloaded = (await list()).find(item => item.id == schedule.id);
+        expect(reloaded.workspaceWorktrees?.[fixture.workspaceId]?.id).toBe(sourceThread.worktrees[fixture.workspaceId].id);
+        await llm.locator('#llma-tasks-btn').click();
+        let row = llm.locator(`#llma-schedules-list li[data-schedule-id="${schedule.id}"]`);
+        await expect(row).toContainText('Shared worktree');
+        await llm.screenshot({ path: testInfo.outputPath('scheduled-worktree.png') });
+        await row.getByRole('button', { name: 'Run now' }).click();
+        await expect.poll(async () => (await list()).find(item => item.id == schedule.id)?.runCount, { timeout: 45_000 }).toBe(1);
+        await expect.poll(async () => {
+            let saved = (await list()).find(item => item.id == schedule.id);
+            return saved?.lastThreadId && (await api(llm, 'LLMAssistantGetThread', { threadId: saved.lastThreadId })).thread?.sessionStatus;
+        }, { timeout: 45_000 }).toBe('done');
+        let reads = await toolResults();
+        expect(reads.some(item => item.success && item.content == 'scheduled worktree\n')).toBe(true);
+        await row.locator('.llma-schedule-switch').uncheck();
+        await expect.poll(async () => (await list()).find(item => item.id == schedule.id)?.enabled).toBe(false);
+        await llm.locator('#llma-settings-close').click();
+        await llm.getByRole('button', { name: 'Worktrees', exact: true }).click();
+        dialog = llm.locator('dialog.llma-worktree-dialog');
+        let tree = dialog.locator('.llma-worktree-card');
+        await expect(tree).toContainText('This chat');
+        await tree.locator('.llma-worktree-actions summary').click();
+        llm.once('dialog', prompt => prompt.accept());
+        await tree.getByRole('button', { name: 'Release from chat' }).click();
+        await expect(dialog.locator('[role="alert"]')).toContainText('Delete that task or start a new chat');
+        expect(fs.existsSync(worktree)).toBe(true);
+        expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.worktrees[fixture.workspaceId].id).toBe(sourceThread.worktrees[fixture.workspaceId].id);
+    }
+    finally {
+        await clearSchedules(llm);
+        if (taskTool) await api(llm, 'LLMAssistantSaveTool', { tool: taskTool, scope: 'shared' });
         await resetCodeTools(llm);
         await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
         cleanFixture(fixture);

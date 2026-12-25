@@ -167,7 +167,6 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
     /// <summary>Use only fields exposed by the chat schema. In particular, the tool cannot nominate an owner, thread, workspace or assistant.</summary>
     private JObject SaveTask(ToolExecutionContext ctx, User user, JObject chat, string assistant, JObject previous, DateTime now)
     {
-        if (ScheduleWorkspaceScope.ThreadError(chat) is string worktreeError) return Failed(worktreeError);
         JObject args = handlerId == ToolConstants.TaskResume ? new JObject { ["activate"] = true } : ctx.Args;
         if (args["activate"] is { Type: not JTokenType.Boolean } || args["tools"] is not (null or JArray) || args["task"] is not (null or JObject))
         {
@@ -219,17 +218,29 @@ public sealed class AssistantTaskTool(string handlerId) : ScheduleToolBase
         {
             return Failed(error);
         }
+        using IDisposable chatScopeLease = chat[ProjectWorktrees.Field] is not null
+            ? WorkspaceOperationCoordinator.TryBegin(user, ctx.ThreadId, chat.Value<string>("workspace"), out _,
+                requireCodeExpectation: true, expectedScope: chat.Value<string>("scopeToken")) : null;
+        if (chat[ProjectWorktrees.Field] is not null && chatScopeLease is null) return Failed("This chat's workspace changed. Reopen it and try again.");
         using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, record))
             ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
         if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, record)))
         {
             if (scopeLease is null) return Failed("Workspace settings are changing. Try again.");
+            JObject currentChat = ThreadStorageService.GetThread(user, ctx.ThreadId);
+            if (currentChat is null || currentChat.Value<string>("scopeToken") != chat.Value<string>("scopeToken")
+                || !JToken.DeepEquals(currentChat[ProjectWorktrees.Field], chat[ProjectWorktrees.Field]))
+                return Failed("This chat's workspace changed. Reopen it and try again.");
             if (previous is null)
             {
                 record[ScheduleWorkspaceScope.Project] = chat["projectId"]?.DeepClone();
                 record[ScheduleWorkspaceScope.Revision] = chat["projectRevision"]?.DeepClone();
                 record[ScheduleWorkspaceScope.Token] = chat["scopeToken"]?.DeepClone();
+                if (ScheduleWorkspaceScope.Capture(user, record, currentChat) is string captureError) return Failed(captureError);
             }
+            else if (!JToken.DeepEquals(previous[ScheduleWorkspaceScope.Worktrees], currentChat[ProjectWorktrees.Field])
+                && (previous[ScheduleWorkspaceScope.Worktrees] is not null || currentChat[ProjectWorktrees.Field] is not null))
+                return Failed("The chat's worktrees changed. Review this task in Tasks before editing it here.");
             if (ScheduleWorkspaceScope.Error(user, record) is string scopeError) return Failed(scopeError);
         }
         if (ChatDocuments.ReachedByDocuments(user, chat))

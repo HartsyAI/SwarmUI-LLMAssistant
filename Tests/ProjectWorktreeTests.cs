@@ -2,6 +2,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.Services.Schedules;
+using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
+using SwarmUI.Core;
 using LiteDB;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -12,6 +16,40 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class ProjectWorktreeTests
 {
+    [Fact]
+    public void ReferencesIncludeUnindexedChatsAndDisabledSchedulesAndFailClosedOnDamage()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = User(handler, "refs-" + Guid.NewGuid().ToString("N"));
+        string id = Guid.NewGuid().ToString("N");
+        JObject map = new() { ["root:repo"] = new JObject { ["id"] = id } };
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.IndexKey, new JArray(new JObject { ["id"] = "current" }).ToString());
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "current", new JObject { ["id"] = "current" }.ToString());
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "orphan", new JObject { ["id"] = "orphan", ["worktrees"] = map.DeepClone() }.ToString());
+        user.SaveGenericData(ScheduleStore.DataName, "list", new JArray(new JObject { ["enabled"] = false, ["workspaceWorktrees"] = map.DeepClone() }).ToString());
+        WorktreeLifecycle.References refs = WorktreeLifecycle.ReadReferences(user, "current");
+        Assert.Null(refs.Error);
+        Assert.Equal(2, refs.Counts[id]);
+        Assert.Empty(refs.Current);
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "orphan", "{");
+        Assert.NotNull(WorktreeLifecycle.ReadReferences(user, "current").Error);
+        user.DeleteGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "orphan");
+        user.SaveGenericData(ScheduleStore.DataName, "list", new JArray(new JObject { ["workspaceWorktrees"] = "damaged" }).ToString());
+        Assert.NotNull(WorktreeLifecycle.ReadReferences(user, "current").Error);
+        user.SaveGenericData(ScheduleStore.DataName, "list", "[]");
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "current", new JObject { ["id"] = "current", ["worktreePending"] = new JObject() }.ToString());
+        Assert.NotNull(WorktreeLifecycle.ReadReferences(user, "current").Error);
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "current", new JObject { ["id"] = "current" }.ToString());
+        JObject pending = new() { ["id"] = "orphan", [SessionFields.Parent] = "current", [SessionFields.Status] = SessionStatuses.Idle, ["worktreePending"] = new JObject() };
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "orphan", pending.ToString());
+        Assert.Contains("archived", WorktreeLifecycle.ReadReferences(user, "current").Error);
+        pending[SessionFields.Status] = SessionStatuses.Archived;
+        user.SaveGenericData(ThreadStorageService.DataName, ThreadStorageService.ThreadPrefix + "orphan", pending.ToString());
+        Assert.Null(WorktreeLifecycle.ReadReferences(user, "current").Error);
+    }
     private static User User(SessionHandler handler, string id)
     {
         User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
@@ -75,6 +113,38 @@ public class ProjectWorktreeTests
             Assert.Equal(2, listed.Count);
             Assert.Contains(listed.OfType<JObject>(), item => item.Value<string>("path") == resolved.Root && item.Value<string>("branch") == record.Value<string>("branch"));
             Assert.DoesNotContain(listed.OfType<JObject>(), item => item.Value<string>("path") == unmanaged);
+            JObject firstEntry = listed.OfType<JObject>().First(item => item.Value<string>("id") == record.Value<string>("id"));
+            Assert.Equal<(bool?, bool)>((false, false), await WorktreeLifecycle.Inspect(source, firstEntry, CancellationToken.None));
+            Assert.True(await WorktreeLifecycle.SameRepository(source, firstEntry, CancellationToken.None));
+            Directory.CreateDirectory(Path.Combine(resolved.Root, "empty-user-folder"));
+            Assert.True((await WorktreeLifecycle.Inspect(source, firstEntry, CancellationToken.None)).Dirty);
+            Directory.Delete(Path.Combine(resolved.Root, "empty-user-folder"));
+            string originalOutput = Program.ServerSettings.Paths.OutputPath;
+            try
+            {
+                Program.ServerSettings.Paths.OutputPath = resolved.Root;
+                Assert.True(WorktreeLifecycle.OverlapsProtected(alice, resolved.Root));
+            }
+            finally { Program.ServerSettings.Paths.OutputPath = originalOutput; }
+            string originalModels = Program.ServerSettings.Paths.ModelRoot, originalModelFolder = Program.ServerSettings.Paths.SDModelFolder;
+            try
+            {
+                Program.ServerSettings.Paths.ModelRoot = Path.Combine(Path.GetDirectoryName(resolved.Root), "other-model-root");
+                Program.ServerSettings.Paths.SDModelFolder = Path.Combine("..", Path.GetFileName(resolved.Root));
+                Assert.True(WorktreeLifecycle.OverlapsProtected(alice, resolved.Root));
+            }
+            finally { Program.ServerSettings.Paths.ModelRoot = originalModels; Program.ServerSettings.Paths.SDModelFolder = originalModelFolder; }
+            File.WriteAllText(Path.Combine(resolved.Root, "untracked.txt"), "do not remove");
+            Assert.True((await WorktreeLifecycle.Inspect(source, firstEntry, CancellationToken.None)).Dirty);
+            File.Delete(Path.Combine(resolved.Root, "untracked.txt"));
+            File.AppendAllText(Path.Combine(root, ".git", "info", "exclude"), "\nignored-worktree-test.txt\n");
+            File.WriteAllText(Path.Combine(resolved.Root, "ignored-worktree-test.txt"), "do not remove");
+            Assert.True((await WorktreeLifecycle.Inspect(source, firstEntry, CancellationToken.None)).Dirty);
+            File.Delete(Path.Combine(resolved.Root, "ignored-worktree-test.txt"));
+            Git(root, "worktree", "lock", resolved.Root);
+            (JArray lockedTrees, _) = await ProjectWorktrees.ListManaged(alice, source, CancellationToken.None);
+            Assert.True(lockedTrees.OfType<JObject>().First(item => item.Value<string>("id") == record.Value<string>("id")).Value<bool>("locked"));
+            Git(root, "worktree", "unlock", resolved.Root);
             (JArray foreign, string foreignError) = await ProjectWorktrees.ListManaged(bob, source, CancellationToken.None);
             Assert.Null(foreignError);
             Assert.Empty(foreign);
@@ -116,6 +186,102 @@ public class ProjectWorktreeTests
                     File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
                 Directory.Delete(root, true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task MissingWorktreeCanBeReleasedOnlyAfterReviewingTheExactTarget()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = User(handler, "repair-" + Guid.NewGuid().ToString("N"));
+        user.CalculatedRole = new Role("worktree-repair-test");
+        user.CalculatedRole.Data.PermissionFlags.Add("*");
+        handler.GenericSharedUser = User(handler, "shared-" + Guid.NewGuid().ToString("N"));
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        SessionHandler oldSessions = Program.Sessions;
+        string oldOutput = Program.ServerSettings.Paths.OutputPath;
+        bool oldAppend = Program.ServerSettings.Paths.AppendUserNameToOutputPath, oldNoPersist = Program.NoPersist;
+        string temp = Path.Combine(Path.GetTempPath(), "llma-repair-test-" + Guid.NewGuid().ToString("N"));
+        string tree = null, repo = null;
+        try
+        {
+            Program.Sessions = handler;
+            Program.NoPersist = false;
+            Program.ServerSettings.Paths.OutputPath = temp;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
+            Assert.Equal("user:repo", WorkspaceService.Create(user, "repo", out _));
+            Workspace source = WorkspaceService.Resolve(user, "user:repo");
+            repo = source.Root;
+            Git(repo, "init");
+            Git(repo, "config", "user.name", "Worktree Test");
+            Git(repo, "config", "user.email", "worktree@example.invalid");
+            File.WriteAllText(Path.Combine(repo, "source.txt"), "source");
+            Git(repo, "add", "source.txt");
+            Git(repo, "commit", "-m", "base");
+            (JObject project, string projectError) = ProjectStore.Change(user, new JObject { ["action"] = "create", ["name"] = "Repair", ["members"] = new JArray(new JObject { ["alias"] = "app", ["workspaceId"] = source.Id }) });
+            Assert.Null(projectError);
+            JObject binding = new() { ["mode"] = "code", ["workspace"] = source.Id, ["projectId"] = project["id"], ["projectRevision"] = project["revision"] };
+            string scope = WorkspaceScope.Compute(user, binding);
+            JObject thread = ThreadStorageService.CreateThread(user, "default", "Repair", "code", source.Id, project.Value<string>("id"), project.Value<long>("revision"), scope);
+            string threadId = thread.Value<string>("id");
+            JObject created = await ProjectWorktreeEndpoints.LLMAssistantCreateProjectWorktree(session, threadId, source.Id, source.Id, scope);
+            Assert.True(created.Value<bool>("success"), created.Value<string>("error"));
+            JObject attached = (JObject)created["thread"];
+            tree = WorkspaceService.ResolveForThread(user, attached).Root;
+            string attachedScope = attached.Value<string>("scopeToken");
+            File.Move(Path.Combine(tree, ".git"), Path.Combine(tree, ".git.saved"));
+            user.CalculatedRole.Data.PermissionFlags.Remove("*");
+            user.CalculatedRole.Data.PermissionFlags.Add(LLMAssistantAPI.PermCodeMode.ID);
+            Assert.False(user.HasPermission(LLMAssistantAPI.PermToolShellExec));
+            JObject preview = await ProjectWorktreeLifecycleEndpoints.LLMAssistantPreviewWorktreeDetach(session, threadId, source.Id, source.Id, attachedScope);
+            Assert.True(preview.Value<bool>("success"), preview.Value<string>("error"));
+            Assert.Contains(((JArray)preview["folders"]).OfType<JObject>(), folder => folder.Value<string>("workspaceId") == source.Id);
+            JObject rejected = await ProjectWorktreeLifecycleEndpoints.LLMAssistantDetachProjectWorktree(session, threadId, source.Id, source.Id, attachedScope, "wrong");
+            Assert.False(rejected.Value<bool>("success"));
+            Assert.NotNull(ThreadStorageService.GetThread(user, threadId)[ProjectWorktrees.Field]);
+            JObject released = await ProjectWorktreeLifecycleEndpoints.LLMAssistantDetachProjectWorktree(session, threadId, source.Id, source.Id, attachedScope, preview.Value<string>("scopeCandidate"));
+            Assert.True(released.Value<bool>("success"), released.Value<string>("error"));
+            Assert.Null(released["thread"]?[ProjectWorktrees.Field]);
+            Assert.True(File.Exists(Path.Combine(tree, "source.txt")));
+            user.CalculatedRole.Data.PermissionFlags.Add("*");
+            File.Move(Path.Combine(tree, ".git.saved"), Path.Combine(tree, ".git"));
+            (JArray trees, string listError) = await ProjectWorktrees.ListManaged(user, source, CancellationToken.None);
+            Assert.Null(listError);
+            JObject entry = Assert.Single(trees.OfType<JObject>());
+            string sourceScope = released["thread"].Value<string>("scopeToken");
+            JObject reattached = await ProjectWorktreeLifecycleEndpoints.LLMAssistantAttachProjectWorktree(session, threadId, source.Id,
+                entry.Value<string>("id"), source.Id, sourceScope, entry.Value<string>("head"), entry.Value<string>("branch") ?? "");
+            Assert.True(reattached.Value<bool>("success"), reattached.Value<string>("error"));
+            string projectScope = reattached["thread"].Value<string>("scopeToken");
+            (_, string deleteError) = ProjectStore.Change(user, new JObject { ["action"] = "delete", ["projectId"] = project["id"], ["expectedRevision"] = project["revision"] });
+            Assert.Null(deleteError);
+            JObject standalonePreview = await WorkspaceEndpoints.LLMAssistantPreviewWorkspaceBinding(session, threadId, source.Id,
+                source.Id, projectScope, detachProject: true);
+            Assert.True(standalonePreview.Value<bool>("success"), standalonePreview.Value<string>("error"));
+            JObject detached = await ProjectEndpoints.LLMAssistantDetachThreadProject(session, threadId, project.Value<string>("id"), source.Id,
+                source.Id, projectScope, standalonePreview.Value<string>("scopeCandidate"));
+            Assert.True(detached.Value<bool>("success"), detached.Value<string>("error"));
+            Assert.Null(detached["thread"]?[ProjectWorktrees.Field]);
+            Assert.True(File.Exists(Path.Combine(tree, "source.txt")));
+        }
+        finally
+        {
+            if (tree is not null && File.Exists(Path.Combine(tree, ".git.saved"))) File.Move(Path.Combine(tree, ".git.saved"), Path.Combine(tree, ".git"));
+            if (tree is not null && Directory.Exists(tree)) Git(repo, "worktree", "remove", "--force", tree);
+            if (Directory.Exists(temp))
+            {
+                EnumerationOptions options = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (string file in Directory.EnumerateFiles(temp, "*", options)) File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+                Directory.Delete(temp, true);
+            }
+            Program.Sessions = oldSessions;
+            Program.ServerSettings.Paths.OutputPath = oldOutput;
+            Program.ServerSettings.Paths.AppendUserNameToOutputPath = oldAppend;
+            Program.NoPersist = oldNoPersist;
         }
     }
 

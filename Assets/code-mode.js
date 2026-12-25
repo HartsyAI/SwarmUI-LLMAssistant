@@ -833,8 +833,8 @@ class LLMACodeMode {
             llmaShowToast(translate('Wait for the new chat to finish opening before changing projects.'), 'info');
             return false;
         }
-        let unboundDetach = detachProject && !this.scopeToken && !!this.detachSourceCandidate;
-        if (LLMAState.activeThreadId && this.workspaceUnconfirmed.has(LLMAState.activeThreadId) && !unboundDetach) {
+        let reviewedDetach = detachProject && (!!this.scopeToken || !!this.detachSourceCandidate);
+        if (LLMAState.activeThreadId && this.workspaceUnconfirmed.has(LLMAState.activeThreadId) && !reviewedDetach) {
             llmaShowToast(this.workspaceBlockMessage(), 'error');
             this.fillPicker();
             return false;
@@ -860,7 +860,7 @@ class LLMACodeMode {
         if (threadId != LLMAState.activeThreadId) {
             return false;
         }
-        let heldUnconfirmed = unboundDetach && llmaLeafCoordinator.unconfirmed.has(threadId);
+        let heldUnconfirmed = reviewedDetach && llmaLeafCoordinator.unconfirmed.has(threadId);
         if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.delete(threadId);
         let release = llmaLeafCoordinator.acquire(threadId);
         if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.add(threadId);
@@ -892,6 +892,7 @@ class LLMACodeMode {
         let options = this.workspaces.map(workspace => `<option value="${llmaEscapeHtml(workspace.id)}">${llmaEscapeHtml(workspace.label)} (${llmaEscapeHtml(workspace.id)})</option>`).join('');
         dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Detach this chat from its project?')}</h5>`
             + `<p>${translate('The conversation and files stay in place. Choose one workspace for future code tasks; its folder will be shown for confirmation.')}</p>`
+            + (Object.keys(this.worktrees || {}).length ? `<p>${translate('All worktree bindings in this chat will be released. Their files will be preserved; the selected workspace may contain other changes.')}</p>` : '')
             + `<label>${translate('Standalone workspace')}<select class="form-select" name="workspace">${options}</select></label>`
             + `<div class="d-flex gap-2 justify-content-end"><button type="button" class="basic-button llma-detach-cancel">${translate('Cancel')}</button>`
             + `<button type="submit" class="basic-button btn-primary">${translate('Review and detach')}</button></div></form>`;
@@ -1020,7 +1021,7 @@ class LLMACodeMode {
             this.workspaceId = actualId;
             this.project = actualProject;
             this.scopeToken = actualScope;
-            if (detachProject) this.detachSourceCandidate = null;
+            if (detachProject && !actualProject) { this.detachSourceCandidate = null; this.worktrees = {}; }
             this.pendingWorkspace = '';
             let meta = LLMAState.threads.find(t => t.id == LLMAState.activeThreadId);
             if (meta) {

@@ -30,6 +30,8 @@ public static class ScheduleEndpoints
         foreach (JObject schedule in schedules.OfType<JObject>())
         {
             schedule["triggerText"] = TaskRules.Describe(schedule, now);
+            schedule["scopeHasWorktrees"] = schedule[ScheduleWorkspaceScope.Worktrees] is JObject { Count: > 0 };
+            schedule["scopeSharedWorktrees"] = schedule["scopeHasWorktrees"].Value<bool>();
             try
             {
                 if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
@@ -48,7 +50,9 @@ public static class ScheduleEndpoints
                                 roots.AddRange((project?["members"] as JArray ?? []).OfType<JObject>().Select(m => m.Value<string>("workspaceId")));
                             }
                             else roots.Add(ScheduleWorkspaceScope.ForTask(user, preview));
-                            schedule["scopeReviewFolders"] = new JArray(roots.Select(id => ScheduleWorkspaceScope.Resolve(user, id)?.Root)
+                            JObject descriptor = ScheduleWorkspaceScope.Descriptor(user, preview);
+                            schedule["scopeReviewFolders"] = new JArray(roots.Select(id => descriptor.Value<string>("projectId") is { Length: > 0 }
+                                    ? ProjectWorktrees.ResolveMember(user, descriptor, id).Workspace?.Root : ScheduleWorkspaceScope.Resolve(user, id)?.Root)
                                 .Where(path => path is not null).Select(path => PathSandbox.RealPath(Path.GetFullPath(path))));
                             schedule["scopeReviewToken"] = preview[ScheduleWorkspaceScope.Token];
                         }
@@ -266,9 +270,13 @@ public static class ScheduleEndpoints
         string linkedId = ((request["task"] ?? existing?["task"]) as JObject)?["threadId"]?.ToString();
         // A new link and a worktree bind must not pass their checks concurrently. Existing linked
         // schedules already prevent a chat's workspace from being changed and remain editable.
-        bool newLink = !string.IsNullOrEmpty(linkedId) && linkedId != existing?["task"]?["threadId"]?.ToString();
-        using IDisposable linkedLease = newLink ? WorkspaceOperationCoordinator.TryBegin(user, linkedId, null, out _) : null;
-        if (newLink && linkedLease is null) return Fail("This conversation's workspace is unavailable or changing. Open it and try again.");
+        bool linkChanged = linkedId != existing?["task"]?["threadId"]?.ToString();
+        bool newLink = !string.IsNullOrEmpty(linkedId) && linkChanged;
+        string requestedWorkspace = ((request["task"] ?? existing?["task"]) as JObject)?["workspace"]?.ToString();
+        bool needsLinkLease = !string.IsNullOrEmpty(linkedId) && (newLink || existing is null
+            || requestedWorkspace != existing?["task"]?["workspace"]?.ToString());
+        using IDisposable linkedLease = needsLinkLease ? WorkspaceOperationCoordinator.TryBegin(user, linkedId, null, out _) : null;
+        if (needsLinkLease && linkedLease is null) return Fail("This conversation's workspace is unavailable or changing. Open it and try again.");
         if ((request["task"] ?? existing?["task"]) is JObject task)
         {
             if (task["threadId"]?.ToString() is { Length: > 0 } chatId
@@ -276,9 +284,6 @@ public static class ScheduleEndpoints
             {
                 return Fail("Choose one of your own conversations.");
             }
-            if (task["threadId"]?.ToString() is { Length: > 0 } linked
-                && ScheduleWorkspaceScope.ThreadError(ThreadStorageService.GetThread(user, linked)) is string worktreeError)
-                return Fail(worktreeError);
             if (task["workspace"]?.ToString() is { Length: > 0 } workspace)
             {
                 if (!user.HasPermission(LLMAssistantAPI.PermCodeMode) || string.IsNullOrWhiteSpace(workspace) || WorkspaceService.Resolve(user, workspace) is null)
@@ -303,13 +308,19 @@ public static class ScheduleEndpoints
         if (!string.IsNullOrEmpty(workspaceForScope))
         {
             if (scopeLease is null) return Fail("Workspace settings are changing. Try again.");
-            if (existing is null || workspaceForScope != ScheduleWorkspaceScope.ForTask(user, existing))
+            if (existing is null || workspaceForScope != ScheduleWorkspaceScope.ForTask(user, existing) || linkChanged)
             {
                 // A selector shows an identifier, not necessarily the current physical folders.
                 // Explicit review binds that scope after the saved task can display the roots.
                 schedule.Remove(ScheduleWorkspaceScope.Token);
                 schedule.Remove(ScheduleWorkspaceScope.Project);
                 schedule.Remove(ScheduleWorkspaceScope.Revision);
+                schedule.Remove(ScheduleWorkspaceScope.Worktrees);
+                if (!string.IsNullOrEmpty(linkedId))
+                {
+                    JObject source = ThreadStorageService.GetThread(user, linkedId);
+                    if (ScheduleWorkspaceScope.Capture(user, schedule, source) is string captureError) return Fail(captureError);
+                }
             }
         }
         else
@@ -317,6 +328,7 @@ public static class ScheduleEndpoints
             schedule.Remove(ScheduleWorkspaceScope.Token);
             schedule.Remove(ScheduleWorkspaceScope.Project);
             schedule.Remove(ScheduleWorkspaceScope.Revision);
+            schedule.Remove(ScheduleWorkspaceScope.Worktrees);
         }
         if (schedule["task"]?["branches"] is JArray branches)
         {

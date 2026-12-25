@@ -75,7 +75,9 @@ public static class ScheduleStore
                 if (preserveWorkspaceStamp && field == "workspaceStamp") continue;
                 schedule.Remove(field);
             }
-            if (!JToken.DeepEquals(existing["task"], schedule["task"]) || !JToken.DeepEquals(existing["assistantId"], schedule["assistantId"]))
+            if (!JToken.DeepEquals(existing["task"], schedule["task"]) || !JToken.DeepEquals(existing["assistantId"], schedule["assistantId"])
+                || !JToken.DeepEquals(existing[ScheduleWorkspaceScope.Token], schedule[ScheduleWorkspaceScope.Token])
+                || !JToken.DeepEquals(existing[ScheduleWorkspaceScope.Worktrees], schedule[ScheduleWorkspaceScope.Worktrees]))
             {
                 schedule.Remove("persistentId");
             }

@@ -18,7 +18,7 @@ public static class WorkspaceScope
         if (thread?.Value<string>("mode") != "code" || string.IsNullOrEmpty(thread.Value<string>("projectId"))
             || !string.IsNullOrEmpty(thread.Value<string>("scopeToken"))) return null;
         string material = new JArray("unbound-project-detach", thread.Value<string>("id"), thread.Value<string>("projectId"),
-            thread["projectRevision"]?.DeepClone(), thread.Value<string>("workspace") ?? "user:default").ToString(Formatting.None);
+            thread["projectRevision"]?.DeepClone(), thread.Value<string>("workspace") ?? "user:default", thread[ProjectWorktrees.Field]?.DeepClone()).ToString(Formatting.None);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
     }
     /// <summary>Computes Code workspace identity for an ordinary Chat that explicitly offers Code tools.</summary>

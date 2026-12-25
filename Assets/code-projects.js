@@ -155,7 +155,7 @@ class LLMACodeProjects {
         dialog.showModal();
     }
 
-    /** Choose a project repository to isolate in a worktree for this chat. */
+    /** Manage isolated worktrees for the selected project repository. */
     worktreeDialog() {
         let threadId = LLMAState.activeThreadId;
         let project = this.projects.find(item => item.id == llmaCodeMode.project?.id);
@@ -164,106 +164,293 @@ class LLMACodeProjects {
         dialog.className = 'llma-folder-dialog llma-worktree-dialog';
         let options = project.members.map(member => {
             let workspace = llmaCodeMode.workspaces.find(item => item.id == member.workspaceId);
-            return `<option value="${llmaEscapeHtml(member.workspaceId)}">${llmaEscapeHtml(workspace?.label || member.workspaceId)} (${llmaEscapeHtml(member.alias)})</option>`;
+            return `<option value="${llmaEscapeHtml(member.workspaceId)}">${llmaEscapeHtml(workspace?.label || member.alias)}</option>`;
         }).join('');
-        let existing = Object.entries(llmaCodeMode.worktrees || {}).map(([id, tree]) => `<li>${llmaEscapeHtml(id)}: ${llmaEscapeHtml(tree.branch)} (${llmaEscapeHtml(String(tree.baseCommit || '').slice(0, 12))})</li>`).join('');
-        dialog.innerHTML = `<form class="d-flex flex-column gap-3"><h5>${translate('Chat worktrees')}</h5>
-            <p>${translate('Create a separate branch and folder for one Git repository in this chat. It starts from the repository’s committed HEAD; uncommitted and untracked files are not copied.')}</p>
-            <p>${translate('Creating a worktree requires shell execution permission. Git checkout may run code configured by the repository, such as hooks or filters.')}</p>
-            <p>${translate('Other project folders remain shared. Child agents inherit this chat’s worktrees unless separately isolated. Shell commands can still access other locations allowed by the server.')}</p>
-            ${existing ? `<p>${translate('Existing worktrees for this chat and their created branches')}:</p><ul>${existing}</ul>` : ''}
-            ${options ? `<label>${translate('Project repository')}<select class="form-select" name="workspace">${options}</select></label>
-                <button class="basic-button llma-worktree-list" type="button">${translate('Inspect managed worktrees')}</button>
-                <div class="llma-worktree-results" aria-live="polite"></div>` : `<p>${translate('Every project folder already has a worktree.')}</p>`}
-            <div role="alert" class="text-danger"></div>
-            <div class="d-flex justify-content-end gap-2"><button class="basic-button llma-worktree-close" type="button">${translate('Close')}</button>${options ? `<button class="basic-button btn-primary" type="submit">${translate('Create worktree')}</button>` : ''}</div></form>`;
+        dialog.innerHTML = `<form class="llma-worktree-manager"><header class="llma-worktree-header">
+                <div><h5>${translate('Worktrees')}</h5><p>${translate('Separate folders for parallel work in this project.')}</p></div>
+                <button class="llma-worktree-close" type="button" aria-label="${translate('Close worktrees')}">×</button></header>
+            ${options ? `<div class="llma-worktree-toolbar"><label>${translate('Repository')}<select class="form-select" name="workspace">${options}</select></label>
+                <button class="basic-button llma-worktree-list" type="button">${translate('Refresh')}</button></div>
+                <div class="llma-worktree-results" aria-live="polite"></div>` : `<div class="llma-worktree-empty">${translate('Add a repository to this project to use worktrees.')}</div>`}
+            <details class="llma-worktree-help"><summary>${translate('How worktrees work')}</summary>
+                <p>${translate('A new worktree starts from committed HEAD; uncommitted and untracked files are not copied. Other project folders stay shared.')}</p>
+                <p>${translate('Creating a worktree requires shell execution permission because Git may run repository hooks or filters. Shell commands are not sandboxed.')}</p>
+                <p>${translate('Child agents share this chat’s worktrees unless started with their own isolated worktree.')}</p></details>
+            <div role="alert" class="llma-worktree-error"></div>
+            <footer class="llma-worktree-footer"><button class="basic-button llma-worktree-cancel" type="button">${translate('Close')}</button>${options ? `<button class="basic-button btn-primary llma-worktree-create" type="submit">${translate('Create worktree')}</button>` : ''}</footer></form>`;
         document.body.appendChild(dialog);
         let form = dialog.querySelector('form');
         let submit = form.querySelector('[type=submit]');
         let error = form.querySelector('[role=alert]');
         let close = form.querySelector('.llma-worktree-close');
+        let cancel = form.querySelector('.llma-worktree-cancel');
         let select = form.elements.namedItem('workspace');
         let inspect = form.querySelector('.llma-worktree-list');
         let results = form.querySelector('.llma-worktree-results');
-        let updateChoice = () => {
-            if (submit) submit.disabled = !!llmaCodeMode.worktrees?.[select.value];
-            if (results) results.replaceChildren();
-        };
-        select?.addEventListener('change', updateChoice);
-        updateChoice();
-        close.onclick = () => dialog.close();
-        dialog.onclose = () => dialog.remove();
         let busy = false;
-        dialog.oncancel = event => { if (busy) event.preventDefault(); };
-        inspect?.addEventListener('click', async () => {
-            if (threadId != LLMAState.activeThreadId || llmaCodeMode.project?.id != project.id) { dialog.close(); return; }
+        let loading = false;
+        let sequence = 0;
+        let disableControls = () => {
+            if (submit) submit.disabled = busy || loading || !!llmaCodeMode.worktrees?.[select.value];
+            if (inspect) inspect.disabled = busy || loading;
+            if (select) select.disabled = busy;
+            close.disabled = busy;
+            cancel.disabled = busy;
+        };
+        let current = () => threadId == LLMAState.activeThreadId && llmaCodeMode.project?.id == project.id;
+        let checkReady = (allowUnconfirmed = false) => {
+            if (!current()) { dialog.close(); return false; }
+            if (busy || LLMAState.isGenerating || llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread
+                || (allowUnconfirmed ? llmaCodeMode.workspaceChanging : llmaCodeMode.workspaceBlocked)) {
+                error.textContent = translate('Wait for the current operation to finish.');
+                return false;
+            }
+            if (document.getElementById('llma-input')?.value || llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.hasPending()) {
+                error.textContent = translate('Send or clear the draft and attachments before changing workspaces.');
+                return false;
+            }
+            return true;
+        };
+        /** Change one binding or remove one server-verified unused worktree. */
+        let mutate = async (action, tree) => {
+            let allowUnconfirmed = action == 'detach';
+            if (!checkReady(allowUnconfirmed)) return;
+            let workspaceId = select.value;
+            let branch = tree.branch || '';
+            let head = tree.head || '';
+            let name = branch || translate('Detached HEAD');
+            let expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
+            let expectedScope = llmaCodeMode.scopeToken;
+            let targetScope = null;
+            let detachAll = false;
+            let warning = action == 'remove'
+                ? `${translate('Remove the worktree folder')} “${name}”? ${translate('Its files will be deleted. The Git branch will be kept. Worktrees with changes or references cannot be removed. Stop other programs using this folder; they may change files during removal.')}`
+                : `${translate('Use this worktree in this chat')}? ${translate('The chat will use its existing files and branch.')}`;
+            if (action == 'detach') {
+                if (!expectedScope) {
+                    error.textContent = translate('This chat has no saved workspace confirmation. Its worktree cannot be released automatically; review the project or start a new chat.');
+                    return;
+                }
+                busy = true;
+                disableControls();
+                try {
+                    let preview = await llmaRequest('LLMAssistantPreviewWorktreeDetach', { threadId, workspaceId, expectedWorkspace, expectedScope });
+                    if (!preview?.success || !preview.scopeCandidate || !Array.isArray(preview.folders) || !preview.folders.length || preview.folders.some(folder => !folder.path)) {
+                        throw new Error(preview?.error || translate('Could not review the target folders'));
+                    }
+                    targetScope = preview.scopeCandidate;
+                    detachAll = preview.releaseAllRequired === true;
+                    let folders = preview.folders.map(folder => `${folder.workspaceId}: ${folder.path}`).join('\n');
+                    warning = detachAll
+                        ? translate('The other worktrees are unavailable too. Release all worktrees from this chat? Their files stay in place.')
+                        : translate('Release this worktree from the chat? Its files stay in place.');
+                    warning += '\n\n' + translate('The chat will use these folders. Original folders may contain unrelated uncommitted changes:') + '\n' + folders;
+                }
+                catch (ex) {
+                    if (dialog.isConnected) error.textContent = llmaShortError(ex) || translate('Could not review the target folders');
+                    return;
+                }
+                finally { busy = false; disableControls(); }
+                if (!current() || select.value != workspaceId || (llmaCodeMode.workspaceId || 'user:default') != expectedWorkspace || llmaCodeMode.scopeToken != expectedScope || !checkReady(true)) return;
+            }
+            if (action == 'attach' && !branch) warning += '\n\n' + translate('This worktree has a detached HEAD. Create a branch before committing if you want to retain new commits.');
+            if (!confirm(warning)) return;
+            let heldUnconfirmed = allowUnconfirmed && llmaLeafCoordinator.unconfirmed.has(threadId);
+            if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.delete(threadId);
+            let release = llmaLeafCoordinator.acquire(threadId);
+            if (heldUnconfirmed) llmaLeafCoordinator.unconfirmed.add(threadId);
+            if (!release) return;
+            let uncertain = false;
+            busy = true;
+            disableControls();
+            error.textContent = '';
+            llmaCodeMode.workspaceRevisions.set(threadId, llmaCodeMode.workspaceRevision(threadId) + 1);
+            llmaCodeMode.workspaceChangeThread = threadId;
+            let operation = (async () => {
+                uncertain = true;
+                let route = action == 'remove' ? 'LLMAssistantRemoveProjectWorktree' : action == 'detach' ? 'LLMAssistantDetachProjectWorktree' : 'LLMAssistantAttachProjectWorktree';
+                let payload = { threadId, workspaceId, expectedWorkspace, expectedScope };
+                if (action != 'detach') Object.assign(payload, { worktreeId: tree.id, expectedHead: head, expectedBranch: branch });
+                else Object.assign(payload, { expectedTargetScope: targetScope, detachAll });
+                let reply = await llmaRequest(route, payload);
+                if (!reply?.success) { uncertain = false; throw new Error(reply?.error || translate('Could not update worktree')); }
+                if (action != 'remove') {
+                    let thread = typeof reply.thread == 'string' ? JSON.parse(reply.thread) : reply.thread;
+                    if (!thread || thread.id != threadId || thread.projectId != project.id || !thread.scopeToken
+                        || (action == 'attach' && thread.worktrees?.[workspaceId]?.id != tree.id)
+                        || (action == 'detach' && (thread.worktrees?.[workspaceId] || (detachAll && Object.keys(thread.worktrees || {}).length)))) throw new Error(translate('Could not confirm the workspace change.'));
+                    if (action == 'detach') {
+                        llmaCodeMode.workspaceUnconfirmed.delete(threadId);
+                        llmaLeafCoordinator.unconfirmed.delete(threadId);
+                    }
+                    if (LLMAState.activeThreadId == threadId) llmaCodeMode.onThreadLoaded(thread);
+                }
+                uncertain = false;
+            })();
+            llmaCodeMode.workspaceChange = operation;
+            llmaCodeMode.fillPicker();
+            llmaCodeMode.syncWorkspaceControls();
+            try {
+                await operation;
+                llmaShowToast(action == 'remove' ? translate('Worktree removed.') : action == 'detach' ? translate('Worktree released from this chat.') : translate('Worktree attached to this chat.'), 'success');
+            }
+            catch (ex) {
+                if (uncertain) {
+                    llmaCodeMode.workspaceUnconfirmed.add(threadId);
+                    llmaLeafCoordinator.unconfirmed.add(threadId);
+                }
+                error.textContent = (llmaShortError(ex) || translate('Could not update worktree')) + (uncertain ? ' ' + translate('Reopen this chat before continuing.') : '');
+            }
+            finally {
+                llmaCodeMode.workspaceChange = null;
+                llmaCodeMode.workspaceChangeThread = null;
+                llmaCodeMode.fillPicker();
+                llmaCodeMode.syncWorkspaceControls();
+                busy = false;
+                disableControls();
+                release();
+            }
+            if (!uncertain && dialog.isConnected) await load();
+        };
+        /** Render text supplied by the server without treating paths or branch names as HTML. */
+        let render = (trees, workspaceId, warning = '') => {
+            results.replaceChildren();
+            if (warning) {
+                let note = document.createElement('div');
+                note.className = 'llma-worktree-notice';
+                note.textContent = warning;
+                results.appendChild(note);
+            }
+            if (!trees.length) {
+                let empty = document.createElement('div');
+                empty.className = 'llma-worktree-empty';
+                empty.textContent = translate('No worktrees yet. Create one to give this chat its own folder.');
+                results.appendChild(empty);
+                return;
+            }
+            for (let [index, tree] of trees.entries()) {
+                let card = document.createElement('article');
+                card.className = 'llma-worktree-card';
+                let top = document.createElement('div');
+                top.className = 'llma-worktree-card-top';
+                let label = document.createElement('div');
+                label.className = 'llma-worktree-card-label';
+                let branch = document.createElement('strong');
+                branch.className = 'llma-worktree-branch';
+                let branchName = tree.branch || translate('Detached HEAD');
+                let generated = /^llm\/[0-9a-f]{32}$/i.test(branchName);
+                branch.title = branchName;
+                branch.textContent = generated ? `${translate('Worktree')} ${index + 1}` : branchName;
+                let subtitle = document.createElement('span');
+                subtitle.className = 'llma-worktree-subtitle';
+                let parts = [generated ? `${translate('Branch')} ${branchName.slice(0, 12)}…` : (tree.head ? `${translate('Commit')} ${String(tree.head).slice(0, 12)}` : translate('Commit unavailable'))];
+                if (tree.dirty === true) parts.push(translate('Uncommitted changes'));
+                if (tree.locked) parts.push(translate('Locked'));
+                if (tree.submodules) parts.push(translate('Contains submodules'));
+                if (tree.sharedRoot) parts.push(translate('Overlaps a shared folder'));
+                if (tree.dirty === null && !tree.unavailable) parts.push(translate('Changes could not be checked'));
+                subtitle.textContent = parts.join(' · ');
+                label.append(branch, subtitle);
+                let state = document.createElement('span');
+                let isCurrent = tree.currentChat === true || llmaCodeMode.worktrees?.[workspaceId]?.id == tree.id;
+                state.className = `llma-worktree-badge${isCurrent ? ' llma-worktree-badge-current' : ''}`;
+                state.textContent = tree.unavailable ? translate('Unavailable') : isCurrent ? translate('This chat') : tree.locked ? translate('Locked') : tree.state == 'available' ? translate('Available') : tree.state == 'in_use' ? translate('In use') : tree.state == 'unknown' ? translate('Status unknown') : translate('Managed');
+                top.append(label, state);
+                let choices = [];
+                if (isCurrent) choices.push(['detach', translate('Release from chat')]);
+                if (tree.attachable && !llmaCodeMode.worktrees?.[workspaceId]) choices.push(['attach', translate('Use in this chat')]);
+                if (tree.removable) choices.push(['remove', translate('Remove worktree')]);
+                if (choices.length) {
+                    let menu = document.createElement('details');
+                    menu.className = 'llma-worktree-actions';
+                    let toggle = document.createElement('summary');
+                    toggle.textContent = translate('Actions');
+                    let buttons = document.createElement('div');
+                    buttons.className = 'llma-worktree-actions-menu';
+                    for (let [action, title] of choices) {
+                        let button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = `llma-worktree-action llma-worktree-action-${action}`;
+                        button.textContent = title;
+                        button.addEventListener('click', () => { menu.open = false; mutate(action, tree); });
+                        buttons.appendChild(button);
+                    }
+                    menu.append(toggle, buttons);
+                    top.appendChild(menu);
+                }
+                card.appendChild(top);
+                let detail = document.createElement('details');
+                detail.className = 'llma-worktree-details';
+                let summary = document.createElement('summary');
+                summary.textContent = translate('Details');
+                let pathRow = document.createElement('div');
+                pathRow.className = 'llma-worktree-path-row';
+                let path = document.createElement('code');
+                path.className = 'llma-worktree-path';
+                path.textContent = tree.path || '';
+                pathRow.appendChild(path);
+                if (navigator.clipboard?.writeText && tree.path) {
+                    let copy = document.createElement('button');
+                    copy.type = 'button';
+                    copy.className = 'basic-button llma-worktree-copy';
+                    copy.textContent = translate('Copy path');
+                    copy.addEventListener('click', async () => {
+                        try { await navigator.clipboard.writeText(tree.path); llmaShowToast(translate('Path copied.'), 'success'); }
+                        catch { llmaShowToast(translate('Could not copy the path. Select it to copy manually.'), 'error'); }
+                    });
+                    pathRow.appendChild(copy);
+                }
+                detail.append(summary, pathRow);
+                if (tree.path) card.appendChild(detail);
+                results.appendChild(card);
+            }
+        };
+        let load = async () => {
+            if (!current()) { dialog.close(); return; }
             let workspaceId = select.value;
             let expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
             let expectedScope = llmaCodeMode.scopeToken;
-            results.textContent = translate('Loading managed worktrees…');
-            inspect.disabled = true;
+            let run = ++sequence;
+            loading = true;
+            disableControls();
+            results.textContent = translate('Loading worktrees…');
             try {
                 let reply = await llmaRequest('LLMAssistantListProjectWorktrees', { threadId, workspaceId, expectedWorkspace, expectedScope });
                 if (!reply?.success || !Array.isArray(reply.worktrees)) throw new Error(reply?.error || translate('Could not list worktrees'));
-                if (!dialog.isConnected || select.value != workspaceId || LLMAState.activeThreadId != threadId || llmaCodeMode.scopeToken != expectedScope) return;
-                results.replaceChildren();
-                let note = document.createElement('p');
-                note.textContent = translate('These worktrees may be in use or unbound. Inspect their files and recover them manually if needed; this list does not change them.');
-                results.appendChild(note);
-                if (!reply.worktrees.length) {
-                    let empty = document.createElement('p');
-                    empty.textContent = translate('No managed worktrees found for this repository.');
-                    results.appendChild(empty);
-                }
-                for (let tree of reply.worktrees) {
-                    let item = document.createElement('div');
-                    let branch = document.createElement('div');
-                    branch.textContent = `${translate('Current branch')}: ${tree.branch || translate('(detached)')} · HEAD ${String(tree.head || '').slice(0, 12)}`;
-                    let location = document.createElement('code');
-                    location.className = 'text-break';
-                    location.textContent = tree.path || '';
-                    item.append(branch, location);
-                    if (navigator.clipboard?.writeText && tree.path) {
-                        let copy = document.createElement('button');
-                        copy.type = 'button';
-                        copy.className = 'basic-button ms-2';
-                        copy.textContent = translate('Copy path');
-                        copy.addEventListener('click', async () => {
-                            try { await navigator.clipboard.writeText(tree.path); llmaShowToast(translate('Path copied.'), 'success'); }
-                            catch { llmaShowToast(translate('Could not copy the path. Select it to copy manually.'), 'error'); }
-                        });
-                        item.appendChild(copy);
-                    }
-                    results.appendChild(item);
-                }
+                if (!dialog.isConnected || run != sequence || select.value != workspaceId || !current() || llmaCodeMode.scopeToken != expectedScope) return;
+                render(reply.worktrees, workspaceId, reply.warning || '');
             }
             catch (ex) {
-                if (dialog.isConnected) results.textContent = llmaShortError(ex) || translate('Could not list worktrees');
+                if (dialog.isConnected && run == sequence) {
+                    let existing = llmaCodeMode.worktrees?.[workspaceId];
+                    if (existing) {
+                        render([{ id: existing.id, branch: existing.branch, currentChat: true, unavailable: true }], workspaceId,
+                            translate('This chat’s worktree is unavailable. Release it to review the original project folders.'));
+                    }
+                    else results.textContent = llmaShortError(ex) || translate('Could not list worktrees');
+                }
             }
-            finally { inspect.disabled = busy; }
-        });
+            finally {
+                if (run == sequence) { loading = false; disableControls(); }
+            }
+        };
+        select?.addEventListener('change', () => { disableControls(); load(); });
+        inspect?.addEventListener('click', load);
+        close.onclick = () => dialog.close();
+        cancel.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        dialog.oncancel = event => { if (busy) event.preventDefault(); };
         form.onsubmit = async event => {
             event.preventDefault();
-            if (threadId != LLMAState.activeThreadId || llmaCodeMode.project?.id != project.id) { dialog.close(); return; }
-            if (LLMAState.isGenerating || llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread || llmaCodeMode.workspaceBlocked) {
-                error.textContent = translate('Wait for the current operation to finish before creating a worktree.');
-                return;
-            }
-            if (document.getElementById('llma-input')?.value || llmaAttachmentReading() || LLMAState.attachedImage || llmaChatDocuments.hasPending()) {
-                error.textContent = translate('Send or clear the current draft and attachments before changing projects.');
-                return;
-            }
+            if (!checkReady()) return;
             let release = llmaLeafCoordinator.acquire(threadId);
             if (!release) return;
-            let workspaceId = form.elements.namedItem('workspace').value;
+            let workspaceId = select.value;
             let expectedWorkspace = llmaCodeMode.workspaceId || 'user:default';
             let expectedScope = llmaCodeMode.scopeToken;
             let uncertain = false;
             busy = true;
-            submit.disabled = true;
-            close.disabled = true;
-            inspect.disabled = true;
-            select.disabled = true;
+            disableControls();
             error.textContent = '';
             llmaCodeMode.workspaceRevisions.set(threadId, llmaCodeMode.workspaceRevision(threadId) + 1);
             llmaCodeMode.workspaceChangeThread = threadId;
@@ -275,14 +462,12 @@ class LLMACodeProjects {
                 if (!thread || thread.id != threadId || thread.projectId != project.id || !thread.scopeToken || !thread.worktrees?.[workspaceId]) throw new Error(translate('Could not confirm the new workspace.'));
                 uncertain = false;
                 if (LLMAState.activeThreadId == threadId) llmaCodeMode.onThreadLoaded(thread);
-                return true;
             })();
             llmaCodeMode.workspaceChange = operation;
             llmaCodeMode.fillPicker();
             llmaCodeMode.syncWorkspaceControls();
             try {
                 await operation;
-                dialog.close();
                 llmaShowToast(translate('Worktree created for this chat.'), 'success');
             }
             catch (ex) {
@@ -297,16 +482,15 @@ class LLMACodeProjects {
                 llmaCodeMode.workspaceChangeThread = null;
                 llmaCodeMode.fillPicker();
                 llmaCodeMode.syncWorkspaceControls();
-                submit.disabled = false;
-                close.disabled = false;
-                inspect.disabled = false;
-                select.disabled = false;
                 busy = false;
-                updateChoice();
+                disableControls();
                 release();
             }
+            if (!uncertain && dialog.isConnected) await load();
         };
         dialog.showModal();
+        disableControls();
+        if (select) load();
     }
 
     /** Preview dependent local branches before opening their GitHub compare pages. */

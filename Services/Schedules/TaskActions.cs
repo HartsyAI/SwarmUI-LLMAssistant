@@ -272,7 +272,8 @@ public sealed partial class TaskRuntime
             {
                 throw new InvalidOperationException("Select an authorized workspace.");
             }
-            Workspace workspace = WorkspaceService.Resolve(_user, _task.Value<string>("workspace")) ?? throw new InvalidOperationException("Workspace unavailable.");
+            if (ScheduleWorkspaceScope.Error(_user, _schedule) is string scopeError) throw new InvalidOperationException(scopeError);
+            Workspace workspace = ScheduleWorkspaceScope.Resolve(_user, _schedule) ?? throw new InvalidOperationException("Workspace unavailable.");
             (_, int changes) = await TaskEvents.SnapshotAsync(workspace, ct);
             _facts["workspace"] = new JObject { ["changed"] = changes > 0, ["count"] = changes };
         }

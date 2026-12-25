@@ -625,6 +625,7 @@ public static class ThreadStorageService
                 || thread.Value<string>("scopeToken") != expectedScope) return null;
             thread.Remove("projectId");
             thread.Remove("projectRevision");
+            thread.Remove(ProjectWorktrees.Field);
             thread["workspace"] = workspaceId;
             thread["scopeToken"] = scopeToken;
             InvalidateChecks(thread);

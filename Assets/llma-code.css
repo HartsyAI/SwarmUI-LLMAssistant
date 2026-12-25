@@ -145,3 +145,62 @@
 .llma-terminal-status {
     color: var(--text-soft);
 }
+
+/* Project worktrees: compact, scan-friendly rows with details on demand. */
+.llma-worktree-dialog {
+    width: min(42rem, 94vw);
+    max-height: min(85vh, 50rem);
+    padding: 0;
+    overflow: auto;
+    border: 1px solid var(--text-soft);
+    border-radius: 0.75rem;
+}
+.llma-worktree-manager { display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem; }
+.llma-worktree-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.llma-worktree-header h5 { margin: 0 0 0.2rem; font-size: 1.15rem; font-weight: 650; }
+.llma-worktree-header p { margin: 0; color: var(--text-soft); font-size: 0.875rem; }
+.llma-worktree-close { flex: none; border: 0; background: transparent; color: var(--text-soft); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.llma-worktree-toolbar { display: flex; align-items: end; gap: 0.75rem; }
+.llma-worktree-toolbar label { display: flex; flex: 1; flex-direction: column; gap: 0.3rem; min-width: 0; font-size: 0.8rem; font-weight: 600; }
+.llma-worktree-toolbar select { width: 100%; }
+.llma-worktree-results { display: flex; flex-direction: column; gap: 0.55rem; max-height: 38vh; overflow: auto; }
+.llma-worktree-card { min-width: 0; padding: 0.75rem 0.875rem; border: 1px solid color-mix(in srgb, var(--text-soft) 35%, transparent); border-radius: 0.55rem; background: var(--background); }
+.llma-worktree-card-top { display: flex; align-items: center; gap: 0.75rem; }
+.llma-worktree-card-label { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.llma-worktree-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llma-worktree-subtitle { color: var(--text-soft); font-size: 0.78rem; }
+.llma-worktree-badge { flex: none; border-radius: 999px; padding: 0.2rem 0.55rem; background: var(--background-soft); color: var(--text-soft); font-size: 0.75rem; white-space: nowrap; }
+.llma-worktree-badge-current { color: var(--emphasis-text); background: var(--emphasis); }
+.llma-worktree-empty { padding: 1.4rem 1rem; border: 1px dashed var(--text-soft); border-radius: 0.55rem; color: var(--text-soft); text-align: center; font-size: 0.875rem; }
+.llma-worktree-details { margin-top: 0.5rem; color: var(--text-soft); font-size: 0.8rem; }
+.llma-worktree-details summary, .llma-worktree-help summary { cursor: pointer; }
+.llma-worktree-path-row { display: flex; align-items: start; gap: 0.5rem; margin-top: 0.5rem; }
+.llma-worktree-path { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; font-size: 0.78rem; }
+.llma-worktree-copy { flex: none; }
+.llma-worktree-help { color: var(--text-soft); font-size: 0.8rem; }
+.llma-worktree-help p { margin: 0.5rem 0 0; }
+.llma-worktree-error { color: var(--backend-errored); font-size: 0.85rem; }
+.llma-worktree-error:empty { display: none; }
+.llma-worktree-footer { display: flex; justify-content: flex-end; gap: 0.6rem; }
+@media (max-width: 480px) {
+    .llma-worktree-manager { padding: 1rem; }
+    .llma-worktree-toolbar { align-items: stretch; flex-direction: column; }
+    .llma-worktree-path-row { flex-direction: column; }
+}
+.llma-worktree-actions { flex: none; font-size: 0.8rem; }
+.llma-worktree-actions summary { cursor: pointer; color: var(--text-soft); list-style: none; border: 1px solid color-mix(in srgb, var(--text-soft) 35%, transparent); border-radius: 0.4rem; padding: 0.25rem 0.5rem; }
+.llma-worktree-actions summary::-webkit-details-marker { display: none; }
+.llma-worktree-actions-menu { display: flex; flex-direction: column; gap: 0.2rem; margin-top: 0.35rem; }
+.llma-worktree-action { border: 0; background: transparent; color: var(--text); text-align: left; padding: 0.25rem 0.35rem; border-radius: 0.25rem; cursor: pointer; }
+.llma-worktree-action:hover, .llma-worktree-action:focus-visible { background: var(--background-soft); }
+.llma-worktree-action-remove { color: var(--backend-errored); }
+.llma-worktree-notice { padding: 0.65rem 0.75rem; border-radius: 0.45rem; background: var(--background-soft); color: var(--text-soft); font-size: 0.8rem; }
+/* The dialog lives outside .llma-container, so apply the shared theme styles explicitly. */
+.llma-worktree-dialog .form-select, .llma-worktree-dialog .form-select:focus {
+    background-color: var(--background-soft);
+    color: var(--text);
+    border-color: var(--light-border);
+    --bs-form-select-bg-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23888' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E");
+}
+.llma-worktree-dialog .form-select:focus { border-color: var(--emphasis); }
+.llma-worktree-dialog .form-select option { background-color: var(--background-soft); color: var(--text); }

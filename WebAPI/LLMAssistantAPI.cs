@@ -274,6 +274,10 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantGetProjects, false, PermCodeMode);
         API.RegisterAPICall(ProjectWorktreeEndpoints.LLMAssistantCreateProjectWorktree, true, PermCodeMode);
         API.RegisterAPICall(ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees, false, PermCodeMode);
+        API.RegisterAPICall(ProjectWorktreeLifecycleEndpoints.LLMAssistantAttachProjectWorktree, true, PermCodeMode);
+        API.RegisterAPICall(ProjectWorktreeLifecycleEndpoints.LLMAssistantPreviewWorktreeDetach, false, PermCodeMode);
+        API.RegisterAPICall(ProjectWorktreeLifecycleEndpoints.LLMAssistantDetachProjectWorktree, true, PermCodeMode);
+        API.RegisterAPICall(ProjectWorktreeLifecycleEndpoints.LLMAssistantRemoveProjectWorktree, true, PermCodeMode);
         API.RegisterAPICall(PullRequestStackEndpoints.LLMAssistantPreviewPullRequestStack, false, PermCodeMode);
         API.RegisterAPICall(GitHubStackEndpoints.LLMAssistantLinkPullRequestStack, true, PermCodeMode);
         API.RegisterAPICall(ProjectEndpoints.LLMAssistantChangeProject, true, PermCodeMode);
