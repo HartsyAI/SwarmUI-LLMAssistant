@@ -221,6 +221,7 @@ class LLMASchedulesSettings {
                 + `<span class="llma-schedule-text text-break"><b>${escapeHtml(s.title)}</b>`
                 + (fromAssistant ? ` <span class="badge text-bg-warning">${translate('From the assistant')}</span>` : '')
                 + ` <span class="badge text-bg-secondary">${escapeHtml(s.triggerText || '')}</span>`
+                + (s.scopeHasWorktrees ? ` <span class="badge text-bg-secondary">${translate('Shared worktree')}</span>` : '')
                 + `<br><small class="text-muted">${next}${next ? ' · ' : ''}${last}${s.runCount ? ` · ${s.runCount} ${translate('runs')}` : ''}</small>`
                 + (s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(translate('Skipped'))}: ${escapeHtml(s.lastSkipped)}</small>` : '')
                 + (s.scopeReviewError && s.scopeReviewError != s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(s.scopeReviewError)}</small>` : '')
@@ -247,7 +248,8 @@ class LLMASchedulesSettings {
             row.querySelector('.llma-schedule-run').addEventListener('click', () => this.runNow(s));
             row.querySelector('.llma-schedule-review-scope')?.addEventListener('click', () => {
                 let folders = (s.scopeReviewFolders || []).join('\n');
-                if (confirm(translate('Allow this task to use these current folders?') + '\n\n' + folders)) {
+                let shared = s.scopeSharedWorktrees ? '\n\n' + translate('Runs share the worktree with the source chat and its agents. They do not get a fresh copy.') : '';
+                if (confirm(translate('Allow this task to use these current folders?') + '\n\n' + folders + shared)) {
                     this.change({ scheduleId: s.id, confirmWorkspaceScope: s.scopeReviewToken });
                 }
             });

@@ -15,8 +15,8 @@ internal static class ProjectWorktrees
     internal const string NoPersistError = "Project worktrees cannot be created while SwarmUI is running with --no_persist.";
     internal const string NamespaceKey = "worktree_namespace_v1";
 
-    private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? "")));
-    private static string Canonical(string path)
+    internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? "")));
+    internal static string Canonical(string path)
     {
         string value = PathSandbox.RealPath(Path.GetFullPath(path));
         return OperatingSystem.IsWindows() ? value.ToUpperInvariant() : value;
@@ -53,7 +53,22 @@ internal static class ProjectWorktrees
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(appData) || !Path.IsPathRooted(appData)) return (null, "A private local application data folder is required for project worktrees.");
         (string ownerNamespace, string error) = AccountNamespace(user, create);
-        return ownerNamespace is null ? (null, error) : (Path.Combine(appData, "SwarmUI", "LLMAssistant", "project-worktrees", ownerNamespace), null);
+        if (ownerNamespace is null) return (null, error);
+        string current = Path.GetFullPath(appData);
+        try
+        {
+            foreach (string component in new[] { "SwarmUI", "LLMAssistant", "project-worktrees", ownerNamespace })
+            {
+                current = Path.Combine(current, component);
+                if (Directory.Exists(current) && new DirectoryInfo(current).LinkTarget is not null)
+                    return (null, "The managed worktree directory has a redirected parent.");
+            }
+            return (current, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return (null, "The managed worktree directory could not be verified.");
+        }
     }
 
     internal static (Workspace Workspace, string Error) ResolveMember(User user, JObject thread, string workspaceId)
@@ -141,18 +156,20 @@ internal static class ProjectWorktrees
         foreach (string entry in result.Stdout.Split("\0\0", StringSplitOptions.RemoveEmptyEntries))
         {
             string path = null, branch = null, head = null;
+            bool locked = false;
             foreach (string field in entry.Split('\0', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (field.StartsWith("worktree ", StringComparison.Ordinal)) path = field[9..];
                 else if (field.StartsWith("branch refs/heads/", StringComparison.Ordinal)) branch = field[18..];
                 else if (field.StartsWith("HEAD ", StringComparison.Ordinal)) head = field[5..];
+                else if (field == "locked" || field.StartsWith("locked ", StringComparison.Ordinal)) locked = true;
             }
             if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !Directory.Exists(path)) continue;
             string id = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (!Guid.TryParseExact(id, "N", out _) || new DirectoryInfo(path).LinkTarget is not null
                 || Canonical(Path.GetDirectoryName(path)) != parent || !File.Exists(Path.Combine(path, ".git"))) continue;
             if (head is null || head.Length is not (40 or 64) || !head.All(Uri.IsHexDigit)) continue;
-            found.Add(new JObject { ["id"] = id, ["path"] = Path.GetFullPath(path), ["branch"] = branch, ["head"] = head });
+            found.Add(new JObject { ["id"] = id, ["path"] = Path.GetFullPath(path), ["branch"] = branch, ["head"] = head, ["locked"] = locked });
         }
         return (found, null);
     }

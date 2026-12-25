@@ -57,16 +57,8 @@ public class ScheduleWorkspaceScopeTests
             Program.NoPersist = false;
             Program.ServerSettings.Paths.OutputPath = temp;
             Program.ServerSettings.Paths.AppendUserNameToOutputPath = true;
-            JObject worktreeChat = ThreadStorageService.CreateThread(user, "default", "Worktree task", "chat");
-            ThreadStorageService.Mutate(user, worktreeChat.Value<string>("id"), t => { t[ProjectWorktrees.Field] = new JObject { ["root:repo"] = new JObject() }; return true; });
-            JObject refusedLink = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["schedule"] = new JObject
-            {
-                ["title"] = "Do not bind the original folder", ["task"] = new JObject { ["threadId"] = worktreeChat["id"] }
-            } });
-            Assert.False(refusedLink.Value<bool>("success"));
-            Assert.Equal(ScheduleWorkspaceScope.WorktreeUnsupported, refusedLink.Value<string>("error"));
-            Assert.Null(ScheduleWorkspaceScope.ThreadError(new JObject()));
-            Assert.Equal(ScheduleWorkspaceScope.WorktreeUnsupported, ScheduleWorkspaceScope.ThreadError(new JObject { [ProjectWorktrees.Field] = "invalid" }));
+            JObject invalidWorktreeChat = new() { ["mode"] = "code", ["workspace"] = "user:task", [ProjectWorktrees.Field] = "invalid" };
+            Assert.NotNull(ScheduleWorkspaceScope.Capture(user, new JObject { ["task"] = new JObject { ["workspace"] = "user:task" } }, invalidWorktreeChat));
             Assert.NotNull(WorkspaceService.Create(user, "task", out _));
             JObject legacyHost = ThreadStorageService.CreateThread(user, "default", "Legacy", "code", "user:task");
             JObject schedule = new() { ["id"] = "task-one", ["title"] = "Task", ["assistantId"] = "default", ["approvalMode"] = "ask", ["workspaceStamp"] = "previous-snapshot",
@@ -214,6 +206,51 @@ public class ScheduleWorkspaceScopeTests
             File.WriteAllText(Path.Combine(firstIsolated.Root, "task.txt"), "first agent");
             Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(secondIsolated.Root, "task.txt")));
             Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(projectWorkspace.Root, "task.txt")));
+            // A schedule stores its own immutable copy of the worktree binding, and recreating a host
+            // or child must never substitute the original checkout.
+            JObject worktreeBinding = isolatedChildren[0];
+            JObject worktreeSchedule = new() { ["id"] = "worktree-schedule", ["title"] = "Worktree schedule", ["assistantId"] = "default", ["approvalMode"] = "ask",
+                ["task"] = new JObject { ["workspace"] = projectWorkspace.Id, ["mode"] = "independent" } };
+            Assert.Null(ScheduleWorkspaceScope.Capture(user, worktreeSchedule, worktreeBinding));
+            Assert.Equal(worktreeBinding.Value<string>("scopeToken"), worktreeSchedule.Value<string>(ScheduleWorkspaceScope.Token));
+            Assert.True(ScheduleStore.Save(user, worktreeSchedule));
+            JObject restoredSchedule = ScheduleStore.Get(user, "worktree-schedule");
+            Assert.Null(ScheduleWorkspaceScope.Error(user, restoredSchedule));
+            Assert.Equal(firstIsolated.Root, ScheduleWorkspaceScope.Resolve(user, restoredSchedule).Root);
+            Assert.Equal(1, (await TaskEvents.SnapshotAsync(ScheduleWorkspaceScope.Resolve(user, restoredSchedule), CancellationToken.None)).Count);
+            Assert.Equal(0, (await TaskEvents.SnapshotAsync(projectWorkspace, CancellationToken.None)).Count);
+            (JObject worktreeHost, string worktreeHostError) = ScheduleService.EnsureHost(user, restoredSchedule, new JObject());
+            Assert.Null(worktreeHostError);
+            Assert.True(JToken.DeepEquals(worktreeBinding[ProjectWorktrees.Field], worktreeHost[ProjectWorktrees.Field]));
+            (JObject worktreeRun, string worktreeRunError) = SessionManager.CreateChild(user, worktreeHost, "model", new("Run", null, null, "ask", null),
+                new() { MaxDepth = 1, MaxChildrenPerParent = 4 }, new JObject());
+            Assert.Null(worktreeRunError);
+            Assert.Equal(firstIsolated.Root, WorkspaceService.ResolveForThread(user, worktreeRun).Root);
+            JObject tampered = (JObject)restoredSchedule.DeepClone();
+            tampered[ScheduleWorkspaceScope.Worktrees][projectWorkspace.Id]["id"] = Guid.NewGuid().ToString("N");
+            Assert.NotNull(ScheduleWorkspaceScope.Error(user, tampered));
+            JObject staleProject = (JObject)restoredSchedule.DeepClone();
+            staleProject[ScheduleWorkspaceScope.Revision] = project.Value<long>("revision") + 1;
+            Assert.NotNull(ScheduleWorkspaceScope.Error(user, staleProject));
+            user.CalculatedRole.Data.PermissionFlags.Remove("*");
+            try { Assert.NotNull(ScheduleWorkspaceScope.Error(user, restoredSchedule)); }
+            finally { user.CalculatedRole.Data.PermissionFlags.Add("*"); }
+            JObject legacyWorktree = new() { ["id"] = "legacy-worktree", ["title"] = "Legacy worktree", ["assistantId"] = "default",
+                ["approvalMode"] = "ask", [ScheduleWorkspaceScope.LegacyWorkspace] = projectWorkspace.Id };
+            Assert.Null(ScheduleWorkspaceScope.Capture(user, legacyWorktree, worktreeBinding));
+            Assert.Equal(firstIsolated.Root, ScheduleWorkspaceScope.Resolve(user, legacyWorktree).Root);
+            Assert.True(ScheduleStore.Save(user, legacyWorktree));
+            (JObject legacyTreeHost, string legacyTreeError) = ScheduleService.EnsureHost(user, ScheduleStore.Get(user, "legacy-worktree"), new JObject());
+            Assert.Null(legacyTreeError);
+            Assert.Equal("chat", legacyTreeHost.Value<string>("mode"));
+            Assert.True(WorkspaceScope.IsChatCodeScopeCurrent(user, legacyTreeHost));
+            Assert.Equal(firstIsolated.Root, WorkspaceService.ResolveForThread(user, legacyTreeHost).Root);
+            JObject otherMember = new() { ["task"] = new JObject { ["workspace"] = "user:docs" } };
+            Assert.Null(ScheduleWorkspaceScope.Capture(user, otherMember, worktreeBinding));
+            Assert.Null(otherMember[ScheduleWorkspaceScope.Token]);
+            Assert.Contains("review", ScheduleWorkspaceScope.Error(user, otherMember), StringComparison.OrdinalIgnoreCase);
+            Assert.Null(ScheduleWorkspaceScope.Bind(user, otherMember, true));
+            Assert.Null(ScheduleWorkspaceScope.Error(user, otherMember));
             JObject discovered = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, parentScope);
             Assert.True(discovered.Value<bool>("success"));
             Assert.Equal(2, ((JArray)discovered["worktrees"]).Count);

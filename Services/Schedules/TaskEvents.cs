@@ -213,7 +213,7 @@ internal static class TaskEvents
             using (IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead())
             {
                 if (scopeLease is null || ScheduleWorkspaceScope.Error(user, group.First()) is not null) return;
-                Workspace workspace = WorkspaceService.Resolve(user, group.Key.Workspace);
+                Workspace workspace = ScheduleWorkspaceScope.Resolve(user, group.First());
                 if (workspace is null) return;
                 (string stamp, int snapshotCount) = await SnapshotAsync(workspace, Program.GlobalProgramCancel);
                 count = snapshotCount;
@@ -226,6 +226,7 @@ internal static class TaskEvents
                         if (!s.Value<bool>("enabled") || !JToken.DeepEquals(s["armedAt"], item["armedAt"])
                             || ScheduleWorkspaceScope.Workspace(s) != group.Key.Workspace || s.Value<string>(ScheduleWorkspaceScope.Token) != group.Key.Token
                             || s.Value<string>(ScheduleWorkspaceScope.Project) != group.Key.Project || s[ScheduleWorkspaceScope.Revision]?.ToString() != group.Key.Revision
+                            || !JToken.DeepEquals(s[ScheduleWorkspaceScope.Worktrees], item[ScheduleWorkspaceScope.Worktrees])
                             || s.Value<string>("workspaceStamp") == stamp) return false;
                         changed = s["workspaceStamp"] is not null;
                         s["workspaceStamp"] = stamp;

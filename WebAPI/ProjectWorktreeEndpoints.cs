@@ -31,8 +31,32 @@ public static class ProjectWorktreeEndpoints
         if (!user.MayCreateSessions || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || current?.Value<string>("scopeToken") != expectedScope
             || WorkspaceScope.Compute(user, current) != expectedScope)
             return new JObject { ["success"] = false, ["error"] = "The project workspace is no longer available." };
-        return listError is not null ? new JObject { ["success"] = false, ["error"] = listError }
-            : new JObject { ["success"] = true, ["worktrees"] = worktrees };
+        if (listError is not null) return new JObject { ["success"] = false, ["error"] = listError };
+        WorktreeLifecycle.References references = WorktreeLifecycle.ReadReferences(user, threadId);
+        foreach (JObject tree in worktrees.OfType<JObject>())
+        {
+            string id = tree.Value<string>("id");
+            int count = references.Counts.GetValueOrDefault(id);
+            (bool? dirty, bool submodules) = await WorktreeLifecycle.Inspect(source, tree, CancellationToken.None);
+            bool locked = tree.Value<bool>("locked");
+            bool overlap = WorktreeLifecycle.OverlapsSharedRoot(tree.Value<string>("path"));
+            bool protectedPath = WorktreeLifecycle.OverlapsProtected(user, tree.Value<string>("path"));
+            bool available = references.Error is null && count == 0 && !locked;
+            tree["references"] = count;
+            tree["currentChat"] = references.Current.Contains(id);
+            tree["state"] = references.Error is not null ? "unknown" : count > 0 ? "in_use" : "available";
+            tree["dirty"] = dirty is null ? JValue.CreateNull() : new JValue(dirty.Value);
+            tree["submodules"] = submodules;
+            tree["sharedRoot"] = overlap;
+            tree["protectedPath"] = protectedPath;
+            tree["attachable"] = available;
+            tree["removable"] = available && dirty == false && !submodules && !overlap && !protectedPath && !string.IsNullOrEmpty(tree.Value<string>("branch"));
+        }
+        current = ThreadStorageService.GetThread(user, threadId);
+        if (!user.MayCreateSessions || !user.HasPermission(LLMAssistantAPI.PermCodeMode) || current?.Value<string>("scopeToken") != expectedScope
+            || WorkspaceScope.Compute(user, current) != expectedScope)
+            return new JObject { ["success"] = false, ["error"] = "The project workspace is no longer available." };
+        return new JObject { ["success"] = true, ["worktrees"] = worktrees, ["warning"] = references.Error };
     }
     /// <summary>Creates an isolated checkout of the selected member's committed HEAD and attaches it to a project chat.</summary>
     [API.APIDescription("Creates a worktree for one project member and binds it to the current Code chat.", "\"success\": true, \"thread\": {}, \"worktree\": {}")]

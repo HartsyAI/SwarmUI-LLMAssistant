@@ -428,6 +428,12 @@ public static class ScheduleService
             thread["mode"] = string.IsNullOrEmpty(task.Value<string>("workspace")) ? ThreadModes.Chat : ThreadModes.Code;
             thread["workspace"] = task["workspace"];
         }
+        else if (schedule[ScheduleWorkspaceScope.LegacyWorkspace]?.Type == JTokenType.String)
+        {
+            // Legacy schedules remain Chat-mode sessions, but their explicitly captured Code scope
+            // must name the same project member as the worktree binding.
+            thread["workspace"] = schedule[ScheduleWorkspaceScope.LegacyWorkspace].DeepClone();
+        }
         PromptRewrite.RewritePolicy.CopyChatSwitch(creator, thread);
         if (schedule[ScheduleFields.FromDocuments] is JValue { Type: JTokenType.Boolean } fromDocuments && fromDocuments.Value<bool>())
             thread[Documents.ChatDocuments.ThreadFlag] = true;

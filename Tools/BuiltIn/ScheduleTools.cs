@@ -133,7 +133,10 @@ public sealed class ScheduleCreateTool : ScheduleToolBase
     /// <summary>Validates and saves the legacy schedule as a draft.</summary>
     private static Task<JObject> Save(ToolExecutionContext ctx, User user, JObject chat, JObject trigger)
     {
-        if (ScheduleWorkspaceScope.ThreadError(chat) is string worktreeError) return Task.FromResult(Failed(worktreeError));
+        bool hasWorktree = chat?[ProjectWorktrees.Field] is not null;
+        using IDisposable sourceLease = hasWorktree ? WorkspaceOperationCoordinator.TryBegin(user, ctx.ThreadId, chat.Value<string>("workspace"), out _,
+            requireCodeExpectation: true, expectedScope: chat.Value<string>("scopeToken")) : null;
+        if (hasWorktree && sourceLease is null) return Task.FromResult(Failed("The chat's workspace changed. Reopen it and try again."));
         DateTime now = DateTime.UtcNow;
         JObject request = new()
         {
@@ -151,14 +154,27 @@ public sealed class ScheduleCreateTool : ScheduleToolBase
         {
             return Task.FromResult(Failed(error));
         }
+        if (hasWorktree)
+        {
+            if (chat.Value<string>("mode") != "code" || string.IsNullOrEmpty(chat.Value<string>("workspace")))
+                return Task.FromResult(Failed("Choose a confirmed Code project workspace before scheduling its worktree."));
+            schedule[ScheduleWorkspaceScope.LegacyWorkspace] = chat["workspace"].DeepClone();
+        }
         // A legacy Chat schedule with Code tools uses the default workspace. It may inherit
         // an already-confirmed matching chat scope; otherwise the user reviews it in Tasks.
+        using IDisposable scopeLease = !string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule))
+            ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
         if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
         {
-            using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
             if (scopeLease is null) return Task.FromResult(Failed("Workspace settings are changing. Try again."));
             try
             {
+                if (hasWorktree)
+                {
+                    JObject current = ThreadStorageService.GetThread(user, ctx.ThreadId);
+                    if (ScheduleWorkspaceScope.Capture(user, schedule, current) is string captureError) return Task.FromResult(Failed(captureError));
+                    if (ScheduleWorkspaceScope.Error(user, schedule) is string scopeError) return Task.FromResult(Failed(scopeError));
+                }
                 string token = chat.Value<string>("scopeToken");
                 string expected = WorkspaceScope.Compute(user, ScheduleWorkspaceScope.Descriptor(user, schedule));
                 if (!string.IsNullOrEmpty(token) && token == expected) schedule[ScheduleWorkspaceScope.Token] = token;

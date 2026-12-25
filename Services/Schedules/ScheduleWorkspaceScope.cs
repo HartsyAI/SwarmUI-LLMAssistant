@@ -9,10 +9,9 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 /// <summary>The workspace scope approved for a schedule, independent of its disposable host chat.</summary>
 internal static class ScheduleWorkspaceScope
 {
-    internal const string Token = "workspaceScopeToken", Project = "workspaceProjectId", Revision = "workspaceProjectRevision";
+    internal const string Token = "workspaceScopeToken", Project = "workspaceProjectId", Revision = "workspaceProjectRevision", Worktrees = "workspaceWorktrees";
+    internal const string LegacyWorkspace = "workspaceLegacyId";
     internal const string UnavailableMessage = "The task's workspace or project cannot be safely accessed. Review it in Tasks.";
-    internal const string WorktreeUnsupported = "Tasks cannot yet be created or linked from a chat with worktrees. Start a separate chat without worktrees for this task.";
-    internal static string ThreadError(JObject thread) => thread?[ProjectWorktrees.Field] is not null ? WorktreeUnsupported : null;
     internal static bool IsUnavailable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException
         or NotSupportedException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException;
     internal static string Workspace(JObject schedule) => schedule?["task"]?.Value<string>("workspace");
@@ -22,6 +21,8 @@ internal static class ScheduleWorkspaceScope
     {
         string workspace = Workspace(schedule);
         if (!string.IsNullOrEmpty(workspace)) return workspace;
+        if (schedule?["task"] is not JObject && schedule?[LegacyWorkspace]?.Type == JTokenType.String)
+            return schedule.Value<string>(LegacyWorkspace);
         if (schedule?[ScheduleFields.ToolIds] is not JArray ids) return null;
         JObject settings = null;
         foreach (JToken item in ids)
@@ -41,20 +42,47 @@ internal static class ScheduleWorkspaceScope
     internal static Workspace Resolve(User user, string id)
         => WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
 
-    internal static JObject Descriptor(User user, JObject schedule) => new()
+    /// <summary>Resolve the actual approved workspace, including a saved project worktree mapping.</summary>
+    internal static Workspace Resolve(User user, JObject schedule)
+        => WorkspaceService.ResolveForThread(user, Descriptor(user, schedule));
+
+    internal static JObject Descriptor(User user, JObject schedule)
     {
-        ["mode"] = "code", ["workspace"] = ForTask(user, schedule),
-        ["projectId"] = schedule[Project]?.DeepClone(), ["projectRevision"] = schedule[Revision]?.DeepClone()
-    };
+        JObject descriptor = new() { ["mode"] = "code", ["workspace"] = ForTask(user, schedule),
+            ["projectId"] = schedule[Project]?.DeepClone(), ["projectRevision"] = schedule[Revision]?.DeepClone() };
+        if (schedule[Worktrees] is JToken mappings) descriptor[ProjectWorktrees.Field] = mappings.DeepClone();
+        return descriptor;
+    }
 
     /// <summary>Copy binding fields, removing absent values so a non-project chat remains non-project.</summary>
     internal static void ApplyToThread(JObject schedule, JObject thread)
     {
-        foreach ((string source, string target) in new[] { (Token, "scopeToken"), (Project, "projectId"), (Revision, "projectRevision") })
+        foreach ((string source, string target) in new[] { (Token, "scopeToken"), (Project, "projectId"), (Revision, "projectRevision"), (Worktrees, ProjectWorktrees.Field) })
         {
             if (schedule[source] is { Type: not JTokenType.Null } value) thread[target] = value.DeepClone();
             else thread.Remove(target);
         }
+    }
+
+    /// <summary>Capture only server-owned scope metadata from a confirmed project chat; never trust mappings from a client request.</summary>
+    internal static string Capture(User user, JObject schedule, JObject chat)
+    {
+        if (chat?[ProjectWorktrees.Field] is null) return null;
+        if (chat[ProjectWorktrees.Field] is not JObject || string.IsNullOrEmpty(chat.Value<string>("projectId"))
+            || string.IsNullOrEmpty(chat.Value<string>("scopeToken")) || WorkspaceScope.Compute(user, chat) != chat.Value<string>("scopeToken"))
+            return "The chat's project worktree needs review before scheduling.";
+        string workspace = ForTask(user, schedule);
+        if (string.IsNullOrEmpty(workspace)) return null;
+        (Workspace member, string error) = ProjectWorktrees.ResolveMember(user, chat, workspace);
+        if (member is null) return error ?? "Choose a workspace in this chat's project.";
+        schedule[Project] = chat["projectId"].DeepClone();
+        schedule[Revision] = chat["projectRevision"].DeepClone();
+        schedule[Worktrees] = chat[ProjectWorktrees.Field].DeepClone();
+        schedule.Remove(Token);
+        // A different selected member needs explicit review, even though its map was already authorized for the chat.
+        if (workspace == chat.Value<string>("workspace") && WorkspaceScope.Compute(user, Descriptor(user, schedule)) == chat.Value<string>("scopeToken"))
+            schedule[Token] = chat["scopeToken"].DeepClone();
+        return null;
     }
 
     /// <summary>Caller holds a root-read lease while checking or binding.</summary>

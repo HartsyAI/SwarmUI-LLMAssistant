@@ -219,6 +219,8 @@ public static class SessionManager
         {
             return (null, "Sessions can only be started from a saved chat.");
         }
+        using IDisposable rootLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+        if (rootLease is null) return (null, "Workspace settings are changing. Try again.");
         lock (SessionLifecycle.Gate)
         {
             if (SessionLifecycle.IsDeleting(user, parentId)) return (null, "This chat is being deleted.");
