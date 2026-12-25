@@ -79,9 +79,13 @@ const llmaSnapshot = (() => {
             stop();
             frame = null;
             image.removeAttribute('src');
-            socket?.close();
+            if (socket) {
+                socket.onopen = socket.onmessage = socket.onclose = null;
+                socket.close();
+            }
             window.removeEventListener('pagehide', close);
             window.removeEventListener('offline', close);
+            panel.onclose = null;
             panel.close();
             panel.remove();
         }
@@ -126,6 +130,9 @@ const llmaSnapshot = (() => {
                 canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
                 frame = canvas.toDataURL('image/png');
             }
+            catch {
+                return close();
+            }
             finally {
                 stop();
             }
@@ -162,6 +169,7 @@ const llmaSnapshot = (() => {
         }
         window.addEventListener('offline', close);
         window.addEventListener('pagehide', close);
+        panel.onclose = close;
         panel.oncancel = e => { e.preventDefault(); close(); };
         document.body.appendChild(panel);
         panel.showModal();

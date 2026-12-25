@@ -53,7 +53,7 @@ public static class SnapshotEndpoints
         }
         catch (Exception)
         {
-            return new JObject { ["error"] = "The local model could not answer. Check that the vision projector is installed." };
+            return new JObject { ["error"] = "The local model could not answer. Check available memory, the vision projector and the Swarm server log." };
         }
     }
 
