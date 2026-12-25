@@ -1243,3 +1243,20 @@ mark.llma-find-mark.active {
 /* Bootstrap gives a disabled radio's label pointer-events: none (no tooltip); the label keeps its hover, and the radio stays unclickable. */
 .llma-approval-option.llma-approval-unavailable { opacity: 0.45 !important; pointer-events: auto !important; cursor: not-allowed; }
 .llma-tools-banner { border-radius: 6px; }
+
+.llma-snapshot {
+    color: var(--text);
+    background: var(--background-soft);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    width: min(42rem, 94vw);
+    padding: 1.25rem;
+    overflow-wrap: anywhere;
+}
+.llma-snapshot::backdrop { background: rgba(0, 0, 0, .6); }
+.llma-snapshot video, .llma-snapshot img { width: 100%; max-height: 44vh; object-fit: contain; }
+.llma-snapshot textarea { width: 100%; margin-block: .75rem; }
+.llma-snapshot [role="status"] { white-space: pre-wrap; }
+.llma-snapshot footer { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.llma-snapshot footer button:last-child { margin-left: auto; }
+.llma-snapshot [hidden] { display: none !important; }

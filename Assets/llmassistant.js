@@ -607,6 +607,7 @@ function llmaUpdateModelChip() {
 // Sets what the paperclip / attach button offers for the active model. Documents are always offered (their text goes to any model). Images are offered unless the model is
 // known to take none — see llmaIsVisionModel for the fail-open semantics. Video is strict (llmaIsVideoModel): only when the model says it takes video.
 function llmaUpdateAttachAvailability() {
+    llmaSnapshot.refresh();
     const label = document.getElementById('llma-attach-label');
     if (!label) return;
     const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
