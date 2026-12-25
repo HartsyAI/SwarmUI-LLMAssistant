@@ -80,6 +80,7 @@ public class LLMAssistantExtension : Extension
         // Documents attached to messages (used by chat-attachments.js, the composer and the knowledge tab).
         ScriptFiles.Add("Assets/chat/chat-documents.js");
         ScriptFiles.Add("Assets/chat/chat-attachments.js");
+        ScriptFiles.Add("Assets/chat/chat-snapshot.js");
         ScriptFiles.Add("Assets/chat/chat-composer.js");
         ScriptFiles.Add("Assets/chat/chat-pipeline.js");
         ScriptFiles.Add("Assets/model-pages.js");

@@ -227,6 +227,7 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(ChatEndpoints.LLMAssistantCompactThread, true, PermChat);
         API.RegisterAPICall(ChatEndpoints.LLMAssistantCreateThread, true, PermChat);
         API.RegisterAPICall(ChatEndpoints.LLMAssistantTestInstruction, true, PermChat);
+        API.RegisterAPICall(SnapshotEndpoints.LLMAssistantSnapshotWS, true, PermChat);
         API.RegisterAPICall(ChatEndpoints.LLMAssistantUploadChatImage, true, PermChat);
         API.RegisterAPICall(ChatEndpoints.LLMAssistantUploadChatVideo, true, PermChat);
         API.RegisterAPICall(DocumentEndpoints.LLMAssistantUploadChatDocument, true, PermChat);

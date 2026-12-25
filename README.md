@@ -215,6 +215,12 @@ Anthropic describes the compatibility endpoint as meant for testing and comparin
 
 ---
 
+### Ask about one frame
+
+Pick a Hartsy local model marked for vision. In a secure browser context such as localhost or HTTPS, the camera button beside Attach opens **Ask about a snapshot**. Choose Camera or Screen, then **Take frame** to stop capture. Check the frozen preview, enter a question and choose **Send frame**. Cancel or Escape discards it. The preview times out after one minute.
+
+The frame goes to the selected local backend on your Swarm server, which might be another computer. The answer appears only in this dialog. The extension skips uploads, conversation history, tools and remote fallback. This requires chat and vision tool permissions. Closing the dialog after sending cancels inference but cannot recall a frame already sent.
+
 ## First-run guide and starter set <a id="onboarding"></a>
 
 **The guide** opens by itself over an empty chat for a new user: one who has never dismissed it, sent a message or been seen with chats. It says what is ready, with the same numbers as the [setup check](#headless): a running **LLM backend**, a **chat model** to pick, the **tools** you can use, and **embeddings** (optional). With no backend it says to add one under `Server > Backends` and has a button that opens that page (a user who may not add backends is told to ask an administrator). It recommends no engine or provider.
