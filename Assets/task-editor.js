@@ -12,12 +12,20 @@ class LLMATaskEditor {
         this.toolIds = schedule.toolIds || [];
         this.threads = [['', translate('No chat')], ...(this.data.threads || []).map(t => [t.id, t.title || t.id])];
         this.references = manager.items.filter(t => t.id != schedule.id && t.task).map(t => [t.id, t.title]);
+        this.isolationChoice = 'isolated';
     }
 
     /** Only switch to the compact timer form if that can represent the entire saved definition. */
     static requiresAdvanced(task) {
         return !!task && (task.mode != 'independent' || task.triggers?.length != 1 || !['cron', 'at', 'every'].includes(task.triggers[0].kind)
             || Object.keys(task).some(key => key != 'mode' && key != 'triggers'));
+    }
+
+    /** Only new tasks tied to an eligible single-folder project can default to isolation. */
+    canChooseIsolation() {
+        if (this.manager.editing || !this.task.workspace || !this.task.threadId) return false;
+        let thread = this.data.threads?.find(t => t.id == this.task.threadId);
+        return !!thread?.canIsolateRepository && thread.workspace == this.task.workspace;
     }
 
     /** Starting points are off until reviewed. No hidden tool grants. */
@@ -231,12 +239,24 @@ class LLMATaskEditor {
         let workspaces = (this.data.workspaces || []).map(w => [w.id, w.name || w.label || w.id]);
         this.select(row, 'Workspace', [['', translate('No workspace')], ...workspaces], task.workspace, id => {
             task.workspace = id;
+            this.draw();
             this.drawTools();
         });
         this.select(row, 'Response', { normal: 'Standard', role: 'In character' }, task.inCharacter ? 'role' : 'normal', type => task.inCharacter = type == 'role');
+        if (this.canChooseIsolation()) {
+            this.select(this.row(context), 'Task repository', { isolated: 'Separate task worktree (recommended)', shared: 'Share this chat’s repository' },
+                this.isolationChoice, choice => { this.isolationChoice = choice; this.draw(); }).id = 'llma-task-isolation';
+        }
+        let enabled = document.getElementById('llma-sched-enabled');
+        if (enabled && !this.manager.editing) {
+            enabled.disabled = this.canChooseIsolation() && this.isolationChoice == 'isolated';
+            if (enabled.disabled) enabled.checked = false;
+        }
         let worktreeNote = document.createElement('p');
         worktreeNote.className = 'small text-muted mt-2';
-        worktreeNote.textContent = translate('When a selected chat uses a worktree, task runs share its files with that chat and its agents. A run waits for other assistant work using those files; it does not get a separate copy.');
+        worktreeNote.textContent = translate(this.canChooseIsolation()
+            ? 'A separate worktree starts from a committed revision. The task is saved off so you can review its folders and create the worktree before enabling it.'
+            : 'A task uses its selected chat’s folders unless you isolate its repository after saving. Other project folders remain shared.');
         context.appendChild(worktreeNote);
         let triggers = this.section('When', 'Any of these triggers can start the task. Date and time use this browser’s local time. Cron uses the time zone above.');
         for (let trigger of task.triggers) {

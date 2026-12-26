@@ -32,10 +32,12 @@ test('a second chat is told the workspace is busy and can retry after the first 
         await send(other, 'race second');
         await expect(other.locator('body')).toContainText('Another chat or task is using this workspace');
         await expect(other.locator('.llma-tool-approval')).toHaveCount(0);
+        await expect(other.locator('#llma-input')).toHaveValue('race second');
+        await expect(other.getByRole('status').filter({ hasText: 'Workspace in use by' })).toContainText('First chat');
         await other.screenshot({ path: testInfo.outputPath('second-chat-workspace-busy.png') });
         await llm.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click();
         await expect(lastAssistant(llm)).toContainText('Completed first.');
-        await send(other, 'race second');
+        await other.locator('#llma-workspace-retry').getByRole('button', { name: 'Retry send' }).click();
         await expect(other.locator('.llma-tool-approval').last()).toBeVisible();
         await other.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click();
         await expect(lastAssistant(other)).toContainText('Completed second.');
@@ -44,6 +46,7 @@ test('a second chat is told the workspace is busy and can retry after the first 
         expect(results.filter((r: any) => r.success === false)).toHaveLength(1);
         expect(['first', 'second']).toContain(fs.readFileSync(path.join(root, 'same.txt'), 'utf8'));
     } finally {
+        if (await llm.locator('#llma-stop-btn').isVisible()) await llm.locator('#llma-stop-btn').click();
         await other.close();
         await expect.poll(async () => (await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: rootId })).success, { timeout: 30_000 }).toBe(true);
         await resetCodeTools(llm);

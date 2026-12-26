@@ -997,6 +997,10 @@ async function llmaCreateThreadInner(assistantId) {
 
 // -- Switch Thread --
 async function llmaSwitchThread(threadId) {
+    if (LLMAState.sendPreparing) {
+        llmaShowToast(translate('Wait for the current message to finish preparing before switching chats.'), 'info');
+        return;
+    }
     if (llmaAttachmentReading()) {
         llmaShowToast(translate('Wait for the attachment to finish loading before switching chats.'), 'info');
         return;
@@ -1015,7 +1019,7 @@ async function llmaSwitchThread(threadId) {
         let workspaceRevision = llmaCodeMode.workspaceRevision(threadId);
         const result = await llmaRequest('LLMAssistantGetThread', { threadId });
         // A turn may have started while the chat was loading. Keep its live approval controls attached.
-        if (LLMAState.isGenerating || navigationVersion != llmaThreadNavigationVersion) {
+        if (LLMAState.isGenerating || LLMAState.sendPreparing || navigationVersion != llmaThreadNavigationVersion) {
             return;
         }
         if (modeRevision != llmaCodeMode.modeRevision(threadId) || workspaceRevision != llmaCodeMode.workspaceRevision(threadId)) {
@@ -1312,6 +1316,10 @@ function llmaFilterThreads(query) {
 
 // -- UI State Helpers --
 function llmaShowWelcome({ saveCurrent = true } = {}) {
+    if (LLMAState.sendPreparing) {
+        llmaShowToast(translate('Wait for the current message to finish preparing before switching chats.'), 'info');
+        return;
+    }
     let hadActiveThread = !!LLMAState.activeThreadId;
     if (saveCurrent && llmaAttachmentReading()) {
         llmaShowToast(translate('Wait for the attachment to finish loading before switching chats.'), 'info');

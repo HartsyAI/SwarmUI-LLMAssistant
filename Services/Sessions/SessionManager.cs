@@ -461,7 +461,12 @@ public static class SessionManager
                 return false;
             }
             thread[SessionFields.Status] = status;
-            if (status != SessionStatuses.Queued) thread.Remove("workspaceWait");
+            if (status != SessionStatuses.Queued)
+            {
+                thread.Remove("workspaceWait");
+                thread.Remove("workspaceWaitSince");
+                thread.Remove("workspaceBlocker");
+            }
             if (status != SessionStatuses.AwaitingApproval)
             {
                 thread.Remove(SessionFields.PendingApproval);
@@ -506,6 +511,8 @@ public static class SessionManager
             thread[SessionFields.Status] = status;
             thread.Remove(SessionFields.PendingApproval);
             thread.Remove("workspaceWait");
+            thread.Remove("workspaceWaitSince");
+            thread.Remove("workspaceBlocker");
             string report = LastReply(thread);
             if (string.IsNullOrEmpty(report) && !string.IsNullOrEmpty(error))
             {

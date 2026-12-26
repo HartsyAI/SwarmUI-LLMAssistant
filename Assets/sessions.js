@@ -39,6 +39,29 @@ class LLMASessions {
         return translate(labels[status] || status || '');
     }
 
+    /** Describe a workspace wait using only blocker identities the server made available to this user. */
+    workspaceWaitText(item, schedules = []) {
+        let blocker = item?.workspaceBlocker || {};
+        let title = blocker.kind == 'chat' ? LLMAState.threads?.find(t => t.id == blocker.threadId)?.title
+            : blocker.kind == 'task' ? schedules.find(s => s.id == blocker.taskId)?.title : '';
+        let reason = title ? `${translate(blocker.kind == 'task' ? 'Waiting for task' : 'Waiting for chat')}: ${title}.`
+            : translate('Another operation is using these files.');
+        let since = Date.parse(item?.workspaceWaitSince);
+        if (Number.isFinite(since)) {
+            let minutes = Math.max(0, Math.floor((Date.now() - since) / 60000));
+            reason += ' ' + (minutes ? `${translate('Waiting for')} ${minutes} ${translate(minutes == 1 ? 'minute' : 'minutes')}.`
+                : translate('Waiting for less than a minute.'));
+        }
+        return reason;
+    }
+
+    /** Track wait changes and elapsed minutes for the session banner. */
+    workspaceWaitState(thread) {
+        let since = Date.parse(thread?.workspaceWaitSince);
+        let minutes = Number.isFinite(since) ? Math.max(0, Math.floor((Date.now() - since) / 60000)) : null;
+        return JSON.stringify([!!thread?.workspaceWait, thread?.workspaceBlocker, minutes]);
+    }
+
     /** The dot for a status: a spinner while working, otherwise a small round badge in the colour that says how it ended. */
     dotHtml(status) {
         let title = llmaEscapeHtml(this.label(status));
@@ -124,11 +147,11 @@ class LLMASessions {
         let changed = false;
         for (let thread of threads) {
             if (thread.id == LLMAState.activeThreadId && this.isSession(thread) && this.lastStatus.has(thread.id)
-                && (this.lastStatus.get(thread.id) != thread.sessionStatus || this.lastWorkspaceWait.get(thread.id) != !!thread.workspaceWait)) {
+                && (this.lastStatus.get(thread.id) != thread.sessionStatus || this.lastWorkspaceWait.get(thread.id) != this.workspaceWaitState(thread))) {
                 changed = true;
             }
             this.lastStatus.set(thread.id, thread.sessionStatus);
-            this.lastWorkspaceWait.set(thread.id, !!thread.workspaceWait);
+            this.lastWorkspaceWait.set(thread.id, this.workspaceWaitState(thread));
         }
         this.refreshCards();
         let body = document.getElementById('llma-code-body');
@@ -145,11 +168,13 @@ class LLMASessions {
     /** Takes the status of a chat just read into its row of the list, so nothing goes by an older one, and has the list watched while it works. */
     adoptStatus(thread) {
         let row = LLMAState.threads.find(t => t.id == thread.id);
-        if (!row || (row.sessionStatus == thread.sessionStatus && !!row.workspaceWait == !!thread.workspaceWait)) {
+        if (!row || (row.sessionStatus == thread.sessionStatus && this.workspaceWaitState(row) == this.workspaceWaitState(thread))) {
             return;
         }
         row.sessionStatus = thread.sessionStatus;
         row.workspaceWait = thread.workspaceWait;
+        row.workspaceWaitSince = thread.workspaceWaitSince;
+        row.workspaceBlocker = thread.workspaceBlocker;
         this.onThreadsLoaded(LLMAState.threads);
         llmaActions.syncTail();
     }
@@ -170,7 +195,7 @@ class LLMASessions {
             return;
         }
         this.lastStatus.set(thread.id, thread.sessionStatus);
-        this.lastWorkspaceWait.set(thread.id, !!thread.workspaceWait);
+        this.lastWorkspaceWait.set(thread.id, this.workspaceWaitState(thread));
         let status = thread.sessionStatus || 'idle';
         let parent = LLMAState.threads.find(t => t.id == thread.parentThreadId);
         let banner = document.createElement('div');
@@ -207,7 +232,7 @@ class LLMASessions {
             let note = document.createElement('div');
             note.className = 'w-100 small text-secondary';
             note.textContent = thread.workspaceWait
-                ? translate('Another assistant is using these files. This run will continue when they are available. You can stop it while it waits.')
+                ? this.workspaceWaitText(thread, typeof llmaSchedulesSettings == 'undefined' ? [] : llmaSchedulesSettings.items || []) + ' ' + translate('This run will continue when the workspace is available. You can stop it while it waits.')
                 : translate('Working in the background. Its reply appears here when the turn ends.');
             banner.appendChild(note);
         }

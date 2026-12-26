@@ -334,6 +334,8 @@ public static class LLMAssistantAPI
         API.RegisterAPICall(ScheduleEndpoints.LLMAssistantDeleteSchedule, true, PermSchedules);
         API.RegisterAPICall(ScheduleEndpoints.LLMAssistantRunSchedule, true, PermSchedules);
         API.RegisterAPICall(ScheduleEndpoints.LLMAssistantPreviewSchedule, false, PermSchedules);
+        API.RegisterAPICall(TaskWorktreeEndpoints.LLMAssistantPreviewTaskWorktree, false, PermSchedules);
+        API.RegisterAPICall(TaskWorktreeEndpoints.LLMAssistantCreateTaskWorktree, true, PermSchedules);
         API.RegisterAPICall(ThreadEndpoints.LLMAssistantSetThreadApprovalMode, true, PermThreads);
         API.RegisterAPICall(WorkingMemoryEndpoints.LLMAssistantGetWorkingMemory, false, PermThreads);
         API.RegisterAPICall(WorkingMemoryEndpoints.LLMAssistantSetWorkingMemory, true, PermThreads);

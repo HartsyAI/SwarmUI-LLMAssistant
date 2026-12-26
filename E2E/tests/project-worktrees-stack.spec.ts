@@ -383,6 +383,8 @@ test('a scheduled task shares the linked chat worktree and keeps its binding whi
             return saved?.lastThreadId && (await api(llm, 'LLMAssistantGetThread', { threadId: saved.lastThreadId })).thread?.workspaceWait;
         }, { timeout: 45_000 }).toBe(true);
         await expect(row.getByRole('button', { name: 'Stop run' })).toBeVisible({ timeout: 15_000 });
+        await expect(row).toContainText('Waiting for chat: Scheduled worktree');
+        await expect(row).toContainText(/Waiting for (less than a minute|\d+ minutes?)/);
         await llm.screenshot({ path: testInfo.outputPath('scheduled-worktree-waiting.png') });
         let more = row.locator('.llma-schedule-more');
         await more.locator('summary').focus();
@@ -538,6 +540,130 @@ test('stack preview checks real local ancestry and provides GitHub comparison li
     }
 });
 
+test('new project task defaults to a reviewed isolated worktree and stays off until enabled', async ({ llm }, testInfo) => {
+    test.setTimeout(300_000);
+    test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
+    let fixture = await createFixture(llm);
+    try {
+        await enableCodeToolsGlobally(llm);
+        let id = await createChat(llm, fixture, 'Task isolation source');
+        await openChat(llm, id);
+        fs.writeFileSync(path.join(fixture.folder, 'sample.txt'), 'uncommitted source\n');
+        await llm.locator('#llma-tasks-btn').click();
+        await llm.locator('#llma-schedules-add').click();
+        await llm.locator('#llma-sched-title').fill('Isolated task');
+        await llm.locator('#llma-sched-prompt').fill('Review this repository.');
+        await llm.locator('#llma-sched-kind').selectOption('advanced');
+        await llm.locator('#llma-task-advanced').getByLabel('Chat', { exact: true }).selectOption(id);
+        await llm.locator('#llma-task-advanced').getByLabel('Workspace', { exact: true }).selectOption(fixture.workspaceId);
+        await expect(llm.locator('#llma-task-isolation')).toHaveValue('isolated');
+        await expect(llm.locator('#llma-sched-enabled')).toBeDisabled();
+        await expect(llm.locator('#llma-sched-enabled')).not.toBeChecked();
+        await llm.locator('#llma-task-isolation').selectOption('shared');
+        await expect(llm.locator('#llma-sched-enabled')).toBeEnabled();
+        await llm.locator('#llma-task-isolation').selectOption('isolated');
+        await expect(llm.locator('#llma-sched-enabled')).toBeDisabled();
+        await llm.screenshot({ path: testInfo.outputPath('task-isolation-choice.png') });
+        let reviewText = '';
+        llm.once('dialog', async prompt => { reviewText = prompt.message(); await prompt.accept(); });
+        await llm.locator('#llma-sched-save').click();
+        let dialog = llm.locator('dialog.llma-task-isolate-dialog');
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toContainText('Present — these changes will not be copied');
+        await expect(dialog).toContainText('The task will be paused');
+        expect(reviewText).toContain('Allow this task to use these current folders');
+        await dialog.screenshot({ path: testInfo.outputPath('task-isolation-review.png') });
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        let saved = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.title == 'Isolated task');
+        expect(saved.enabled).toBe(false);
+        expect(saved.taskWorktree).toBeFalsy();
+        expect(saved.taskWorktreePending).toBe(true);
+        let row = llm.locator(`#llma-schedules-list li[data-schedule-id="${saved.id}"]`);
+        await expect(row.locator('.llma-schedule-switch')).toBeDisabled();
+        await expect(row.getByRole('button', { name: 'Run now' })).toBeDisabled();
+        expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId: saved.id, enabled: true })).success).toBe(false);
+        expect((await api(llm, 'LLMAssistantRunSchedule', { scheduleId: saved.id })).started).toBe(false);
+        await row.getByRole('button', { name: 'Resume review' }).click();
+        await expect(dialog).toContainText('Present — these changes will not be copied');
+        await dialog.getByRole('button', { name: 'Create task worktree' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(row).toContainText('Task worktree');
+        saved = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.id == saved.id);
+        expect(saved.enabled).toBe(false);
+        expect(saved.taskWorktreePending).toBeFalsy();
+        expect(saved.taskWorktree.branch).toBeTruthy();
+        expect(fs.readFileSync(path.join(saved.taskWorktree.path, 'sample.txt'), 'utf8')).toBe('committed\n');
+        expect(fs.readFileSync(path.join(fixture.folder, 'sample.txt'), 'utf8')).toBe('uncommitted source\n');
+        await row.locator('.llma-schedule-more summary').click();
+        await row.getByRole('button', { name: 'Inspect task worktree' }).click();
+        await expect(dialog).toContainText(saved.taskWorktree.branch);
+        await expect(dialog).toContainText('None detected');
+        await dialog.screenshot({ path: testInfo.outputPath('task-isolation-created.png') });
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+        // A cancelled review can be resolved explicitly as shared; it never enables the task silently.
+        await llm.locator('#llma-schedules-add').click();
+        await llm.locator('#llma-sched-title').fill('Explicit shared task');
+        await llm.locator('#llma-sched-prompt').fill('Review this repository.');
+        await llm.locator('#llma-sched-kind').selectOption('advanced');
+        await llm.locator('#llma-task-advanced').getByLabel('Chat', { exact: true }).selectOption(id);
+        await llm.locator('#llma-task-advanced').getByLabel('Workspace', { exact: true }).selectOption(fixture.workspaceId);
+        llm.once('dialog', prompt => prompt.accept());
+        await llm.locator('#llma-sched-save').click();
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole('button', { name: 'Create task worktree' })).toBeEnabled();
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        let shared = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.title == 'Explicit shared task');
+        let sharedRow = llm.locator(`#llma-schedules-list li[data-schedule-id="${shared.id}"]`);
+        expect(shared.taskWorktreePending).toBe(true);
+        await sharedRow.locator('.llma-schedule-more summary').click();
+        await sharedRow.getByRole('button', { name: 'Use shared repository' }).click();
+        await expect(dialog).toContainText('including uncommitted changes');
+        await dialog.getByRole('button', { name: 'Use shared repository' }).click();
+        await expect(dialog).toHaveCount(0);
+        shared = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.id == shared.id);
+        expect(shared.taskWorktreePending).toBeFalsy();
+        expect(shared.enabled).toBe(false);
+        await expect(sharedRow.locator('.llma-schedule-switch')).toBeEnabled();
+
+        // If the project disappears mid-review, the user can cancel setup without approving another workspace.
+        await llm.locator('#llma-schedules-add').click();
+        await llm.locator('#llma-sched-title').fill('Unavailable project task');
+        await llm.locator('#llma-sched-prompt').fill('Review this repository.');
+        await llm.locator('#llma-sched-kind').selectOption('advanced');
+        await llm.locator('#llma-task-advanced').getByLabel('Chat', { exact: true }).selectOption(id);
+        await llm.locator('#llma-task-advanced').getByLabel('Workspace', { exact: true }).selectOption(fixture.workspaceId);
+        llm.once('dialog', prompt => prompt.accept());
+        await llm.locator('#llma-sched-save').click();
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole('button', { name: 'Create task worktree' })).toBeEnabled();
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        let missing = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.title == 'Unavailable project task');
+        await expect.poll(async () => (await api(llm, 'LLMAssistantChangeProject', { command: { action: 'delete', projectId: fixture.project.id, expectedRevision: fixture.project.revision } })).success,
+            { timeout: 30_000 }).toBe(true);
+        await llm.locator('#llma-task-refresh').click();
+        let missingRow = llm.locator(`#llma-schedules-list li[data-schedule-id="${missing.id}"]`);
+        await missingRow.locator('.llma-schedule-more summary').click();
+        llm.once('dialog', prompt => prompt.accept());
+        await missingRow.getByRole('button', { name: 'Cancel isolation setup' }).click();
+        await expect(missingRow).toContainText('Workspace review needed');
+        missing = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.id == missing.id);
+        expect(missing.enabled).toBe(false);
+        expect(missing.taskWorktreePending).toBeFalsy();
+        expect(missing.taskScopeReviewRequired).toBe(true);
+        await expect(missingRow.locator('.llma-schedule-switch')).toBeDisabled();
+        await expect(missingRow.getByRole('button', { name: 'Run now' })).toBeDisabled();
+        expect((await api(llm, 'LLMAssistantSaveSchedule', { scheduleId: missing.id, enabled: true })).success).toBe(false);
+        expect((await api(llm, 'LLMAssistantRunSchedule', { scheduleId: missing.id })).started).toBe(false);
+    }
+    finally {
+        await clearSchedules(llm);
+        await resetCodeTools(llm);
+        await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: fixture.id });
+        cleanFixture(fixture);
+    }
+});
+
 test('approved child sessions get separate worktrees and refused starts leave the parent unchanged', async ({ llm }, testInfo) => {
     test.skip(!(await api(llm, 'LLMAssistantGetWorkspaces')).canManageRoots, 'Requires shared workspace management.');
     let fixture = await createFixture(llm);
@@ -555,7 +681,8 @@ test('approved child sessions get separate worktrees and refused starts leave th
             model: 'mock-model', isolation: 'worktree', workspaceId, approvalMode: 'ask', tools: ['code_write'] });
         await setScenarios([
             turn('start isolated siblings', [
-                { name: 'session_start', arguments: childArgs('Agent one', 'child task one') },
+                // A single-folder project defaults to an isolated worktree even when the model omits the option.
+                { name: 'session_start', arguments: { title: 'Agent one', prompt: 'child task one', model: 'mock-model', approvalMode: 'ask', tools: ['code_write'] } },
                 { name: 'session_start', arguments: childArgs('Agent two', 'child task two') },
                 { name: 'session_start', arguments: childArgs('Denied agent', 'must not start') },
                 { name: 'session_start', arguments: childArgs('Invalid agent', 'must not start', 'root:not-a-project-member') }

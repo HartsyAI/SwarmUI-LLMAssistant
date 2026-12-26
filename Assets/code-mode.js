@@ -219,10 +219,16 @@ class LLMACodeMode {
             this.drafts.delete(key);
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        if (typeof llmaRefreshWorkspaceRetry === 'function') llmaRefreshWorkspaceRetry();
     }
 
     /** Switch the view and start a draft in that mode without changing the saved mode of the chat being left. */
     async setMode(mode, persist) {
+        if (LLMAState.sendPreparing) {
+            llmaShowToast(translate('Wait for the current message to finish preparing before switching chats.'), 'info');
+            this.apply();
+            return;
+        }
         if (mode == 'code' && !this.canUse) {
             llmaShowToast(translate('Code mode needs the LLM Code Mode permission.'), 'error');
             this.apply();

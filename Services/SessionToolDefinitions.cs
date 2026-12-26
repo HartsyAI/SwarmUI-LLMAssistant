@@ -15,7 +15,7 @@ public static class SessionToolDefinitions
             Props(("title", "string", "A short name for the session, shown in the chat list."), ("prompt", "string", "The whole job, written as if to someone who has not seen this conversation."),
                 ("model", "string", "The model to run it on (default: this chat's)."), ("assistantId", "string", "The assistant to run it as (default: this chat's)."),
                 ("approvalMode", "string", "How its tool calls are approved: auto, ask or plan. It is never less careful than this chat."),
-                ("isolation", "string", "Optional: 'worktree' to give this session a separate worktree for one project repository. Requires shell permission; checkout can run repository hooks and filters. The committed HEAD is copied, not uncommitted files. Other members remain shared. Omit to inherit the parent's workspace."),
+                ("isolation", "string", "For Code projects, a single folder defaults to an approved worktree. Choose 'worktree' for one repository or 'shared' to inherit the parent's workspace. Worktrees require shell permission and interactive approval; checkout can run hooks or filters. Only committed HEAD is copied, and other project folders remain shared."),
                 ("workspaceId", "string", "For worktree isolation, the project workspace ID. Required when there are multiple members.")),
             ["title", "prompt"],
             ("tools", new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "string" }, ["description"] = "The tool ids it may use, out of your own. Leave out for all of them." }));

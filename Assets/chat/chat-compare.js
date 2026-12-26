@@ -330,6 +330,13 @@
         };
 
         const takenUp = llmaActions.turnWatcher(wsPayload.threadId);
+        let refusalDelivered = false;
+        const deliverRefusal = (error, data) => {
+            if (!refusalDelivered && data?.refused && opts.refused) {
+                refusalDelivered = true;
+                opts.refused(error, data.workspaceBlocker);
+            }
+        };
         try {
             LLMAState._activeSocket = makeWSRequest('LLMAssistantSendMessageWS', wsPayload, data => {
                 takenUp(data);
@@ -353,6 +360,10 @@
                 if (data.tool_result) ctl.toolResult(data.tool_result);
                 if (data.done) { ctl.done(data); if (++doneCount >= ctls.length) finalizeGroup(); }
             }, 0, (err, data) => {
+                if (LLMAState._streamingLanes !== lanes) {
+                    deliverRefusal(err, data);
+                    return;
+                }
                 takenUp(data);
                 // Core's helper hands every error frame here, one lane's included: that lane fails and the other goes on.
                 if (data && typeof data.lane === 'number' && ctls[data.lane]) {
@@ -370,9 +381,7 @@
                 }
                 ctls.forEach(c => { if (!c.isDone()) c.fail(err || 'WebSocket error'); });
                 finalizeGroup();
-                if (data?.refused && opts.refused) {
-                    opts.refused(err);
-                }
+                deliverRefusal(err, data);
             });
         } catch (ex) {
             ctls.forEach(c => { if (!c.isDone()) c.fail(ex && ex.message ? ex.message : String(ex)); });

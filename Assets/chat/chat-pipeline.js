@@ -11,6 +11,68 @@
     let followup = null;
     /** Text interrupted by switching chats is held until the user explicitly starts another draft. */
     let interruptedDraft = '';
+    /** The chat with a refused, unsent message. Retrying is always an explicit user action. */
+    let workspaceRetries = new Map();
+    /** Media refused after a user stopped a turn and left its chat, awaiting explicit restoration. */
+    let refusedMedia = new Map();
+    // Browsers do not persist in-memory attachments; prevent an accidental reload from silently discarding one.
+    window.addEventListener('beforeunload', event => {
+        if (refusedMedia.size || LLMAState.attachedImage || LLMAState.attachmentSendPending) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
+
+    function drawWorkspaceRetry() {
+        let old = document.getElementById('llma-workspace-retry');
+        old?.remove();
+        let threadId = LLMAState.activeThreadId;
+        let blocker = workspaceRetries.get(threadId);
+        let pending = refusedMedia.get(threadId) || [];
+        if (!workspaceRetries.has(threadId) && !pending.length) return;
+        let anchor = document.getElementById('llma-followup');
+        if (!anchor) return;
+        let row = document.createElement('div');
+        row.id = 'llma-workspace-retry';
+        row.className = 'd-flex align-items-center gap-2 small';
+        row.setAttribute('role', 'status');
+        let label = document.createElement('span');
+        let holder = blocker?.kind == 'chat'
+            ? LLMAState.threads?.find(t => t.id == blocker.threadId)?.title
+            : blocker?.kind == 'task' ? translate('Your scheduled task') : null;
+        label.textContent = pending.length
+            ? translate('An unsent attachment is held for this chat. Restore it before reloading; it is kept in this page only.')
+            : holder ? `${translate('Workspace in use by')} ${holder}. ${translate('Your message is in the composer.')}`
+                : translate('Workspace busy. Your message is in the composer.');
+        row.appendChild(label);
+        if (pending.length) {
+            let restore = document.createElement('button');
+            restore.type = 'button';
+            restore.className = 'basic-button';
+            restore.textContent = translate('Restore attachment');
+            restore.addEventListener('click', () => {
+                if (LLMAState.attachedImage) {
+                    llmaShowToast(translate('Send or remove the current attachment first.'), 'info');
+                    return;
+                }
+                let items = refusedMedia.get(threadId) || [];
+                let attachment = items.shift();
+                if (!items.length) refusedMedia.delete(threadId);
+                llmaRestoreAttachment(attachment);
+                drawWorkspaceRetry();
+            });
+            row.appendChild(restore);
+        }
+        else if (workspaceRetries.has(threadId)) {
+            let retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'basic-button';
+            retry.textContent = translate('Retry send');
+            retry.addEventListener('click', () => llmaSendMessage());
+            row.appendChild(retry);
+        }
+        anchor.after(row);
+    }
 
     function rememberInterruptedDraft(text, error = '') {
         interruptedDraft = interruptedDraft ? interruptedDraft + '\n' + text : text;
@@ -95,6 +157,10 @@
 
     /** Send the current composer contents or queue a follow-up during a reply. */
     async function llmaSendMessage() {
+        if (LLMAState.sendPreparing) {
+            llmaShowToast(translate('Wait for the current message to finish preparing.'), 'info');
+            return;
+        }
         if (typeof llmaAttachmentReading === 'function' && llmaAttachmentReading()) {
             llmaShowToast(translate('Wait for the attachment to finish loading.'), 'info');
             return;
@@ -108,8 +174,9 @@
             release = llmaLeafCoordinator.acquire(id);
             return !!release;
         };
+        LLMAState.sendPreparing = true;
         try { await llmaSendMessageInner(acquireCreated, () => LLMAState.activeThreadId === originId && llmaThreadNavigationVersion == originVersion); }
-        finally { release?.(); }
+        finally { LLMAState.sendPreparing = false; release?.(); }
     }
 
     async function llmaSendMessageInner(acquireCreated, stillInOrigin) {
@@ -141,6 +208,11 @@
                 : translate('No LLM backend is running. Start one under Server > Backends, then refresh the model list.'), 'error');
             if (typeof llmaFlashModelSelect === 'function') llmaFlashModelSelect();
             return;
+        }
+
+        if (workspaceRetries.has(LLMAState.activeThreadId)) {
+            workspaceRetries.delete(LLMAState.activeThreadId);
+            drawWorkspaceRetry();
         }
 
         llmaCodeMode.hidePlanCard();
@@ -216,9 +288,17 @@
         let mediaForRender = null;
         const attachment = LLMAState.attachedImage;
         if (attachment) {
-            const upload = await llmaUploadAttachedImage(userMsgId);
-            if (!upload) { if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed); return; }
-            if (threadId != LLMAState.activeThreadId) { rememberInterruptedDraft(typed); return; }
+            LLMAState.attachmentSendPending = true;
+            let upload;
+            try { upload = await llmaUploadAttachedImage(userMsgId); }
+            catch (error) {
+                LLMAState.attachmentSendPending = false;
+                llmaPutBackText(typed);
+                llmaShowToast(translate('Could not upload the attachment. Your message was not sent.'), 'error');
+                return;
+            }
+            if (!upload) { LLMAState.attachmentSendPending = false; if (threadId != LLMAState.activeThreadId) rememberInterruptedDraft(typed); else llmaPutBackText(typed); return; }
+            if (threadId != LLMAState.activeThreadId) { LLMAState.attachmentSendPending = false; rememberInterruptedDraft(typed); return; }
             mediaPayload = [upload];
             mediaForRender = mediaPayload;
             llmaClearAttachment();
@@ -268,7 +348,7 @@
 
         // Compare mode fans the same prompt out to two models side-by-side; otherwise normal single stream.
         // Both share all the prep above (thread create, attachment upload, user-message append).
-        const refused = error => llmaTakeBack({ threadId: payload.threadId, messageId: userMsgId, parentId: userMsg.parentId, typed, documents, attachment }, error);
+        const refused = (error, blocker) => llmaTakeBack({ threadId: payload.threadId, messageId: userMsgId, parentId: userMsg.parentId, typed, documents, attachment, allowRetry: true }, error, blocker);
         if (typeof llmaIsCompareActive === 'function' && llmaIsCompareActive()) {
             llmaStreamCompare(payload, userMsgId, { refused });
         } else {
@@ -277,14 +357,36 @@
     }
 
     /** A message the server refused before storing it comes off the chat, and what was typed and attached goes back to the composer, to be changed and sent again. */
-    function llmaTakeBack(unsent, error) {
+    function llmaTakeBack(unsent, error, blocker = null) {
         llmaShowToast(error, 'error');
         llmaChatDocuments.giveBack(unsent.threadId, unsent.documents);
-        // Another chat is on screen: only the documents have a place to wait there.
-        if ((LLMAState.activeThreadId || null) !== (unsent.threadId || null)) return;
+        if ((LLMAState.activeThreadId || null) !== (unsent.threadId || null)) {
+            if (unsent.typed) {
+                let key = `thread:${unsent.threadId}`;
+                let old = llmaCodeMode.drafts.get(key);
+                llmaCodeMode.drafts.set(key, old ? `${unsent.typed}\n${old}` : unsent.typed);
+            }
+            if (unsent.attachment) {
+                let items = refusedMedia.get(unsent.threadId) || [];
+                items.push(unsent.attachment);
+                refusedMedia.set(unsent.threadId, items);
+            }
+            if (unsent.allowRetry && (error || '').includes('Another chat or task is using this workspace.')) workspaceRetries.set(unsent.threadId, blocker);
+            llmaShowToast(translate('The unsent message is held with its original chat. Return there to recover it before reloading.'), 'info');
+            return;
+        }
         llmaDropUnstored(unsent.messageId, unsent.parentId);
-        llmaRestoreAttachment(unsent.attachment);
+        if (unsent.attachment && LLMAState.attachedImage) {
+            let items = refusedMedia.get(unsent.threadId) || [];
+            items.push(unsent.attachment);
+            refusedMedia.set(unsent.threadId, items);
+        }
+        else llmaRestoreAttachment(unsent.attachment);
         llmaPutBackText(unsent.typed);
+        if (unsent.allowRetry && (error || '').includes('Another chat or task is using this workspace.')) {
+            workspaceRetries.set(unsent.threadId, blocker);
+        }
+        drawWorkspaceRetry();
     }
 
     /** The chats and models already warned about, so the warning is shown once for each. */
@@ -401,6 +503,13 @@
         LLMAState._streamingRenderer = renderer;
 
         const takenUp = llmaActions.turnWatcher(payload.threadId);
+        let refusalDelivered = false;
+        const deliverRefusal = (message, data) => {
+            if (!refusalDelivered && data?.refused && opts.refused) {
+                refusalDelivered = true;
+                opts.refused(message, data.workspaceBlocker);
+            }
+        };
         try {
             LLMAState._activeSocket = makeWSRequest(wsEndpoint, payload, data => {
                 takenUp(data);
@@ -585,6 +694,11 @@
                     if (onComplete) onComplete(cleanFinal);
                 }
             }, 0, (err, data) => {
+                // A stopped turn may refuse after another chat or turn has taken over the screen.
+                if (LLMAState._streamingMsgId != assistantMsgId) {
+                    deliverRefusal(err || translate('WebSocket error'), data);
+                    return;
+                }
                 // An error frame from the server and a failed socket both come here (core's helper never hands an error frame to the callback above).
                 // err is a string; pass it straight through so the humanizer can recognize it instead of collapsing to "WebSocket error".
                 // It can be the first frame of a turn the server took up.
@@ -618,9 +732,7 @@
                 llmaFinishStreamState();
                 // The error block and the Retry row came in under what was showing: follow them, unless the user has scrolled up to read.
                 llmaScrollToBottom();
-                if (data?.refused && opts.refused) {
-                    opts.refused(message);
-                }
+                deliverRefusal(message, data);
             });
         } catch (ex) {
             llmaShowErrorInBubble(bubble, ex);
@@ -711,6 +823,7 @@
 
     function llmaSetStreaming(active, completed = false) {
         LLMAState.isGenerating = active;
+        if (!active) LLMAState.attachmentSendPending = false;
         let picker = document.getElementById('llma-workspace-select');
         if (picker) {
             picker.disabled = active || !!llmaCodeMode.workspaceChange || llmaCodeMode.creatingThread;
@@ -740,6 +853,7 @@
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaSendMessage    = llmaSendMessage;
     window.llmaRestoreInterruptedDraft = restoreInterruptedDraft;
+    window.llmaRefreshWorkspaceRetry = drawWorkspaceRetry;
     window.llmaDropUnstored   = llmaDropUnstored;
     window.llmaTakeBack       = llmaTakeBack;
     window.llmaPutBackText    = llmaPutBackText;

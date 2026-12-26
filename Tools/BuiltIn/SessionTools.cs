@@ -56,7 +56,7 @@ public sealed class SessionStartTool : SessionToolBase
         JObject copy = (JObject)toolDef.DeepClone();
         if (copy["parameters"]?["properties"] is JObject properties)
         {
-            properties["isolation"] = new JObject { ["type"] = "string", ["description"] = "Set to worktree only when the user wants an isolated project session. Git checkout can run hooks and filters and requires shell permission. Only committed HEAD is included; other members stay shared." };
+            properties["isolation"] = new JObject { ["type"] = "string", ["description"] = "For Code projects, one-folder projects default to an approved worktree. Use worktree with workspaceId to isolate one repository, or shared to inherit the parent's workspace. Worktrees copy committed HEAD only, require shell permission and interactive approval, and leave other project folders shared." };
             properties["workspaceId"] = new JObject { ["type"] = "string", ["description"] = "Project repository workspace ID for worktree isolation; required for multi-member projects." };
         }
         return copy;
@@ -95,8 +95,8 @@ public sealed class SessionStartTool : SessionToolBase
             || ctx.Args["workspaceId"] is JToken memberValue && memberValue.Type != JTokenType.String)
             return Failed("isolation and workspaceId must be strings.");
         string isolation = Text(ctx, "isolation"), requestedMember = Text(ctx, "workspaceId");
-        if (isolation is not (null or "worktree")) return Failed("isolation must be worktree or omitted.");
-        if (isolation is null && requestedMember is not null) return Failed("workspaceId is only used with worktree isolation.");
+        if (isolation is not (null or "worktree" or "shared")) return Failed("isolation must be worktree, shared, or omitted.");
+        if (isolation != "worktree" && requestedMember is not null) return Failed("workspaceId is only used with worktree isolation.");
         Workspace source = null, checkout = null;
         string memberId = null, expectedScope = null;
         IDisposable scopeLease = null;
@@ -134,7 +134,8 @@ public sealed class SessionStartTool : SessionToolBase
             if (!user.HasPermission(WebAPI.LLMAssistantAPI.PermToolSessions) || !user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode)
                 || !user.HasPermission(WebAPI.LLMAssistantAPI.PermToolShellExec))
                 return new JObject { ["success"] = false, ["id"] = childId, ["error"] = "Permission was revoked before checkout. The reserved session was not started." };
-            (JObject record, string createError) = await ProjectWorktrees.Create(user, source, ctx.Ct, checkout, Text(ctx, "baseCommit"));
+            (JObject record, string createError) = await ProjectWorktrees.Create(user, source, ctx.Ct, checkout, Text(ctx, "baseCommit"),
+                () => user.HasPermission(WebAPI.LLMAssistantAPI.PermToolSessions));
             if (record is null)
                 return new JObject { ["success"] = false, ["id"] = childId, ["error"] = createError + " The reserved session was not started; archive it after reviewing any partial Git worktree." };
             (JObject ready, string bindError) = SessionManager.CompleteIsolatedChild(user, ctx.ThreadId, childId, expectedScope, memberId, nonce, record);

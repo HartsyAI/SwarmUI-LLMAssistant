@@ -93,6 +93,11 @@
             if (attachFile) attachFile.value = '';
             return;
         }
+        if (LLMAState.sendPreparing || LLMAState.attachmentSendPending) {
+            llmaShowToast(translate('Wait for the current message to finish before attaching another image or video.'), 'info');
+            if (attachFile) attachFile.value = '';
+            return;
+        }
         if (kind === 'image' && llmaCurrentModelRefusesImages()) {
             llmaShowToast("This model doesn't support image input. Pick a vision model first.", 'info');
             if (attachFile) attachFile.value = '';
@@ -183,7 +188,7 @@
             note.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · ${llmaFormatBytes(sizeBytes)}`;
         });
         preview.appendChild(note);
-        preview.appendChild(llmaCreateActionBtn('×', () => llmaClearAttachment(), 'llma-attachment-remove'));
+        preview.appendChild(llmaCreateActionBtn('×', () => llmaRemoveAttachment(), 'llma-attachment-remove'));
     }
 
     /** Render the attachment thumbnail + its action buttons (caption / use-as-prompt / init / remove). */
@@ -216,7 +221,7 @@
                 setCurrentImage(LLMAState.attachedImage.dataUrl);
             }
         }));
-        preview.appendChild(llmaCreateActionBtn('×', () => llmaClearAttachment(), 'llma-attachment-remove'));
+        preview.appendChild(llmaCreateActionBtn('×', () => llmaRemoveAttachment(), 'llma-attachment-remove'));
     }
 
     /**
@@ -341,6 +346,15 @@
         if (preview) { preview.innerHTML = ''; preview.style.display = 'none'; }
     }
 
+    /** Keep a sent attachment available until the server accepts or refuses the message. */
+    function llmaRemoveAttachment() {
+        if (LLMAState.sendPreparing || LLMAState.attachmentSendPending) {
+            llmaShowToast(translate('Wait for the current message to finish before changing its attachment.'), 'info');
+            return;
+        }
+        llmaClearAttachment();
+    }
+
     /** Puts back the image or video taken for a message the server then refused, unless something else has been attached since. */
     function llmaRestoreAttachment(attachment) {
         if (!attachment || LLMAState.attachedImage) return;
@@ -433,10 +447,12 @@
         const threadId = LLMAState.activeThreadId;
         const release = llmaLeafCoordinator.acquire(threadId);
         if (!release) return;
+        let streaming = false;
         try {
         const captionMsg = 'Describe this image for use as an image generation prompt.';
         const userMsgId = llmaGenerateId();
         let attachment = LLMAState.attachedImage;
+        LLMAState.attachmentSendPending = !!attachment;
         const upload = await llmaUploadAttachedImage(userMsgId);
         if (!upload) return;
         if (LLMAState.activeThreadId !== threadId) return;
@@ -454,7 +470,8 @@
         // A refused message leaves the chat and the image goes back to the composer; nothing was typed for it.
         let refused = error => llmaTakeBack({ threadId: payload.threadId, messageId: userMsgId, parentId: userMsg.parentId, typed: '', documents: null, attachment: attachment }, error);
         llmaStreamResponse(payload, text => llmaSendToPromptBox(text), { refused });
-        } finally { release(); }
+        streaming = true;
+        } finally { if (!streaming) LLMAState.attachmentSendPending = false; release(); }
     }
 
     /** Push text into the main SwarmUI prompt box. */

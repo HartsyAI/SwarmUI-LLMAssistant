@@ -159,8 +159,12 @@ class LLMASchedulesSettings {
 
     /** State that changes the controls and workspace-wait message on a task row. */
     runState(items) {
-        return JSON.stringify(items.map(s => [s.id, s.runningSince, s.workspaceWait, s.lastThreadId,
-            !!LLMAState.threads?.find(t => t.id == s.lastThreadId)?.workspaceWait]));
+        return JSON.stringify(items.map(s => {
+            let thread = LLMAState.threads?.find(t => t.id == s.lastThreadId);
+            let waiting = s.workspaceWaitSince ? s : thread?.workspaceWait ? thread : s;
+            return [s.id, s.runningSince, s.workspaceWait, s.lastThreadId, s.taskWorktreePending, s.taskScopeReviewRequired, s.taskWorktree?.branch,
+                s.scopeReviewToken, llmaSessions.workspaceWaitState(waiting)];
+        }));
     }
 
     /** Loads the list from the server and draws it. */
@@ -244,7 +248,9 @@ class LLMASchedulesSettings {
             let id = escapeHtml(s.id);
             let fromAssistant = s.source == 'assistant';
             let chats = [...new Set([s.createdBy, s.task?.threadId].filter(Boolean))];
-            let waiting = s.workspaceWait || LLMAState.threads?.find(t => t.id == s.lastThreadId)?.workspaceWait;
+            let runThread = LLMAState.threads?.find(t => t.id == s.lastThreadId);
+            let waiting = s.workspaceWait || runThread?.workspaceWait;
+            let waitInfo = s.workspaceWaitSince ? s : runThread || s;
             let status = s.lastStatus ? `<span class="ms-1">${llmaSessions.dotHtml(s.lastStatus)} ${escapeHtml(waiting ? translate('Waiting') : llmaSessions.label(s.lastStatus))}</span>` : '';
             let recent = s.history?.[0];
             let summary = recent ? [recent.status, recent.reason == s.lastSkipped ? null : recent.reason].filter(Boolean).join(' · ') : translate('No activity');
@@ -252,20 +258,24 @@ class LLMASchedulesSettings {
             let last = s.lastRunAt ? `${translate('Last')}: ${escapeHtml(this.when(s.lastRunAt))}${status}` : translate('Never run');
             html += `<li class="list-group-item bg-transparent" data-schedule-id="${id}">`
                 + `<div class="d-flex flex-wrap align-items-center gap-2">`
-                + `<div class="form-check form-switch m-0"><input class="form-check-input llma-schedule-switch" type="checkbox" role="switch" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(translate('On'))}"></div>`
+                + `<div class="form-check form-switch m-0"><input class="form-check-input llma-schedule-switch" type="checkbox" role="switch" ${s.enabled ? 'checked' : ''} ${s.taskWorktreePending || s.taskScopeReviewRequired ? 'disabled' : ''} aria-label="${escapeHtml(translate('On'))}"></div>`
                 + `<span class="llma-schedule-text text-break"><b>${escapeHtml(s.title)}</b>`
                 + (fromAssistant ? ` <span class="badge text-bg-warning">${translate('From the assistant')}</span>` : '')
                 + ` <span class="badge text-bg-secondary">${escapeHtml(s.triggerText || '')}</span>`
-                + (s.scopeHasWorktrees ? ` <span class="badge text-bg-secondary">${translate('Shared worktree')}</span>` : '')
+                + (s.taskWorktree ? ` <span class="badge text-bg-secondary">${translate('Task worktree')}</span>` : s.scopeHasWorktrees ? ` <span class="badge text-bg-secondary">${translate('Shared worktree')}</span>` : '')
+                + (s.taskWorktreePending ? ` <span class="badge text-bg-warning">${translate('Isolation review needed')}</span>` : '')
+                + (s.taskScopeReviewRequired ? ` <span class="badge text-bg-warning">${translate('Workspace review needed')}</span>` : '')
+                + (s.taskWorktree?.branch ? ` <small>${escapeHtml(s.taskWorktree.branch)}</small>` : '')
                 + `<br><small class="text-muted">${next}${next ? ' · ' : ''}${last}${s.runCount ? ` · ${s.runCount} ${translate('runs')}` : ''}</small>`
                 + (s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(translate('Skipped'))}: ${escapeHtml(s.lastSkipped)}</small>` : '')
                 + (s.scopeReviewError && s.scopeReviewError != s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(s.scopeReviewError)}</small>` : '')
-                + (waiting ? `<br><small>${translate('Waiting for the shared workspace.')}</small>` : '')
+                + (waiting ? `<br><small>${escapeHtml(translate('Waiting for the shared workspace.'))} ${escapeHtml(llmaSessions.workspaceWaitText(waitInfo, this.items))}</small>` : '')
                 + `</span>`
                 + `<span class="d-flex flex-wrap gap-2 ms-auto">`
-                + `<button type="button" class="basic-button llma-schedule-run" ${this.data.paused ? 'disabled' : ''}>${translate('Run now')}</button>`
+                + `<button type="button" class="basic-button llma-schedule-run" ${this.data.paused || s.taskWorktreePending || s.taskScopeReviewRequired ? 'disabled' : ''}>${translate('Run now')}</button>`
                 + (s.runningSince ? `<button type="button" class="basic-button llma-schedule-stop">${translate('Stop run')}</button>` : '')
                 + (s.scopeReviewToken ? `<button type="button" class="basic-button llma-schedule-review-scope">${translate('Review folders')}</button>` : '')
+                + (s.taskWorktreePending ? `<button type="button" class="basic-button llma-schedule-resume-isolation">${translate('Resume review')}</button>` : '')
                 + chats.map(chat => {
                     let name = this.data.threads?.find(t => t.id == chat)?.title || translate('Unavailable chat');
                     let label = chats.length > 1 ? `${translate(chat == s.createdBy ? 'Unlink creator' : 'Unlink conversation')}: ${name}` : translate('Unlink chat');
@@ -273,6 +283,10 @@ class LLMASchedulesSettings {
                 }).join('')
                 + `<button type="button" class="basic-button llma-schedule-edit">${translate('Edit')}</button>`
                 + `<details class="llma-schedule-more"><summary class="basic-button">${translate('More')}</summary><div>`
+                + (s.canCreateTaskWorktree && !s.taskWorktreePending ? `<button type="button" class="basic-button llma-schedule-isolate">${translate('Isolate repository')}</button>` : '')
+                + (s.taskWorktreePending ? `<button type="button" class="basic-button llma-schedule-use-shared">${translate('Use shared repository')}</button>` : '')
+                + (s.taskWorktreePending ? `<button type="button" class="basic-button llma-schedule-cancel-isolation">${translate('Cancel isolation setup')}</button>` : '')
+                + (s.taskWorktree ? `<button type="button" class="basic-button llma-schedule-inspect-tree">${translate('Inspect task worktree')}</button>` : '')
                 + (s.threadId ? `<button type="button" class="basic-button llma-schedule-open">${translate('Open')}</button>` : '')
                 + (s.lastThreadId && s.lastThreadId != s.threadId ? `<button type="button" class="basic-button llma-schedule-open-run">${translate('Open latest run')}</button>` : '')
                 + `<button type="button" class="basic-button llma-schedule-delete">${translate('Delete')}</button></div></details>`
@@ -291,13 +305,7 @@ class LLMASchedulesSettings {
             row.querySelector('.llma-schedule-switch').addEventListener('change', (e) => this.setEnabled(s, e.target.checked));
             row.querySelector('.llma-schedule-run').addEventListener('click', () => this.runNow(s));
             row.querySelector('.llma-schedule-stop')?.addEventListener('click', () => this.change({ scheduleId: s.id, stopRun: true }));
-            row.querySelector('.llma-schedule-review-scope')?.addEventListener('click', () => {
-                let folders = (s.scopeReviewFolders || []).join('\n');
-                let shared = s.scopeSharedWorktrees ? '\n\n' + translate('Runs share the worktree with the source chat and its agents. They do not get a fresh copy.') : '';
-                if (confirm(translate('Allow this task to use these current folders?') + '\n\n' + folders + shared)) {
-                    this.change({ scheduleId: s.id, confirmWorkspaceScope: s.scopeReviewToken });
-                }
-            });
+            row.querySelector('.llma-schedule-review-scope')?.addEventListener('click', () => this.reviewScope(s));
             row.querySelector('.llma-schedule-open')?.addEventListener('click', () => this.open(s));
             row.querySelector('.llma-schedule-open-run')?.addEventListener('click', () => {
                 document.getElementById('llma-settings-close')?.click();
@@ -307,6 +315,11 @@ class LLMASchedulesSettings {
                 button.addEventListener('click', () => this.unlink(s, button.dataset.chatId));
             }
             row.querySelector('.llma-schedule-edit').addEventListener('click', () => this.openEditor(s));
+            row.querySelector('.llma-schedule-isolate')?.addEventListener('click', () => this.isolateRepository(s));
+            row.querySelector('.llma-schedule-inspect-tree')?.addEventListener('click', () => this.isolateRepository(s, true));
+            row.querySelector('.llma-schedule-resume-isolation')?.addEventListener('click', () => this.resumeIsolation(s));
+            row.querySelector('.llma-schedule-use-shared')?.addEventListener('click', () => this.resumeIsolation(s, true));
+            row.querySelector('.llma-schedule-cancel-isolation')?.addEventListener('click', () => this.cancelIsolation(s));
             row.querySelector('.llma-schedule-delete').addEventListener('click', () => this.remove(s));
             row.querySelector('.llma-task-history')?.addEventListener('toggle', e => {
                 if (e.currentTarget.open) {
@@ -363,6 +376,36 @@ class LLMASchedulesSettings {
         return this.change({ scheduleId: schedule.id, enabled });
     }
 
+    /** Confirm the precise folders before binding a task's workspace. */
+    async reviewScope(schedule) {
+        let folders = (schedule.scopeReviewFolders || []).join('\n');
+        let shared = schedule.scopeSharedWorktrees ? '\n\n' + translate('Runs share the worktree with the source chat and its agents. They do not get a fresh copy.') : '';
+        if (!confirm(translate('Allow this task to use these current folders?') + '\n\n' + folders + shared)) return false;
+        let reply = await this.change({ scheduleId: schedule.id, confirmWorkspaceScope: schedule.scopeReviewToken });
+        return !!reply?.success;
+    }
+
+    /** A cancelled isolation setup stays paused until the user explicitly resolves it. */
+    async resumeIsolation(schedule, shared = false) {
+        let current = schedule;
+        if (current.scopeReviewToken) {
+            if (!await this.reviewScope(current)) return;
+            current = this.items.find(item => item.id == schedule.id);
+        }
+        if (!current || (shared ? !current.pendingScopeToken || !current.pendingScopeFolders?.length : !current.canCreateTaskWorktree)) {
+            llmaShowToast(translate('Review this task’s project folders before continuing.'), 'error');
+            return;
+        }
+        await this.isolateRepository(current, false, shared);
+    }
+
+    /** Discard only the pending choice; files and task history stay in place. */
+    async cancelIsolation(schedule) {
+        if (!confirm(translate('Cancel isolation setup? The task will stay off. Its workspace must be reviewed before it can run. No files or history will be removed.'))) return;
+        let reply = await this.change({ scheduleId: schedule.id, cancelPendingIsolation: true });
+        if (reply?.success) llmaShowToast(translate('Isolation setup cancelled. Review the workspace before running this task.'), 'info');
+    }
+
     /** Removes one chat association while keeping the task and its worktree. */
     async unlink(schedule, chatId) {
         let name = this.data.threads?.find(t => t.id == chatId)?.title || translate('this chat');
@@ -375,6 +418,98 @@ class LLMASchedulesSettings {
         if (reply?.success) {
             llmaShowToast(translate('Chat unlinked from task.'), 'info');
         }
+    }
+
+    /** Review exactly which repository is isolated before creating its persistent task worktree. */
+    async isolateRepository(schedule, inspect = false, shared = false) {
+        if (document.querySelector('.llma-task-isolate-dialog')) return;
+        let dialog = document.createElement('dialog');
+        dialog.className = 'llma-folder-dialog llma-task-isolate-dialog';
+        dialog.innerHTML = `<form class="llma-worktree-manager"><header class="llma-worktree-header">
+            <div><h5>${escapeHtml(translate(inspect ? 'Task worktree' : shared ? 'Use shared repository' : 'Isolate repository'))}</h5><p>${escapeHtml(schedule.title)}</p></div>
+            <button class="llma-worktree-close" type="button" aria-label="${escapeHtml(translate('Close'))}">×</button></header>
+            <div class="llma-task-isolate-review" aria-live="polite">${escapeHtml(translate('Checking the repository…'))}</div>
+            <div role="alert" class="llma-worktree-error"></div>
+            <footer class="llma-worktree-footer"><button class="basic-button llma-task-isolate-cancel" type="button">${escapeHtml(translate('Cancel'))}</button>
+            ${inspect ? '' : `<button class="basic-button btn-primary llma-task-isolate-confirm" type="submit" disabled>${escapeHtml(translate(shared ? 'Use shared repository' : 'Create task worktree'))}</button>`}</footer></form>`;
+        document.body.appendChild(dialog);
+        let form = dialog.querySelector('form');
+        let review = form.querySelector('.llma-task-isolate-review');
+        let error = form.querySelector('[role=alert]');
+        let submit = form.querySelector('[type=submit]');
+        let creating = false;
+        let close = () => dialog.close();
+        form.querySelector('.llma-worktree-close').addEventListener('click', close);
+        form.querySelector('.llma-task-isolate-cancel').addEventListener('click', close);
+        dialog.addEventListener('close', () => dialog.remove());
+        dialog.addEventListener('cancel', e => { if (creating) e.preventDefault(); });
+        dialog.showModal();
+        let preview;
+        try {
+            preview = shared ? { success: true, scopeToken: schedule.pendingScopeToken, sharedFolders: schedule.pendingScopeFolders }
+                : await llmaRequest('LLMAssistantPreviewTaskWorktree', { scheduleId: schedule.id });
+            if (!preview?.success) throw new Error(preview?.error || translate('Could not inspect this repository.'));
+            if (!dialog.isConnected) return;
+            review.replaceChildren();
+            let facts = document.createElement('dl');
+            facts.className = 'llma-task-isolate-facts';
+            review.appendChild(facts);
+            let add = (label, value) => {
+                let row = document.createElement('div');
+                let heading = document.createElement('dt');
+                let content = document.createElement('dd');
+                heading.textContent = translate(label);
+                content.textContent = value || translate('Unavailable');
+                row.append(heading, content);
+                facts.appendChild(row);
+            };
+            if (shared) add('Shared folders', preview.sharedFolders.join('\n'));
+            else {
+                add('Selected checkout', preview.checkoutPath);
+                if (inspect) add('Branch', schedule.taskWorktree?.branch);
+                if (preview.sourcePath && preview.sourcePath != preview.checkoutPath) add('Original repository', preview.sourcePath);
+                add('Starting commit', preview.baseCommit?.slice(0, 12));
+                add('Uncommitted changes', preview.dirty === true ? translate(inspect ? 'Present' : 'Present — these changes will not be copied.')
+                    : preview.dirty === false ? translate('None detected') : translate('Could not determine'));
+                if (preview.sharedFolders?.length) add('Other shared project folders', preview.sharedFolders.join('\n'));
+            }
+            let note = document.createElement('p');
+            note.className = 'llma-task-isolate-note';
+            note.textContent = translate(inspect ? 'This task has its own worktree for this repository. Other project folders remain shared.' : shared
+                ? 'The task will use these shared folders, including uncommitted changes. It will stay off until you enable it.'
+                : 'A new branch and folder start from this commit. Only this repository is isolated; other project folders stay shared. Git may run repository hooks. The task will be paused until you review and enable it.');
+            review.appendChild(note);
+            if (submit) submit.disabled = false;
+        }
+        catch (ex) {
+            if (!dialog.isConnected) return;
+            review.textContent = '';
+            error.textContent = llmaShortError(ex) || translate('Could not inspect this repository.');
+        }
+        form.addEventListener('submit', async e => {
+            e.preventDefault();
+            if (!preview || !submit || submit.disabled) return;
+            creating = true;
+            submit.disabled = true;
+            form.querySelector('.llma-worktree-close').disabled = true;
+            form.querySelector('.llma-task-isolate-cancel').disabled = true;
+            error.textContent = '';
+            try {
+                let result = shared ? await llmaRequest('LLMAssistantSaveSchedule', { scheduleId: schedule.id, confirmSharedWorkspace: preview.scopeToken })
+                    : await llmaRequest('LLMAssistantCreateTaskWorktree', { scheduleId: schedule.id, scopeToken: preview.scopeToken,
+                        revisionToken: preview.revisionToken, baseCommit: preview.baseCommit });
+                if (!result?.success) throw new Error(result?.error || translate(shared ? 'Could not use the shared repository.' : 'Could not create the task worktree.'));
+                dialog.close();
+                await this.load();
+                llmaShowToast(translate(shared ? 'Shared repository selected. Review the task before enabling it.' : 'Task worktree created. Review the task before enabling it.'), 'success');
+            }
+            catch (ex) {
+                creating = false;
+                error.textContent = llmaShortError(ex) || translate('Could not create the task worktree.');
+                form.querySelector('.llma-worktree-close').disabled = false;
+                form.querySelector('.llma-task-isolate-cancel').disabled = false;
+            }
+        });
     }
 
     /** Starts a run now. */
@@ -634,11 +769,18 @@ class LLMASchedulesSettings {
     async save() {
         let button = document.getElementById('llma-sched-save');
         button.disabled = true;
+        let isolate = false;
+        let savedId = null;
         try {
             this.advanced.validate();
             let schedule = this.definition();
             if (!schedule) {
                 return;
+            }
+            isolate = !this.editing && this.advanced.visible && this.advanced.canChooseIsolation() && this.advanced.isolationChoice == 'isolated';
+            if (isolate) {
+                schedule.enabled = false;
+                schedule.requestTaskWorktree = true;
             }
             if (this.editing && JSON.stringify({ ...schedule, enabled: undefined }) == this.originalDraft) {
                 if (schedule.enabled != this.editing.enabled) {
@@ -646,7 +788,8 @@ class LLMASchedulesSettings {
                 }
             }
             else {
-                await llmaRequest('LLMAssistantSaveSchedule', { schedule });
+                let reply = await llmaRequest('LLMAssistantSaveSchedule', { schedule });
+                savedId = reply?.id;
             }
         }
         catch (error) {
@@ -666,6 +809,15 @@ class LLMASchedulesSettings {
         this.closeEditor();
         document.getElementById('llma-task-filter').value = 'all';
         await this.load();
+        if (isolate && savedId) {
+            let saved = this.items.find(item => item.id == savedId);
+            if (saved?.scopeReviewToken) {
+                if (!await this.reviewScope(saved)) return;
+                saved = this.items.find(item => item.id == savedId);
+            }
+            if (saved?.canCreateTaskWorktree) await this.isolateRepository(saved);
+            else llmaShowToast(translate('Task saved off. Review its project folders before isolating its repository.'), 'info');
+        }
     }
 
     /** Closes the editor. */

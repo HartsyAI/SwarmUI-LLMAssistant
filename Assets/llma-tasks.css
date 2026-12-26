@@ -47,6 +47,11 @@
     border-radius: 8px;
 }
 .llma-schedule-more > div .basic-button { text-align: left; }
+.llma-task-isolate-facts { margin: 0; display: grid; gap: 8px; }
+.llma-task-isolate-facts > div { padding: 9px 12px; border: 1px solid var(--light-border); border-radius: 8px; background: var(--background-panel-subtle); }
+.llma-task-isolate-facts dt { font-size: 12px; color: var(--text-soft); }
+.llma-task-isolate-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
+.llma-task-isolate-note { margin: 12px 0 0; color: var(--text-soft); }
 .llma-task-history { font-size: 13px; overflow-wrap: anywhere; }
 .llma-task-history pre { white-space: pre-wrap; color: var(--text); }
 .llma-task-row { flex-wrap: wrap; }

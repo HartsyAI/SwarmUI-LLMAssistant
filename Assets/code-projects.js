@@ -70,7 +70,7 @@ class LLMACodeProjects {
             llmaShowToast(translate('This project workspace is no longer available.'), 'error');
             return;
         }
-        if (LLMAState.isGenerating || llmaCodeMode.workspaceChanging || llmaCodeMode.creatingThread) {
+        if (LLMAState.isGenerating || LLMAState.sendPreparing || llmaCodeMode.workspaceChanging || llmaCodeMode.creatingThread) {
             llmaShowToast(translate('Wait for the current operation to finish before starting a project chat.'), 'info');
             return;
         }

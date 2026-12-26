@@ -83,7 +83,7 @@ public static class WorkspaceOperationCoordinator
     public static IDisposable TryBeginExecution(User user, string threadId, out string error, bool direct = false)
     {
         JObject thread = ThreadStorageService.GetThread(user, threadId);
-        IDisposable physical = TryBeginPhysicalScope(user, thread, out error);
+        IDisposable physical = TryBeginPhysicalScope(user, thread, out error, threadId, thread?.Value<string>("taskRunId"));
         if (physical is null) return null;
         lock (Gate)
         {
@@ -95,16 +95,17 @@ public static class WorkspaceOperationCoordinator
         }
     }
 
-    private static readonly List<string[]> ActiveRoots = [];
+    private sealed record PhysicalOwner(string[] Roots, string UserId, string ThreadId, string TaskId);
+    private static readonly List<PhysicalOwner> ActiveRoots = [];
 
-    private sealed class PhysicalLease(string[] roots) : IDisposable
+    private sealed class PhysicalLease(PhysicalOwner owner) : IDisposable
     {
         private bool _released;
         public void Dispose()
         {
             lock (Gate)
             {
-                if (!_released) { _released = true; ActiveRoots.Remove(roots); }
+                if (!_released) { _released = true; ActiveRoots.Remove(owner); }
             }
         }
     }
@@ -145,27 +146,52 @@ public static class WorkspaceOperationCoordinator
     }
 
     /// <summary>Reserves every physical project root atomically across users and overlapping paths. Call while workspace bindings are pinned.</summary>
-    public static IDisposable TryBeginPhysicalScope(User user, JObject scope, out string error)
+    public static IDisposable TryBeginPhysicalScope(User user, JObject scope, out string error, string threadId = null, string taskId = null)
     {
         string[] roots;
         try { roots = PhysicalRoots(user, scope); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { roots = null; }
         if (roots is null) { error = "The workspace folders could not be verified. Reopen the project and try again."; return null; }
-        return TryBeginPhysicalRoots(roots, out error);
+        return TryBeginPhysicalRoots(roots, out error, user?.UserID, threadId, taskId);
     }
 
-    internal static IDisposable TryBeginPhysicalRoots(string[] roots, out string error)
+    internal static IDisposable TryBeginPhysicalRoots(string[] roots, out string error, string userId = null, string threadId = null, string taskId = null)
     {
         lock (Gate)
         {
-            if (ActiveRoots.Any(active => active.Any(a => roots.Any(b => Overlaps(a, b)))))
+            if (ActiveRoots.Any(active => active.Roots.Any(a => roots.Any(b => Overlaps(a, b)))))
             {
                 error = PhysicalScopeBusy;
                 return null;
             }
-            ActiveRoots.Add(roots);
+            PhysicalOwner owner = new(roots, userId, threadId, taskId);
+            ActiveRoots.Add(owner);
             error = null;
-            return new PhysicalLease(roots);
+            return new PhysicalLease(owner);
+        }
+    }
+
+    /// <summary>Describe an active overlapping operation without exposing another user's identity or paths.</summary>
+    internal static JObject PhysicalBlocker(User user, JObject scope)
+    {
+        string[] roots;
+        try { roots = PhysicalRoots(user, scope); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+        if (roots is null) return null;
+        return PhysicalBlockerForRoots(user?.UserID, roots);
+    }
+
+    internal static JObject PhysicalBlockerForRoots(string userId, string[] roots)
+    {
+        lock (Gate)
+        {
+            PhysicalOwner owner = ActiveRoots.FirstOrDefault(active => active.Roots.Any(a => roots.Any(b => Overlaps(a, b))));
+            if (owner is null) return null;
+            if (string.IsNullOrEmpty(userId) || owner.UserId != userId)
+                return new JObject { ["kind"] = "other" };
+            if (!string.IsNullOrEmpty(owner.TaskId)) return new JObject { ["kind"] = "task", ["taskId"] = owner.TaskId };
+            if (!string.IsNullOrEmpty(owner.ThreadId)) return new JObject { ["kind"] = "chat", ["threadId"] = owner.ThreadId };
+            return new JObject { ["kind"] = "other" };
         }
     }
 

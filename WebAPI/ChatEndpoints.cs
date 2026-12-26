@@ -831,7 +831,13 @@ public static class ChatEndpoints
                 await BackgroundTurnService.StopAsync(session.User, threadId);
             }
             using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError);
-            if (executionLease is null) return RefuseUnsent(executionError);
+            if (executionLease is null)
+            {
+                JObject refusal = RefuseUnsent(executionError);
+                if (executionError == WorkspaceOperationCoordinator.PhysicalScopeBusy)
+                    refusal["workspaceBlocker"] = WorkspaceOperationCoordinator.PhysicalBlocker(session.User, ThreadStorageService.GetThread(session.User, threadId));
+                return refusal;
+            }
             SessionManager.DeliverReports(session.User, threadId);
             // Append the user message to the thread BEFORE generation so it persists even if generation
             // fails or the client disconnects mid-stream. In the branch model this hangs off the current
