@@ -1,5 +1,7 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services;
+using SwarmUI.Core;
 using Xunit;
 using Entry = Hartsy.Extensions.LLMAssistant.Backends.LocalModelDiscovery.Entry;
 
@@ -147,38 +149,42 @@ public sealed class LocalModelCatalogTests
         Assert.Equal("model-010099.gguf", index.Page("99.GGUF", offset, 100).Rows[0].Id);
         Assert.Equal(-1, index.Page("", 999_900, 100).Next);
     }
+}
 
+// ModelRoot is shared by the test process. Keep the temporary setting private to this test.
+[CollectionDefinition(nameof(ConfiguredModelRootTests), DisableParallelization = true)]
+[Collection(nameof(ConfiguredModelRootTests))]
+public sealed class ConfiguredModelRootTests
+{
     [Fact]
-    public void DirectoryLinksAreFollowedOnceAndLoopsAndBrokenRootsDoNotHideModels()
+    public void DiscoveryScansEachConfiguredRootOnceAndContinuesPastMissingRoots()
     {
+        string original = Program.ServerSettings.Paths.ModelRoot;
         string temp = Directory.CreateTempSubdirectory().FullName;
-        string root = Directory.CreateDirectory(Path.Combine(temp, "llm")).FullName;
-        string external = Directory.CreateDirectory(Path.Combine(temp, "shared")).FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "first.gguf"), "");
-            File.WriteAllText(Path.Combine(external, "linked.GGUF"), "");
-            File.WriteAllText(Path.Combine(root, "mmproj-vision.gguf"), "");
-            try
-            {
-                Directory.CreateSymbolicLink(Path.Combine(root, "one"), external);
-                Directory.CreateSymbolicLink(Path.Combine(root, "two"), external);
-                Directory.CreateSymbolicLink(Path.Combine(external, "loop"), root);
-                Directory.CreateSymbolicLink(Path.Combine(root, "broken"), Path.Combine(temp, "missing"));
-            }
-            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
-            {
-                // Creating symlinks on Windows may require Developer Mode. Linux CI exercises all links.
-                return;
-            }
+            string primary = Path.Combine(temp, "primary");
+            string offline = Path.Combine(temp, "offline");
+            string shared = Path.Combine(temp, "shared models");
+            string first = Directory.CreateDirectory(Path.Combine(primary, "llm")).FullName;
+            string second = Directory.CreateDirectory(Path.Combine(shared, "llm")).FullName;
+            File.WriteAllText(Path.Combine(first, "first.gguf"), "");
+            File.WriteAllText(Path.Combine(first, "mmproj-vision.gguf"), "");
+            File.WriteAllText(Path.Combine(second, "second.GGUF"), "");
+
+            Program.ServerSettings.Paths.ModelRoot = $"{primary}; {offline}; {shared}; {primary}";
             List<string> errors = [];
-            Entry[] models = LocalModelDiscovery.Scan([Path.Combine(temp, "offline"), root], default, errors.Add).Take(5).ToArray();
-            Assert.NotEmpty(errors);
-            Assert.Equal(["first.gguf", "linked.GGUF"], models.Select(m => m.Id));
-            Assert.True(File.Exists(models[1].FullPath));
+            Entry[] models = LocalModelDiscovery.Scan(CoreBridge.ModelFolders("llm"), default, errors.Add).ToArray();
+            Assert.StartsWith(Path.Combine(offline, "llm"), Assert.Single(errors));
+            Assert.Equal(new Entry[]
+            {
+                new("first.gguf", Path.Combine(first, "first.gguf")),
+                new("second.GGUF", Path.Combine(second, "second.GGUF"))
+            }, models);
         }
         finally
         {
+            Program.ServerSettings.Paths.ModelRoot = original;
             Directory.Delete(temp, true);
         }
     }
