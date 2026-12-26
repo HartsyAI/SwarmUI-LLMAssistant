@@ -27,6 +27,9 @@ public class GenerateImageTool : ToolHandler
     public override TimeSpan TimeoutFor(JObject toolDef) => TimeSpan.FromMinutes(10);
 
     public override JObject EnrichForUser(JObject toolDef, Session session, string assistantId = null)
+        => EnrichForTurn(toolDef, session, assistantId, null);
+
+    public override JObject EnrichForTurn(JObject toolDef, Session session, string assistantId, JObject settings)
     {
         if (toolDef is null || session?.User is null)
         {
@@ -61,7 +64,7 @@ public class GenerateImageTool : ToolHandler
         }
         // Default preset comes from per-assistant config first (so each character can have its own
         // visual identity), falling back to the user's per-account default.
-        string defaultPreset = ToolConfigService.GetConfig(HandlerId, session.User, assistantId)[ConfigDefaultPreset]?.ToString();
+        string defaultPreset = ToolConfigService.GetConfig(HandlerId, session.User, assistantId, settings)[ConfigDefaultPreset]?.ToString();
         if (!string.IsNullOrEmpty(defaultPreset))
         {
             sb.AppendLine();

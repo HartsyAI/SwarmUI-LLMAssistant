@@ -7,7 +7,7 @@
 'use strict';
 
 // -- Instruction Keys --
-const LLMA_INSTRUCTION_KEYS = ['chat', 'vision', 'caption', 'prompt', 'randomprompt', 'instructiongen', 'companion'];
+const LLMA_INSTRUCTION_KEYS = ['chat', 'vision', 'caption', 'prompt', 'video-prompt', 'randomprompt', 'instructiongen', 'companion'];
 
 // Rotating tips shown on the personalized welcome hero. One is picked at random
 // each time llmaRenderPersonalizedWelcome() runs (per the user's "change each time" pref).
@@ -583,6 +583,7 @@ function llmaFlashModelSelect() {
 }
 
 function llmaUpdateModelStatus() {
+    if (llmaThinking.menu) llmaThinking.refresh();
     llmaSetModelSelectError(!LLMAState.currentModel);
     llmaUpdateAttachAvailability();
     llmaUpdateModelChip();
@@ -639,8 +640,10 @@ function llmaSetupParamsPopover() {
     if (!btn || !popover) return;
 
     let cleanup = null;
-    let topPChanged = false;
-    document.getElementById('llma-p-top-p')?.addEventListener('input', () => { topPChanged = true; });
+    let changed = new Set();
+    for (let key of ['temperature', 'max-tokens', 'top-p']) {
+        document.getElementById('llma-p-' + key)?.addEventListener('input', () => changed.add(key));
+    }
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
         llmaCloseAllPopovers(popover);
@@ -654,12 +657,13 @@ function llmaSetupParamsPopover() {
             const assistantId = LLMAState.activeThreadAssistantId || LLMAState.activeAssistantId;
             const assistant = LLMAState.assistants.find(a => a.id === assistantId);
             const get = (k) => tp[k] ?? d[k];
-            llmaSetEl('llma-p-temperature',     get('temperature')        ?? 0.8);
-            llmaSetEl('llma-p-max-tokens',      get('maxTokens')          ?? 4096);
-            llmaSetEl('llma-p-top-p',           tp.topP ?? assistant?._effectiveParameters?.topP ?? d.topP ?? 0.9);
+            const effective = key => tp[key] ?? assistant?._effectiveParameters?.[key] ?? d[key];
+            llmaSetEl('llma-p-temperature',     effective('temperature') ?? 0.8);
+            llmaSetEl('llma-p-max-tokens',      effective('maxTokens')   ?? 4096);
+            llmaSetEl('llma-p-top-p',           effective('topP')        ?? 0.9);
             llmaSetEl('llma-p-context',         get('maxContextMessages') ?? 0);
             llmaSetEl('llma-p-loops',           get('loops')              ?? 0);
-            topPChanged = false;
+            changed.clear();
         }
 
         if (open) {
@@ -676,10 +680,11 @@ function llmaSetupParamsPopover() {
                 let value = parseFloat(document.getElementById(id)?.value);
                 return Number.isFinite(value) ? value : undefined;
             };
+            let previous = LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams;
             let params = {
-                temperature:     readNumber('llma-p-temperature'),
-                maxTokens:       parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined,
-                topP:               topPChanged ? readNumber('llma-p-top-p') : (LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams)?.topP,
+                temperature:        changed.has('temperature') ? readNumber('llma-p-temperature') : previous?.temperature,
+                maxTokens:          changed.has('max-tokens') ? parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined : previous?.maxTokens,
+                topP:               changed.has('top-p') ? readNumber('llma-p-top-p') : previous?.topP,
                 maxContextMessages: parseInt(document.getElementById('llma-p-context')?.value, 10) || 0,
                 // Clamped to the input's range; unset (0) leaves the saved and backend defaults in force and shows them next time.
                 loops:              llmaReadBoundedInt('llma-p-loops') || undefined,
@@ -1017,8 +1022,7 @@ function llmaRenderAssistantPanel(assistantId) {
 
     // Wire the panel actions (no inline handlers — CSP-clean).
     inner.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
-        llmaOpenSettings();
-        document.querySelector('.llma-modal-tab[data-tab="assistants"]')?.click();
+        llmaInstructions.edit(assistantId);
     });
     inner.querySelector('[data-action="switch"]')?.addEventListener('click', () => llmaShowWelcome());
 
@@ -1988,9 +1992,10 @@ function llmaShowAssistantEditor(assistant) {
     LLMAState._editingInstructions = llmaParseInstructionsForEditor(assistant?.instructions);
     llmaActiveInstrTab = 'chat';
     llmaRenderInstructionTab('chat');
-    document.querySelectorAll('.llma-instr-tab').forEach(t => {
-        t.classList.toggle('active', t.dataset.mode === 'chat');
-    });
+    document.getElementById('llma-instr-mode').value = 'chat';
+    editor.querySelectorAll('details').forEach(section => section.open = false);
+    document.getElementById('llma-instr-test-panel').style.display = 'none';
+    document.getElementById('llma-instr-test-input').value = '';
 
     // Extends dropdown — list every other assistant the user can see as a possible parent
     llmaPopulateExtendsDropdown(assistant);
@@ -2050,6 +2055,8 @@ function llmaShowAssistantEditor(assistant) {
     LLMAState._editingToolsTouched = false;
     llmaRenderAssistantToolsChecklist(assistant?._effectiveToolIds || assistant?.enabledToolIds || []);
     llmaRenderAssistantToolConfig(assistant);
+    llmaInstructions.refreshSource();
+    editor.scrollIntoView({ block: 'start' });
 }
 
 // Greys out (but doesn't clear) the per-tool checklist when the master switch is off, so it's visually
@@ -2139,10 +2146,8 @@ function llmaPopulateExtendsDropdown(assistant) {
     }
 }
 
-async function llmaSaveAssistantFromEditor() {
-    const name = document.getElementById('llma-asst-name')?.value?.trim();
-    if (!name) { llmaShowToast('Name is required', 'error'); return; }
-
+/** Read the same assistant fields for previews and saves. */
+function llmaReadAssistantDraft(name) {
     // Sync the currently-visible instruction tab into the editing state, then serialize all tabs.
     llmaSyncCurrentInstructionTabToState();
     const extendsId = document.getElementById('llma-asst-extends')?.value?.trim() || '';
@@ -2189,6 +2194,14 @@ async function llmaSaveAssistantFromEditor() {
     const toolConfig = llmaSerializeAssistantToolConfig();
     if (toolConfig) assistant.toolConfig = toolConfig;
 
+    return assistant;
+}
+
+async function llmaSaveAssistantFromEditor() {
+    const name = document.getElementById('llma-asst-name')?.value?.trim();
+    if (!name) { llmaShowToast('Name is required', 'error'); return; }
+
+    const assistant = llmaReadAssistantDraft(name);
     const avatarPreview = document.getElementById('llma-avatar-preview');
     const avatarData = avatarPreview?.dataset.avatarData;
     if (avatarData) {
@@ -2216,6 +2229,7 @@ async function llmaSaveAssistantFromEditor() {
         await llmaLoadAssistants();
         llmaRenderAssistantList();
         llmaRenderWelcomeAssistants();
+        if (llmaChatAssistantId() === assistant.id) llmaRenderAssistantPanel(assistant.id);
         llmaShowToast('Assistant saved', 'success');
     } catch (ex) {
         llmaShowToast('Failed to save assistant', 'error');
@@ -2301,12 +2315,7 @@ function llmaSetupAvatarUpload() {
 
 // -- Instruction Tabs --
 function llmaSetupInstrTabs() {
-    document.querySelectorAll('.llma-instr-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-            const mode = tab.dataset.mode;
-            if (mode) llmaSwitchInstrTab(mode);
-        });
-    });
+    document.getElementById('llma-instr-mode').addEventListener('change', e => llmaSwitchInstrTab(e.target.value));
     document.getElementById('llma-add-variant')?.addEventListener('click', () => {
         llmaSyncCurrentInstructionTabToState();
         const state = llmaGetEditingInstructionState(llmaActiveInstrTab);
@@ -2320,43 +2329,13 @@ function llmaSetupInstrTabs() {
         const input = document.getElementById('llma-instr-test-input');
         if (input && panel?.style.display === '') input.focus();
     });
-    document.getElementById('llma-instr-test-run')?.addEventListener('click', llmaRunInstructionTest);
+    document.getElementById('llma-instr-test-run')?.addEventListener('click', () => llmaInstructions.runTest());
     document.getElementById('llma-instr-test-input')?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            llmaRunInstructionTest();
+            llmaInstructions.runTest();
         }
     });
-}
-
-// Runs an unsaved instruction's Default text against the LLM with the user-supplied sample
-// input. No persistence, no thread — pure preview. Picks up the assistant's name from the
-// editor so {{assistantName}} substitutes correctly.
-async function llmaRunInstructionTest() {
-    const area = document.getElementById('llma-instr-area');
-    const sample = document.getElementById('llma-instr-test-input');
-    const result = document.getElementById('llma-instr-test-result');
-    if (!area || !sample || !result) return;
-    const instructionText = area.value;
-    const sampleInput = (sample.value || '').trim();
-    if (!instructionText) { llmaShowToast('Default instruction is empty', 'info'); return; }
-    if (!sampleInput) { llmaShowToast('Enter a sample message first', 'info'); return; }
-    result.textContent = translate('Running…');
-    try {
-        const res = await llmaRequest('LLMAssistantTestInstruction', {
-            instructionText,
-            sampleInput,
-            model: LLMAState.currentModel || '',
-            assistantName: document.getElementById('llma-asst-name')?.value || ''
-        });
-        if (res?.success) {
-            result.textContent = res.response || translate('(empty response)');
-        } else {
-            result.textContent = `${translate('Error:')} ${res?.error || translate('unknown')}`;
-        }
-    } catch (ex) {
-        result.textContent = `${translate('Error:')} ${ex?.message || String(ex)}`;
-    }
 }
 
 function llmaGetEditingInstructionState(mode) {
@@ -2369,10 +2348,8 @@ function llmaSwitchInstrTab(mode) {
     // Save the currently-edited tab into state before switching.
     llmaSyncCurrentInstructionTabToState();
     llmaActiveInstrTab = mode;
-    document.querySelectorAll('.llma-instr-tab').forEach(t => {
-        t.classList.toggle('active', t.dataset.mode === mode);
-    });
     llmaRenderInstructionTab(mode);
+    llmaInstructions.refreshSource();
 }
 
 // Pulls the editor controls' current values into LLMAState._editingInstructions[currentMode].
@@ -2428,6 +2405,7 @@ function llmaRenderInstructionVariants(mode) {
             llmaSyncCurrentInstructionTabToState();
             llmaGetEditingInstructionState(mode).variants.splice(idx, 1);
             llmaRenderInstructionVariants(mode);
+            llmaInstructions.refreshSource();
         });
         container.appendChild(row);
     });
@@ -2527,6 +2505,10 @@ function llmaSetupKeyboardShortcuts() {
 
         if (e.key === 'Escape') {
             llmaCloseAllPopovers();
+            if (llmaInstructions.isOpen()) {
+                llmaInstructions.close();
+                return;
+            }
             if (llmaRewriteControls.previewOpen()) {
                 llmaRewriteControls.closePreview();
                 return;
@@ -2561,6 +2543,7 @@ function llmaCloseAllPopovers(except) {
         const el = document.getElementById(id);
         if (el && el !== except) el.style.display = 'none';
     }
+    if (except?.id !== 'llma-thinking-popover') llmaThinking.close();
     const enhance = document.getElementById('llma-enhance-popover');
     if (enhance && enhance !== except) llmaRewriteControls.closePopover();
     // The model menu is a class-toggled popover (not display:none), so close it separately.

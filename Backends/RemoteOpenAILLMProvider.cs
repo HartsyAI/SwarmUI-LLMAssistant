@@ -45,6 +45,10 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
         [ManualSettingsOptions(Vals = ["auto", "max_tokens", "max_completion_tokens"], ManualNames = ["Auto (recommended)", "max_tokens (most servers)", "max_completion_tokens (OpenAI o1, o3, GPT-5)"])]
         public string TokenLimitParameter = "auto";
 
+        [ConfigComment("How the chat requests thinking. Leave disabled unless the endpoint accepts chat_template_kwargs.enable_thinking or reasoning_effort (high / none). Auto sends neither.")]
+        [ManualSettingsOptions(Vals = ["disabled", "template", "effort"], ManualNames = ["Disabled", "Chat template (enable_thinking)", "Reasoning effort (high / none)"])]
+        public string ThinkingControl = "disabled";
+
         [ConfigComment("How many seconds to wait for the server when connecting and listing models.\nUse about 5 for a server on your own network.")]
         public int ConnectionAttemptTimeoutSeconds = 30;
 
@@ -296,6 +300,17 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
             body["temperature"] = input.Temperature;
             body["top_p"] = input.TopP;
         }
+        if (input.EnableThinking is bool enabled && !IsAnthropic)
+        {
+            if (Settings.ThinkingControl == "template")
+            {
+                body["chat_template_kwargs"] = new JObject { ["enable_thinking"] = enabled };
+            }
+            else if (Settings.ThinkingControl == "effort")
+            {
+                body["reasoning_effort"] = enabled ? "high" : "none";
+            }
+        }
         if (input.Seed >= 0)
         {
             body["seed"] = input.Seed;
@@ -472,6 +487,15 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
         // delta for an index and `arguments` as incremental string fragments across subsequent deltas for
         // the same index; nothing is complete/parseable until `finish_reason == "tool_calls"` arrives.
         Dictionary<int, (string Id, string Name, StringBuilder Args)> pendingToolCalls = [];
+        bool reasoningOpen = false;
+        async Task CloseReasoning()
+        {
+            if (reasoningOpen)
+            {
+                reasoningOpen = false;
+                await onChunk(new JObject { ["chunk"] = "</think>", ["reasoning"] = true });
+            }
+        }
         while (true)
         {
             if (ct.IsCancellationRequested) { break; }
@@ -498,6 +522,7 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
                 JObject parsed = JObject.Parse(data);
                 if (parsed["error"] is JToken serverError && serverError.Type != JTokenType.Null)
                 {
+                    await CloseReasoning();
                     // An error event ends the reply with the server's message; the text before it is kept.
                     string message = serverError is JObject detail ? detail.Value<string>("message") : serverError.ToString();
                     await onChunk(new JObject() { ["stopReason"] = "error", ["error"] = string.IsNullOrWhiteSpace(message) ? "The server reported an error." : message });
@@ -515,6 +540,16 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
                     JObject firstChoice = choices[0] as JObject;
                     JObject delta = firstChoice?.Value<JObject>("delta");
                     string content = delta?.Value<string>("content");
+                    string reasoning = ReasoningDelta(delta);
+                    if (!string.IsNullOrEmpty(reasoning))
+                    {
+                        await onChunk(new JObject { ["chunk"] = reasoningOpen ? reasoning : "<think>" + reasoning, ["reasoning"] = true });
+                        reasoningOpen = true;
+                    }
+                    if (!string.IsNullOrEmpty(content) || delta?["tool_calls"] is JArray { Count: > 0 } || firstChoice?.Value<string>("finish_reason") is not null)
+                    {
+                        await CloseReasoning();
+                    }
                     if (!string.IsNullOrEmpty(content))
                     {
                         await onChunk(new JObject() { ["chunk"] = content });
@@ -566,10 +601,23 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
                 Logs.Debug($"[RemoteOpenAILLMProvider] Failed to parse SSE chunk: {ex.Message}");
             }
         }
+        await CloseReasoning();
         if (Status == BackendStatus.IDLE)
         {
             Status = BackendStatus.RUNNING;
         }
+    }
+
+    internal static string ReasoningDelta(JObject delta)
+    {
+        foreach (string key in new[] { "reasoning_content", "reasoning" })
+        {
+            if (delta?[key] is JValue { Value: string text } && text.Length > 0)
+            {
+                return text;
+            }
+        }
+        return null;
     }
 
     /// <inheritdoc/>
@@ -613,6 +661,10 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
                 return models;
             }
             models = ParseModelList(JObject.Parse(body), AbstractBackendData?.ID ?? -1, IsAnthropic);
+            foreach (LLMModelInfo model in models)
+            {
+                model.Metadata["thinkingControl"] = IsAnthropic ? "disabled" : Settings.ThinkingControl;
+            }
         }
         catch (OperationCanceledException)
         {

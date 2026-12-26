@@ -13,8 +13,8 @@ public class Qwen4RequestTests
 {
     private static string Qwen4Template() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "chat_templates", "qwen4-35b-a3b.jinja"));
 
-    private static TextRequest Build(LocalSettings settings, double temperature = 1.0, double topP = 0.9, bool? thinking = null)
-        => HartsyLocalLLMProvider.BuildRequestCore(new ExtendedLLMInput { Model = "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf", Temperature = temperature, TopP = topP, EnableThinking = thinking },
+    private static TextRequest Build(LocalSettings settings, double temperature = 1.0, double topP = 0.9, bool? thinking = null, string effort = null)
+        => HartsyLocalLLMProvider.BuildRequestCore(new ExtendedLLMInput { Model = "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf", Temperature = temperature, TopP = topP, EnableThinking = thinking, ThinkingEffort = effort },
             messages: [], tools: null, deviceKey: "cuda:0", settings: settings);
 
     [Fact]
@@ -102,6 +102,15 @@ public class Qwen4RequestTests
         TextRequest on = Build(new LocalSettings { ReasoningEffort = effort }, thinking: true);
         Assert.Equal(expected, on.ReasoningEffort);
         Assert.True(on.EnableThinking);
+    }
+
+    [Fact]
+    public void ChatEffortOverridesBackendOnlyForItsOwnRequest()
+    {
+        LocalSettings settings = new() { ReasoningEffort = "low" };
+        Assert.Equal(EncodeOptions.HighReasoningEffort, Build(settings, thinking: true, effort: "high").ReasoningEffort);
+        Assert.Null(Build(settings, thinking: false, effort: "high").ReasoningEffort);
+        Assert.Equal(EncodeOptions.LowReasoningEffort, Build(settings).ReasoningEffort);
     }
 
     [Fact]

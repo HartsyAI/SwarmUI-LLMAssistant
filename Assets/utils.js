@@ -53,7 +53,7 @@ const LLMAState = {
     // a softer "no backend running" banner that's distinct from a hard load failure.
     noBackendsRunning: false,
     // The composer's Thinking toggle: 'auto' sends no enableThinking (the model's template default: on for Dory and Qwen3),
-    // 'on' and 'off' send true and false. Kept per browser; see llmaNextThinkingMode()/llmaThinkingRequestValue().
+    // 'on' and 'off' send true and false. Kept per browser; see llmaThinkingRequestValue().
     thinkingMode:      'auto',
     // How tool calls are approved in this chat: 'auto' (everything runs), 'ask' (anything that changes something asks first) or 'plan'
     // (read-only). Sent with every request; saved on the chat so it survives a reload. See llmaSetApprovalMode().
@@ -63,12 +63,6 @@ const LLMAState = {
 // -- Thinking toggle --
 const LLMA_THINKING_MODES = Object.freeze(['auto', 'on', 'off']);
 const LLMA_THINKING_STORAGE_KEY = 'llma.thinkingMode';
-
-/** The mode a click on the Thinking toggle moves to: auto → on → off → auto. Anything unknown restarts at auto. */
-function llmaNextThinkingMode(mode) {
-    const i = LLMA_THINKING_MODES.indexOf(mode);
-    return i < 0 ? 'auto' : LLMA_THINKING_MODES[(i + 1) % LLMA_THINKING_MODES.length];
-}
 
 /** The enableThinking value a request carries for a mode: true, false, or undefined (field left out, template default). */
 function llmaThinkingRequestValue(mode) {
@@ -333,9 +327,7 @@ const LLMA_SANITIZE_CONFIG = {
  * @param {{streaming?: boolean}} [options] - streaming: the reply is still arriving, so an unclosed reasoning block is live.
  */
 function llmaRenderMarkdown(text, options) {
-    if (!LLMAState.markdownEnabled || !window.marked || !window.DOMPurify) {
-        return `<p>${llmaEscapeHtml(text).replace(/\n/g, '<br>')}</p>`;
-    }
+    let markdown = LLMAState.markdownEnabled && window.marked && window.DOMPurify;
     let processed = text;
     // Reasoning models (Qwen3, DeepSeek-R1, GLM thinking, …) wrap their chain-of-thought in <think>…</think>.
     // Pull those out into a collapsible block so the visible answer isn't buried in raw reasoning. Handles an
@@ -350,6 +342,10 @@ function llmaRenderMarkdown(text, options) {
         // Only a reply still streaming is thinking; a saved one cut off mid-reasoning is plain reasoning.
         thinkBlocks.push({ text: openThink[1].trim(), live: !!(options && options.streaming) });
         processed = processed.slice(0, openThink.index) + `%%LLMA_THINK_${thinkBlocks.length - 1}%%`;
+    }
+
+    if (!markdown) {
+        return llmaRestoreReasoning(llmaEscapeHtml(processed).replace(/\n/g, '<br>'), thinkBlocks, false);
     }
 
     // Protect LaTeX delimiters from markdown parsing
@@ -406,24 +402,33 @@ function llmaRenderMarkdown(text, options) {
         );
     }
 
+    result = llmaRestoreReasoning(result, thinkBlocks, true);
+
+    // Add copy buttons to code blocks
+    // A code block scrolls sideways when its lines are long, so it takes keyboard focus.
+    result = result.replace(/<pre>/g, `<pre tabindex="0"><button class="llma-copy-code-btn" type="button">${translate('Copy')}</button>`);
+
+    return result;
+}
+
+/** Keep thinking display controls working even when Markdown is disabled. */
+function llmaRestoreReasoning(result, thinkBlocks, markdown) {
     // Restore <think> reasoning blocks as one collapsed line (app-generated shell; inner model text is
     // markdown-rendered then sanitized with the same allowlist, the preview escaped). Injected after the main
     // sanitize pass, so the <details>/<summary> shell survives without widening the allowlist for model output.
     for (let i = 0; i < thinkBlocks.length; i++) {
         let think = thinkBlocks[i];
-        let innerHtml = window.DOMPurify.sanitize(window.marked.parse(think.text || ''), LLMA_SANITIZE_CONFIG);
+        let innerHtml = markdown ? window.DOMPurify.sanitize(window.marked.parse(think.text || ''), LLMA_SANITIZE_CONFIG)
+            : llmaEscapeHtml(think.text).replace(/\n/g, '<br>');
         let label = think.live ? translate('Thinking...') : translate('Reasoning');
         let preview = llmaEscapeHtml(llmaThinkPreview(think.text, think.live));
-        let block = `<details class="llma-think${think.live ? ' llma-think-live' : ''}"><summary class="llma-think-summary">`
+        let expand = think.live ? LLMAState.expandLive : LLMAState.expandDone;
+        let block = `<details${expand ? ' open' : ''} class="llma-think${think.live ? ' llma-think-live' : ''}"><summary class="llma-think-summary">`
             + `<span class="llma-think-label">${label}</span><span class="llma-think-preview">${preview}</span></summary>`
             + `<div class="llma-think-body">${innerHtml}</div></details>`;
         // A replacer function, so $& or $1 in the reasoning is inserted as written rather than expanded as a pattern.
         result = result.replace(new RegExp(`(<p>)?%%LLMA_THINK_${i}%%(</p>)?`), () => block);
     }
-
-    // Add copy buttons to code blocks
-    // A code block scrolls sideways when its lines are long, so it takes keyboard focus.
-    result = result.replace(/<pre>/g, `<pre tabindex="0"><button class="llma-copy-code-btn" type="button">${translate('Copy')}</button>`);
 
     return result;
 }
@@ -456,13 +461,14 @@ function llmaSetRenderedHtml(el, html) {
     let wasOpen = [];
     let before = el.querySelectorAll('.llma-think');
     for (let i = 0; i < before.length; i++) {
-        wasOpen.push(before[i].open);
+        wasOpen.push({ open: before[i].open, live: before[i].classList.contains('llma-think-live') });
     }
     el.innerHTML = html;
     let after = el.querySelectorAll('.llma-think');
     for (let i = 0; i < after.length && i < wasOpen.length; i++) {
-        if (wasOpen[i]) {
-            after[i].open = true;
+        // Preserve manual choices across redraws. An automatically expanded live block follows the finished preference.
+        if (!wasOpen[i].live || after[i].classList.contains('llma-think-live') || (!LLMAState.expandLive && wasOpen[i].open)) {
+            after[i].open = wasOpen[i].open;
         }
     }
     // Text drawn into a reply may repeat an image its card already shows.

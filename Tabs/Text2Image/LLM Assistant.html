@@ -218,12 +218,36 @@
                                 <button class="llma-tools-toggle-btn" id="llma-tools-toggle-btn" type="button" title="Tool calling is ON for this chat — click to turn off" aria-label="Toggle tool calling for this chat" aria-pressed="true">
                                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M9.5 2.5a3 3 0 00-3.9 3.9L2 10l1.5 1.5L4.5 10l1.1 1.1L4.5 12.2 6 13.7l1.1-1.1 1.1 1.1L10 11.9l1.6 1.6L13.2 12l-1.6-1.6 1.1-1.1a3 3 0 003.9-3.9l-2.1 2.1-1.4-1.4L15.2 4a3 3 0 00-3.9-.9L9.5 2.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><line class="llma-tools-toggle-slash" x1="2.5" y1="13.5" x2="13.5" y2="2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                                 </button>
-                                <!-- Thinking toggle: Auto (template default) → On → Off; chat-composer.js keeps its label and title current. -->
-                                <button class="llma-thinking-toggle-btn" id="llma-thinking-toggle-btn" type="button" title="Thinking is Auto: the model's own default applies. Click for ON." aria-pressed="mixed">
-                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.75a4.25 4.25 0 00-2.5 7.7V11h5V9.45A4.25 4.25 0 008 1.75z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 13h4M6.75 14.75h2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-                                    <span class="llma-thinking-toggle-name translate">Thinking</span>
-                                    <span class="llma-thinking-toggle-label">Auto</span>
-                                </button>
+                                <button type="button" class="llma-thinking-toggle-btn translate" id="llma-instructions-btn" aria-haspopup="dialog">Instructions</button>
+                                <div class="llma-popover-anchor llma-enhance-anchor">
+                                    <button class="llma-thinking-toggle-btn" id="llma-thinking-toggle-btn" type="button" aria-expanded="false" aria-controls="llma-thinking-popover">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.75a4.25 4.25 0 00-2.5 7.7V11h5V9.45A4.25 4.25 0 008 1.75z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 13h4M6.75 14.75h2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                                        <span class="translate">Thinking</span>
+                                        <span class="llma-thinking-toggle-label">Auto</span>
+                                    </button>
+                                    <div class="llma-enhance-popover llma-thinking-options" id="llma-thinking-popover" style="display:none;">
+                                        <label class="fw-semibold translate" for="llma-thinking-mode">Request thinking</label>
+                                        <select id="llma-thinking-mode" class="auto-dropdown w-100">
+                                            <option value="auto" class="translate">Auto (backend default)</option>
+                                            <option value="on" class="translate">On</option>
+                                            <option value="off" class="translate">Off</option>
+                                        </select>
+                                        <label id="llma-effort-row"><span class="translate">Local reasoning effort</span>
+                                            <select id="llma-thinking-effort" class="auto-dropdown w-100">
+                                                <option value="" class="translate">Backend default</option>
+                                                <option value="low" class="translate">Low</option>
+                                                <option value="high" class="translate">High</option>
+                                                <option value="max" class="translate">Max</option>
+                                            </select>
+                                        </label>
+                                        <div id="llma-thinking-support" role="status"></div>
+                                        <hr>
+                                        <div class="fw-semibold translate">Display in this browser</div>
+                                        <label><input type="checkbox" id="llma-show-reasoning"> <span class="translate">Show reasoning in replies</span></label>
+                                        <label><input type="checkbox" id="llma-expand-live"> <span class="translate">Expand while generating</span></label>
+                                        <label><input type="checkbox" id="llma-expand-done"> <span class="translate">Expand finished reasoning</span></label>
+                                    </div>
+                                </div>
                                 <!-- Automatic image-prompt rewriting for this chat, and a preview of it (rewrite-controls.js). -->
                                 <div class="llma-popover-anchor llma-enhance-anchor">
                                     <button class="llma-thinking-toggle-btn" id="llma-enhance-btn" type="button" aria-haspopup="true" aria-expanded="false">
@@ -377,6 +401,26 @@
         </div>
     </div>
 
+    <div class="llma-overlay" id="llma-instructions-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="llma-inspect-title">
+        <div class="llma-modal llma-instructions-modal">
+            <div class="llma-modal-header">
+                <h3 class="translate" id="llma-inspect-title">System instructions</h3>
+                <button type="button" class="llma-modal-close" id="llma-inspect-close" aria-label="Close instructions">&times;</button>
+            </div>
+            <div class="llma-instructions-body">
+                <div class="d-flex flex-wrap gap-2">
+                    <select class="auto-dropdown" id="llma-inspect-view" aria-label="Request to inspect"></select>
+                    <button type="button" class="basic-button translate" id="llma-inspect-edit">Edit assistant</button>
+                    <button type="button" class="basic-button translate" id="llma-inspect-copy">Copy full prompt</button>
+                </div>
+                <div id="llma-inspect-source" role="status"></div>
+                <div id="llma-inspect-sections"></div>
+                <pre class="llma-instructions-text" id="llma-inspect-text" tabindex="0"></pre>
+                <div class="small translate">This is the system message assembled by LLM Assistant. History, tool definitions and any provider instructions are separate. It may include personal notes or project details.</div>
+            </div>
+        </div>
+    </div>
+
     <!-- ── Settings Modal ────────────────────────────────────── -->
     <div class="llma-overlay llma-settings-overlay" id="llma-settings-overlay" style="display:none;" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="llma-modal llma-settings-modal">
@@ -432,14 +476,6 @@
                             <h4 id="llma-editor-title">New Assistant</h4>
                             <button class="llma-icon-btn translate" id="llma-editor-close" title="Close editor" aria-label="Close editor">&times;</button>
                         </div>
-                        <div class="llma-editor-avatar-row">
-                            <div class="llma-avatar-preview" id="llma-avatar-preview">?</div>
-                            <div class="llma-avatar-controls">
-                                <button class="basic-button translate" id="llma-avatar-upload-btn">Upload</button>
-                                <input type="file" id="llma-avatar-file" accept="image/*" style="display:none;">
-                                <input type="color" id="llma-asst-color" class="translate" title="Assistant color" aria-label="Assistant color" value="#7c8aff">
-                            </div>
-                        </div>
                         <div class="llma-editor-grid">
                             <div class="llma-editor-field">
                                 <label for="llma-asst-name" class="translate">Name</label>
@@ -463,7 +499,7 @@
                                 <div class="small text-muted translate">The description is shown in assistant lists; it is not automatically included in chat instructions. For a character's personality and behavior, use Instructions → Chat below; you can include brief example dialogue.</div>
                             </div>
                             <div class="llma-editor-field llma-editor-field-full">
-                                <label for="llma-asst-extends" class="translate" title="Inherit instructions, parameters, and tools from another assistant. Child assistants can override or add per-model variants without re-typing the parent's defaults.">Extends</label>
+                                <label for="llma-asst-extends" class="translate" title="Inherit instructions, parameters, and tools from another assistant. Child assistants can override or add per-model variants without re-typing the parent's defaults.">Inherit from</label>
                                 <select id="llma-asst-extends">
                                     <option value="" class="translate">(no parent — standalone)</option>
                                 </select>
@@ -471,38 +507,56 @@
                         </div>
                         <div class="llma-instr-section">
                             <h5 class="translate">Instructions</h5>
-                            <div class="llma-instr-tabs nav nav-pills" id="llma-instr-tabs">
-                                <button class="nav-link llma-instr-tab active translate" data-mode="chat">Chat</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="vision">Vision</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="caption">Caption</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="prompt">Prompt</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="randomprompt">Random</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="instructiongen">Instruct</button>
-                                <button class="nav-link llma-instr-tab translate" data-mode="companion" title="Short, glanceable replies for the floating Companion overlay">Companion</button>
-                            </div>
+                            <label for="llma-instr-mode" class="translate">Task</label>
+                            <select class="auto-dropdown mb-2" id="llma-instr-mode">
+                                <option value="chat" class="translate">Chat (including attachments)</option>
+                                <option value="vision" class="translate">Vision analysis</option>
+                                <option value="caption" class="translate">Image caption</option>
+                                <option value="prompt" class="translate">Image prompt</option>
+                                <option value="video-prompt" class="translate">Video prompt</option>
+                                <option value="randomprompt" class="translate">Random prompt</option>
+                                <option value="instructiongen" class="translate">Generate instructions</option>
+                                <option value="companion" class="translate">Companion</option>
+                            </select>
+                            <div id="llma-instr-source" role="status" class="mb-2"></div>
                             <div class="llma-instr-default-wrap">
-                                <label class="llma-instr-sublabel translate" for="llma-instr-area">Default <small class="translate">(used when no variant matches)</small></label>
-                                <textarea class="llma-instr-area translate" id="llma-instr-area" rows="4" placeholder="System prompt for this mode..."></textarea>
+                                <label class="llma-instr-sublabel translate" for="llma-instr-area">Default system instructions</label>
+                                <textarea class="llma-instr-area translate" id="llma-instr-area" rows="7" placeholder="System prompt for this mode..."></textarea>
                                 <div class="llma-instr-test-wrap">
-                                    <button type="button" class="basic-button llma-instr-test-btn translate" id="llma-instr-test-btn">Test</button>
+                                    <button type="button" class="basic-button llma-instr-test-btn translate" id="llma-instr-test-btn">Test with current model</button>
+                                    <button type="button" class="basic-button translate" id="llma-instr-preview">Preview effective prompt</button>
+                                    <pre class="llma-instructions-text" id="llma-draft-prompt" hidden tabindex="0"></pre>
                                     <div class="llma-instr-test-panel" id="llma-instr-test-panel" style="display:none;">
-                                        <div class="small text-muted translate">Tests the default text with one message and global generation settings. A chat may also use a matching model variant, prompt style, tools, memory and conversation history.</div>
+                                        <div class="small text-muted translate">Uses the draft, matching variants, memory and tool definitions. Includes current chat history for its assistant. Sends one sample to the selected model without saving or running tools.</div>
                                         <input type="text" class="llma-instr-test-input translate" id="llma-instr-test-input" placeholder="Sample user message..." autocomplete="off">
                                         <button type="button" class="basic-button llma-instr-test-run translate" id="llma-instr-test-run">Run</button>
                                         <pre class="llma-instr-test-result" id="llma-instr-test-result"></pre>
                                     </div>
                                 </div>
                             </div>
-                            <div class="llma-instr-variants-wrap">
+                            <details class="llma-instr-variants-wrap">
+                                <summary class="translate">Model overrides</summary>
                                 <div class="llma-instr-variants-header">
                                     <span class="translate">Per-model variants</span>
                                     <button type="button" class="basic-button llma-add-variant-btn translate" id="llma-add-variant">+ Add variant</button>
                                 </div>
                                 <div class="llma-instr-variants" id="llma-instr-variants"></div>
                                 <div class="llma-instr-variants-help translate">Variants override the default for matching models. Specificity order: Exact &gt; Family &gt; Provider &gt; Tag &gt; Glob.</div>
-                            </div>
+                            </details>
                         </div>
-                        <div class="llma-params-section">
+                        <details>
+                            <summary class="translate">Avatar and color</summary>
+                            <div class="llma-editor-avatar-row">
+                                <div class="llma-avatar-preview" id="llma-avatar-preview">?</div>
+                                <div class="llma-avatar-controls">
+                                    <button class="basic-button translate" id="llma-avatar-upload-btn">Upload</button>
+                                    <input type="file" id="llma-avatar-file" accept="image/*" style="display:none;">
+                                    <input type="color" id="llma-asst-color" class="translate" title="Assistant color" aria-label="Assistant color" value="#7c8aff">
+                                </div>
+                            </div>
+                        </details>
+                        <details class="llma-params-section">
+                            <summary class="translate">Generation parameters</summary>
                             <h5 class="translate">Parameter Defaults <small class="translate">(leave blank for global)</small></h5>
                             <div class="llma-editor-grid">
                                 <div class="llma-editor-field">
@@ -518,7 +572,7 @@
                                     <input type="number" id="llma-asst-top-p" min="0" max="1" step="0.05" placeholder="Global" class="translate">
                                 </div>
                             </div>
-                        </div>
+                        </details>
                         <div class="llma-assist-prompt-style-section">
                             <label class="llma-tools-master-toggle translate" title="When on (the default), a short note written for the chat model that answers, if you have written one under Settings, Prompt styles, is added after this assistant's instructions. A more specific instruction variant of this assistant for that model is used on its own.">
                                 <input type="checkbox" id="llma-asst-prompt-addendum" checked>
@@ -548,19 +602,20 @@
                             </label>
                             <button type="button" id="llma-asst-roleplay-inherit" class="btn btn-sm btn-secondary translate" title="Use the selected parent assistant's setting, or off when there is no parent." hidden>Use inherited</button>
                         </div>
-                        <div class="llma-assist-tools-section">
+                        <details class="llma-assist-tools-section">
+                            <summary class="translate">Tools and configuration</summary>
                             <h5 class="translate">Enabled Tools</h5>
                             <label class="llma-tools-master-toggle translate" title="Master switch for this assistant. Off means no tool descriptions are added to the system prompt at all — small local models reliably get confused by them regardless of which individual tools are checked below.">
                                 <input type="checkbox" id="llma-asst-tools-enabled" checked>
                                 <span class="translate">Enable tool calling for this assistant</span>
                             </label>
                             <div id="llma-assist-tools"></div>
-                        </div>
-                        <div class="llma-assist-tool-config-section">
-                            <h5 class="translate">Tool Config <span class="llma-config-hint translate">(this assistant only — overrides your account defaults)</span></h5>
-                            <div id="llma-asst-tool-config"></div>
-                        </div>
-                        <div class="llma-editor-actions">
+                            <div class="llma-assist-tool-config-section">
+                                <h5 class="translate">Tool Config <span class="llma-config-hint translate">(this assistant only — overrides your account defaults)</span></h5>
+                                <div id="llma-asst-tool-config"></div>
+                            </div>
+                        </details>
+                        <div class="llma-editor-actions llma-assistant-save-row">
                             <label class="llma-scope-toggle translate" id="llma-asst-scope-toggle" style="display:none;" title="Save this assistant to the shared layer so every user on this instance can see it. Requires the llm_shared_write permission.">
                                 <input type="checkbox" id="llma-asst-scope-shared">
                                 <span class="translate">Shared (visible to all users)</span>

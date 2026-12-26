@@ -85,12 +85,14 @@ public class ResolvedAssistant
     /// no candidate matches and no default exists.</summary>
     public string ResolveInstruction(string instructionId, LLMModelInfo model)
     {
-        if (!Instructions.TryGetValue(instructionId, out List<InstructionVariant> variants) || variants.Count == 0)
-        {
-            return "";
-        }
-        IEnumerable<(LLMModelMatcher, string)> candidates = variants.Select(v => (v.Matcher, v.Text));
-        return LLMModelMatcher.PickBest(candidates, model, defaultValue: "");
+        return Winner(instructionId, model)?.Text ?? "";
+    }
+
+    /// <summary>The winning instruction and its origin, before placeholder expansion.</summary>
+    public InstructionVariant Winner(string instructionId, LLMModelInfo model)
+    {
+        return Instructions.TryGetValue(instructionId, out List<InstructionVariant> variants)
+            ? LLMModelMatcher.PickBest(variants.Select(v => (v.Matcher, v)), model) : null;
     }
 }
 
@@ -99,6 +101,7 @@ public class InstructionVariant
 {
     public LLMModelMatcher Matcher = new() { Kind = ModelMatchKind.Default };
     public string Text = "";
+    public string SourceId;
 }
 
 /// <summary>Walks an assistant's <c>extends</c> chain (id of another assistant in the same
@@ -142,6 +145,11 @@ public static class AssistantResolver
     {
         settings ??= SettingsService.GetMergedSettings(user);
         assistantId ??= AssistantService.GetActiveAssistantId(settings, user);
+        // Draft assistant settings are request-local and must never read or populate the saved assistant cache.
+        if (settings.Annotation<InstructionPreview>() is not null)
+        {
+            return BuildFromChain(assistantId, settings, user);
+        }
         string cacheKey = $"{user?.UserID ?? "<anon>"}///{assistantId}";
         if (Cache.TryGetValue(cacheKey, out CacheEntry entry) && entry.Expires > DateTime.UtcNow)
         {
@@ -288,14 +296,14 @@ public static class AssistantResolver
         {
             foreach (KeyValuePair<string, JToken> kv in layerInstructions)
             {
-                MergeInstruction(target, kv.Key, kv.Value);
+                MergeInstruction(target, kv.Key, kv.Value, layer.Value<string>("id"));
             }
         }
     }
 
     /// <summary>Merges a single instruction node from a layer into the resolved set.
     /// Accepts either the new shape (<c>{ default, variants }</c>) or a plain string (legacy/short form).</summary>
-    private static void MergeInstruction(ResolvedAssistant target, string instructionId, JToken node)
+    private static void MergeInstruction(ResolvedAssistant target, string instructionId, JToken node, string sourceId)
     {
         if (node is null || node.Type == JTokenType.Null)
         {
@@ -326,11 +334,12 @@ public static class AssistantResolver
             InstructionVariant defaultVariant = existing.FirstOrDefault(v => v.Matcher.Kind == ModelMatchKind.Default);
             if (defaultVariant is null)
             {
-                existing.Insert(0, new InstructionVariant { Text = defaultText });
+                existing.Insert(0, new InstructionVariant { Text = defaultText, SourceId = sourceId });
             }
             else
             {
                 defaultVariant.Text = defaultText;
+                defaultVariant.SourceId = sourceId;
             }
         }
         // Variants: union; child overrides parent on (kind, pattern) equality.
@@ -351,11 +360,12 @@ public static class AssistantResolver
                 string.Equals(v.Matcher.Pattern, matcher.Pattern, StringComparison.OrdinalIgnoreCase));
             if (existingMatch is null)
             {
-                existing.Add(new InstructionVariant { Matcher = matcher, Text = text });
+                existing.Add(new InstructionVariant { Matcher = matcher, Text = text, SourceId = sourceId });
             }
             else
             {
                 existingMatch.Text = text;
+                existingMatch.SourceId = sourceId;
             }
         }
     }

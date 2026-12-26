@@ -249,12 +249,6 @@ input[type="color"]#llma-asst-color {
     opacity: 0.4;
     margin: 0 0 8px;
 }
-.llma-instr-tabs {
-    display: flex;
-    gap: 2px;
-    margin-bottom: 8px;
-    flex-wrap: wrap;
-}
 .llma-instr-area {
     width: 100%;
     padding: 9px 10px;
@@ -540,3 +534,16 @@ input[type="color"]#llma-asst-color {
 /* Bootstrap's list-group and text-muted colours do not follow every SwarmUI theme; the theme's own text colours do. */
 #llma-settings-memory .list-group-item { color: var(--text); }
 #llma-settings-memory .text-muted { color: var(--text-soft) !important; }
+
+/* Keep Save and its scope together while editing a long system message. */
+.llma-asst-editor .llma-assistant-save-row {
+    position: sticky;
+    bottom: -16px;
+    background: var(--background-gray);
+    padding: 10px 0;
+    flex-wrap: wrap;
+    z-index: 1;
+}
+.llma-instr-test-wrap .llma-instructions-text { text-align: left; }
+.llma-instr-section select { max-width: 100%; }
+.llma-asst-editor .llma-editor-field { min-width: 0; }

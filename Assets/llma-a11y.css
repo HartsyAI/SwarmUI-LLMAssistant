@@ -173,7 +173,7 @@
     .llma-sidebar:not(.sidebar-open) { visibility: hidden; }
     /* Wider, so a chat's title is still readable beside its three full-size buttons. */
     .llma-sidebar { width: min(300px, 88%); }
-    /* The composer's buttons grew: the Thinking button keeps its icon and state, and its name stays for screen readers. */
+    /* Keep the Enhance label for screen readers. Thinking stays spelled out. */
     .llma-container .llma-thinking-toggle-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 

@@ -100,4 +100,8 @@ public abstract class ToolHandler
     /// <param name="assistantId">The assistant about to run this tool, if known. Tools that
     /// read per-assistant config should use this so per-character defaults take precedence.</param>
     public virtual JObject EnrichForUser(JObject toolDef, Session session, string assistantId = null) => toolDef;
+
+    /// <summary>Enrich with the turn's settings, including any unsaved assistant. Existing handlers can keep using EnrichForUser.</summary>
+    public virtual JObject EnrichForTurn(JObject toolDef, Session session, string assistantId, JObject settings)
+        => EnrichForUser(toolDef, session, assistantId);
 }

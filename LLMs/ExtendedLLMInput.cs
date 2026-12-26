@@ -75,6 +75,9 @@ public class ExtendedLLMInput
     /// honors it; ignored by a provider/template without a thinking slot.</summary>
     public bool? EnableThinking;
 
+    /// <summary>Optional per-request local reasoning effort, with an absent value inheriting backend settings.</summary>
+    public string ThinkingEffort;
+
     /// <summary>Recurrent-block passes for a looped (latent-recurrent) model such as NVIDIA Nemotron Dory (1 fastest, 4 most
     /// accurate, from the same weights), mirroring <see cref="HartsyInference.Engine.Requests.TextRequest.Loops"/>: null
     /// leaves the checkpoint's default (or the local backend's <c>RecurrentLoops</c> setting) in force. Only

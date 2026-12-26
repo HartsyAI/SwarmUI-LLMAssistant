@@ -81,6 +81,7 @@ public class LLMAssistantExtension : Extension
         ScriptFiles.Add("Assets/chat/chat-documents.js");
         ScriptFiles.Add("Assets/chat/chat-attachments.js");
         ScriptFiles.Add("Assets/chat/chat-snapshot.js");
+        ScriptFiles.Add("Assets/chat/chat-instructions.js");
         ScriptFiles.Add("Assets/chat/chat-composer.js");
         ScriptFiles.Add("Assets/chat/chat-pipeline.js");
         ScriptFiles.Add("Assets/model-pages.js");

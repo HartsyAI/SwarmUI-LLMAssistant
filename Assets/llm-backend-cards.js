@@ -51,7 +51,7 @@ class LLMBackendCards {
             'llmassistant-openai': {
                 sections: [
                     { key: 'basics', title: 'Basics', guide: 'remote-openai-compatible-settings', fields: ['Address', 'AuthorizationHeader', 'DefaultModel'] },
-                    { key: 'advanced', title: 'Advanced', guide: 'remote-openai-compatible-settings', fields: ['AllowIdle', 'ConnectionAttemptTimeoutSeconds', 'OtherHeaders', 'TokenLimitParameter'] }
+                    { key: 'advanced', title: 'Advanced', guide: 'remote-openai-compatible-settings', fields: ['AllowIdle', 'ConnectionAttemptTimeoutSeconds', 'OtherHeaders', 'TokenLimitParameter', 'ThinkingControl'] }
                 ],
                 fields: {
                     Address: { label: 'Address', default: '' },
@@ -60,6 +60,7 @@ class LLMBackendCards {
                     AllowIdle: { label: 'Allow Idle', default: 'false' },
                     ConnectionAttemptTimeoutSeconds: { label: 'Connect Timeout (seconds)', default: '30', min: 1, max: 600, step: 1 },
                     OtherHeaders: { label: 'Other Headers', default: '' },
+                    ThinkingControl: { label: 'Thinking Control', default: 'disabled' },
                     TokenLimitParameter: { label: 'Token Limit Field', default: 'auto' }
                 }
             }

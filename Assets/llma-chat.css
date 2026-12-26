@@ -1260,3 +1260,35 @@ mark.llma-find-mark.active {
 .llma-snapshot footer { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .llma-snapshot footer button:last-child { margin-left: auto; }
 .llma-snapshot [hidden] { display: none !important; }
+
+.llma-thinking-options {
+    max-height: min(55vh, 410px);
+    overflow: auto;
+}
+.llma-thinking-options label { display: block; margin: 6px 0; }
+.llma-thinking-options hr { margin: 10px 0; }
+.llma-thinking-options select { margin-bottom: 6px; }
+.llma-container.llma-hide-reasoning .llma-think { display: none; }
+.llma-container .llma-instructions-modal { width: min(760px, 94vw); max-height: 90dvh; }
+.llma-instructions-body { overflow: auto; padding: 16px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.llma-instructions-body select { max-width: 100%; }
+.llma-instructions-text {
+    background: var(--background);
+    color: var(--text);
+    border: 1px solid var(--light-border);
+    border-radius: 8px;
+    padding: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.55;
+    max-height: 46dvh;
+    overflow: auto;
+    margin: 0;
+}
+.llma-instructions-text:empty { display: none; }
+.llma-instructions-body, .llma-instr-section { overflow-wrap: anywhere; }
+.llma-asst-editor details > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.llma-asst-editor .llma-instr-test-wrap { display: flex; gap: 6px; flex-wrap: wrap; }
+.llma-instr-test-wrap > :is(pre, div) { width: 100%; }
+.llma-instr-section .llma-winner { border-inline-start: 3px solid var(--emphasis); padding-inline-start: 8px; }
