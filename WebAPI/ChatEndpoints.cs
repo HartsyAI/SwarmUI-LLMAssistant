@@ -476,7 +476,15 @@ public static class ChatEndpoints
     /// run is never sent), a round-limit <c>{notice:"..."}</c> when the tool loop stopped with a call still unrun, then one final
     /// <c>{done:true, full_text, toolCalls:[{name,arguments}], stopReason?}</c>, or <c>{error:"..."}</c> at any point, which ends the stream
     /// without a <c>done</c> frame.</para></summary>
-    public static async Task<JObject> LLMAssistantVoiceTurnWS(WebSocket socket, Session session, JObject rawInput)
+    public static Task<JObject> LLMAssistantVoiceTurnWS(WebSocket socket, Session session, JObject rawInput)
+        => RunVoiceTurnAsync(socket, session, rawInput, ask: false);
+
+    /// <summary>Interactive browser voice turn. Ask before non-read tools through the existing approval endpoint.
+    /// A dedicated route prevents an older extension from silently ignoring an approval flag.</summary>
+    public static Task<JObject> LLMAssistantVoiceTurnAskWS(WebSocket socket, Session session, JObject rawInput)
+        => RunVoiceTurnAsync(socket, session, rawInput, ask: true);
+
+    private static async Task<JObject> RunVoiceTurnAsync(WebSocket socket, Session session, JObject rawInput, bool ask)
     {
         async Task SendAsync(JObject payload)
         {
@@ -552,8 +560,15 @@ public static class ChatEndpoints
             AttachTools(input, enabledTools, session, assistantId, forceToolId: null);
             JArray deviceCalls = [];
             await ToolTurnRunner.RunAsync(input,
-                new ToolTurnContext { Session = session, AssistantId = assistantId, MaxRounds = ToolLoop.DefaultMaxRounds },
-                new VoiceWsSink(SendAsync, () => socket.State == WebSocketState.Open, deviceCalls), turnCancel.Token);
+                new ToolTurnContext
+                {
+                    Session = session,
+                    AssistantId = assistantId,
+                    MaxRounds = ToolLoop.DefaultMaxRounds,
+                    ApprovalMode = ask ? ApprovalModes.Ask : ApprovalModes.Auto,
+                },
+                new VoiceWsSink(SendAsync, () => socket.State == WebSocketState.Open, deviceCalls) { CanApprove = ask },
+                turnCancel.Token);
             return null;
         }
         catch (OperationCanceledException) when (turnCancel.IsCancellationRequested)

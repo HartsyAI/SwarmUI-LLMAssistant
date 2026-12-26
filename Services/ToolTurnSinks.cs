@@ -145,6 +145,16 @@ public sealed class ChatWsSink(Func<JObject, Task> send, Func<bool> isOpen, bool
 /// itself, so a call the turn never ran (the round limit, an error or a stop) is never sent. Nothing is sent once the socket is gone.</remarks>
 public sealed class VoiceWsSink(Func<JObject, Task> send, Func<bool> isOpen, JArray deviceCalls) : IToolTurnSink
 {
+    /// <summary>Only the interactive route has a browser waiting to answer.</summary>
+    public bool CanApprove { get; init; }
+
+    internal TimeSpan ApprovalTimeout { get; init; } = TimeSpan.FromSeconds(90);
+
+    /// <inheritdoc/>
+    public Task ToolApproval(JObject request) => CanApprove
+        ? Send(new JObject { ["tool_approval"] = request, ["expiresInMs"] = (int)ApprovalTimeout.TotalMilliseconds })
+        : Task.CompletedTask;
+
     /// <summary>Calls the model made that have no result yet, by id.</summary>
     private readonly Dictionary<string, JObject> _pendingCalls = new(StringComparer.Ordinal);
 
