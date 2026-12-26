@@ -32,11 +32,48 @@ public static class ScheduleEndpoints
             schedule["triggerText"] = TaskRules.Describe(schedule, now);
             schedule["scopeHasWorktrees"] = schedule[ScheduleWorkspaceScope.Worktrees] is JObject { Count: > 0 };
             schedule["scopeSharedWorktrees"] = schedule["scopeHasWorktrees"].Value<bool>();
+            string workspaceId = ScheduleWorkspaceScope.ForTask(user, schedule);
+            JObject ownedRecord = (schedule[ScheduleWorkspaceScope.Worktrees] as JObject)?[workspaceId ?? ""] as JObject;
+            bool owned = schedule.Value<string>(TaskWorktreeEndpoints.OwnedField) is { Length: > 0 } ownedId
+                && ownedRecord?.Value<string>("id") == ownedId;
+            schedule["canCreateTaskWorktree"] = !owned && schedule["task"] is JObject && !string.IsNullOrEmpty(workspaceId)
+                && !string.IsNullOrEmpty(schedule.Value<string>(ScheduleWorkspaceScope.Project))
+                && user.HasPermission(LLMAssistantAPI.PermCodeMode) && user.HasPermission(LLMAssistantAPI.PermToolShellExec);
             try
             {
                 if (!string.IsNullOrEmpty(ScheduleWorkspaceScope.ForTask(user, schedule)))
                 {
                     using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+                    if (scopeLease is not null && owned && ScheduleWorkspaceScope.Error(user, schedule) is null
+                        && ScheduleWorkspaceScope.Resolve(user, schedule) is Workspace taskTree)
+                        schedule["taskWorktree"] = new JObject { ["branch"] = ownedRecord["branch"]?.DeepClone(), ["path"] = taskTree.Root };
+                    // Pending users may choose shared access without Shell Exec permission.
+                    // Only expose a complete set of paths for a currently confirmed scope.
+                    if (scopeLease is not null && schedule[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null }
+                        && ScheduleWorkspaceScope.Error(user, schedule) is null)
+                    {
+                        JObject descriptor = ScheduleWorkspaceScope.Descriptor(user, schedule);
+                        List<string> folders = [];
+                        bool available = true;
+                        if (descriptor.Value<string>("projectId") is { Length: > 0 } projectId)
+                        {
+                            (JObject project, string projectError) = ProjectStore.Get(user, projectId);
+                            if (projectError is not null || project?["members"] is not JArray members) available = false;
+                            else foreach (JObject member in members.OfType<JObject>())
+                            {
+                                (Workspace folder, _) = ProjectWorktrees.ResolveMember(user, descriptor, member.Value<string>("workspaceId"));
+                                if (folder is null) { available = false; break; }
+                                folders.Add(folder.Root);
+                            }
+                        }
+                        else if (ScheduleWorkspaceScope.Resolve(user, schedule) is Workspace folder) folders.Add(folder.Root);
+                        else available = false;
+                        if (available && folders.Count > 0)
+                        {
+                            schedule["pendingScopeFolders"] = new JArray(folders);
+                            schedule["pendingScopeToken"] = schedule[ScheduleWorkspaceScope.Token]?.DeepClone();
+                        }
+                    }
                     if (scopeLease is not null && ScheduleWorkspaceScope.Error(user, schedule) is string scopeError)
                     {
                         schedule["scopeReviewError"] = scopeError;
@@ -71,7 +108,11 @@ public static class ScheduleEndpoints
             {
                 schedule["lastStatus"] = lastRow[SessionFields.Status];
                 if (lastRow.Value<bool>("workspaceWait") && TaskRuntime.IsLive(user, schedule.Value<string>("id")))
+                {
                     schedule["workspaceWait"] = true;
+                    schedule["workspaceWaitSince"] = lastRow["workspaceWaitSince"]?.DeepClone();
+                    schedule["workspaceBlocker"] = lastRow["workspaceBlocker"]?.DeepClone();
+                }
             }
         }
         JObject settings = SettingsService.GetMergedSettings(user);
@@ -99,7 +140,28 @@ public static class ScheduleEndpoints
         JArray threads = [];
         if (user.HasPermission(LLMAssistantAPI.PermThreads))
         {
-            threads = new JArray(index.Where(Linkable).Select(t => new JObject { ["id"] = t["id"], ["title"] = t["title"] }));
+            Dictionary<string, JObject> projects = new(StringComparer.Ordinal);
+            foreach (JObject thread in index.Where(Linkable))
+            {
+                JObject choice = new() { ["id"] = thread["id"]?.DeepClone(), ["title"] = thread["title"]?.DeepClone(),
+                    ["workspace"] = thread["workspace"]?.DeepClone(), ["projectId"] = thread["projectId"]?.DeepClone() };
+                if (thread.Value<string>("projectId") is { Length: > 0 } projectId)
+                {
+                    if (!projects.TryGetValue(projectId, out JObject project))
+                    {
+                        (project, _) = ProjectStore.Get(user, projectId);
+                        projects[projectId] = project;
+                    }
+                    if (project?.Value<long?>("revision") == thread.Value<long?>("projectRevision") && project?["members"] is JArray members)
+                    {
+                        choice["projectMemberCount"] = members.Count;
+                        choice["canIsolateRepository"] = user.HasPermission(LLMAssistantAPI.PermCodeMode)
+                            && user.HasPermission(LLMAssistantAPI.PermToolShellExec)
+                            && members.Count == 1 && members[0]?.Value<string>("workspaceId") == thread.Value<string>("workspace");
+                    }
+                }
+                threads.Add(choice);
+            }
         }
         return new JObject
         {
@@ -206,6 +268,39 @@ public static class ScheduleEndpoints
             return ScheduleService.WithoutOccurrence(user, id, () => Unlink(user, schedule, chat.ToString()),
                 Fail("This task is starting or running. Wait for it to finish before unlinking."));
         }
+        if (request["cancelPendingIsolation"] is JValue { Type: JTokenType.Boolean, Value: true })
+        {
+            if (schedule?[ScheduleWorkspaceScope.PendingWorktree] is null) return Fail("This task is not waiting for worktree setup.");
+            return ScheduleService.WithoutOccurrence(user, id, () =>
+            {
+                JObject updated = (JObject)schedule.DeepClone();
+                updated.Remove(ScheduleWorkspaceScope.PendingWorktree);
+                updated.Remove(ScheduleWorkspaceScope.Token);
+                updated[ScheduleWorkspaceScope.ReviewRequired] = true;
+                updated["enabled"] = false;
+                updated.Remove("nextRunAt");
+                return ScheduleStore.TryUpdate(user, updated, schedule) ? new JObject { ["success"] = true, ["schedule"] = updated }
+                    : Fail("The task changed. Refresh and try again.");
+            }, Fail("This task is starting or running. Stop it or wait for it to finish first."));
+        }
+        if (request["confirmSharedWorkspace"] is JValue { Type: JTokenType.String } sharedScope)
+        {
+            if (schedule?[ScheduleWorkspaceScope.PendingWorktree] is null) return Fail("This task is not waiting for a worktree choice.");
+            return ScheduleService.WithoutOccurrence(user, id, () =>
+            {
+                using IDisposable lease = WorkspaceOperationCoordinator.TryBeginRootRead();
+                if (lease is null) return Fail(WorkspaceOperationCoordinator.ChangeInProgress);
+                if (string.IsNullOrEmpty(sharedScope.ToString()) || sharedScope.ToString() != schedule.Value<string>(ScheduleWorkspaceScope.Token)
+                    || ScheduleWorkspaceScope.Error(user, schedule) is not null)
+                    return Fail("The workspace changed. Refresh and review its folders before choosing shared access.");
+                JObject updated = (JObject)schedule.DeepClone();
+                updated.Remove(ScheduleWorkspaceScope.PendingWorktree);
+                updated["enabled"] = false;
+                updated.Remove("nextRunAt");
+                return ScheduleStore.TryUpdate(user, updated, schedule) ? new JObject { ["success"] = true, ["schedule"] = updated }
+                    : Fail("The task changed. Refresh and review it again.");
+            }, Fail("This task is starting or running. Stop it or wait for it to finish first."));
+        }
         if (schedule is not null && request["confirmWorkspaceScope"] is JValue { Type: JTokenType.String } confirmed)
         {
             using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
@@ -213,6 +308,7 @@ public static class ScheduleEndpoints
             JObject updated = (JObject)schedule.DeepClone();
             if (ScheduleWorkspaceScope.Bind(user, updated, true) is string scopeError) return Fail(scopeError);
             if (updated.Value<string>(ScheduleWorkspaceScope.Token) != confirmed.ToString()) return Fail("The workspace changed. Refresh and review it again.");
+            updated.Remove(ScheduleWorkspaceScope.ReviewRequired);
             return ScheduleStore.TryUpdate(user, updated, schedule, preserveWorkspaceStamp: true) ? new JObject { ["success"] = true, ["id"] = id }
                 : Fail("The task changed. Refresh and try again.");
         }
@@ -322,6 +418,9 @@ public static class ScheduleEndpoints
         bool linkChanged = linkedId != existing?["task"]?["threadId"]?.ToString();
         bool newLink = !string.IsNullOrEmpty(linkedId) && linkChanged;
         string requestedWorkspace = ((request["task"] ?? existing?["task"]) as JObject)?["workspace"]?.ToString();
+        if (existing?[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null }
+            && (linkChanged || requestedWorkspace != existing?["task"]?["workspace"]?.ToString()))
+            return Fail("Finish the worktree review or choose the shared workspace before changing the task's project or conversation.");
         bool needsLinkLease = !string.IsNullOrEmpty(linkedId) && (newLink || existing is null
             || requestedWorkspace != existing?["task"]?["workspace"]?.ToString());
         using IDisposable linkedLease = needsLinkLease ? WorkspaceOperationCoordinator.TryBegin(user, linkedId, null, out _) : null;
@@ -365,10 +464,11 @@ public static class ScheduleEndpoints
                 schedule.Remove(ScheduleWorkspaceScope.Project);
                 schedule.Remove(ScheduleWorkspaceScope.Revision);
                 schedule.Remove(ScheduleWorkspaceScope.Worktrees);
+                schedule.Remove(TaskWorktreeEndpoints.OwnedField);
                 if (!string.IsNullOrEmpty(linkedId))
                 {
                     JObject source = ThreadStorageService.GetThread(user, linkedId);
-                    if (ScheduleWorkspaceScope.Capture(user, schedule, source) is string captureError) return Fail(captureError);
+                    if (ScheduleWorkspaceScope.Capture(user, schedule, source, capturePlainProject: true) is string captureError) return Fail(captureError);
                 }
             }
         }
@@ -378,6 +478,24 @@ public static class ScheduleEndpoints
             schedule.Remove(ScheduleWorkspaceScope.Project);
             schedule.Remove(ScheduleWorkspaceScope.Revision);
             schedule.Remove(ScheduleWorkspaceScope.Worktrees);
+            schedule.Remove(TaskWorktreeEndpoints.OwnedField);
+            // Explicitly saving a chat-only task removes the need for a Code workspace review.
+            if (request["task"] is JObject) schedule.Remove(ScheduleWorkspaceScope.ReviewRequired);
+        }
+        bool newIsolation = existing is null && request["requestTaskWorktree"]?.Type == JTokenType.Boolean
+            && request.Value<bool>("requestTaskWorktree");
+        if (newIsolation)
+        {
+            if (schedule["task"] is not JObject || string.IsNullOrEmpty(workspaceForScope)
+                || string.IsNullOrEmpty(schedule.Value<string>(ScheduleWorkspaceScope.Project)))
+                return Fail("Choose a project repository before requesting a task worktree.");
+            schedule[ScheduleWorkspaceScope.PendingWorktree] = true;
+            schedule["enabled"] = false;
+            schedule.Remove("nextRunAt");
+        }
+        else if (existing?[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null } && schedule.Value<bool>("enabled"))
+        {
+            return Fail(ScheduleWorkspaceScope.PendingWorktreeError);
         }
         if (schedule["task"]?["branches"] is JArray branches)
         {

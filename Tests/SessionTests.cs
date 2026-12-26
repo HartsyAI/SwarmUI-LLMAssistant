@@ -8,6 +8,27 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <summary>The rules for sessions that need no user or storage: what a session may use, how its limits are read, and how its chat looks.</summary>
 public class SessionTests
 {
+    [Fact]
+    public void Code_agent_isolation_defaults_only_when_one_project_member_is_unambiguous()
+    {
+        JObject parent = new() { ["mode"] = "code", ["projectId"] = "project" };
+        JObject project = new() { ["members"] = new JArray(new JObject { ["workspaceId"] = "root:repo" }) };
+        JObject automatic = new();
+        Assert.Null(ToolExecutorService.DefaultAgentIsolation(parent, project, automatic));
+        Assert.Equal("worktree", automatic.Value<string>("isolation"));
+        Assert.Equal("root:repo", automatic.Value<string>("workspaceId"));
+        JObject shared = new() { ["isolation"] = "shared" };
+        Assert.Null(ToolExecutorService.DefaultAgentIsolation(parent, project, shared));
+        Assert.Null(shared["workspaceId"]);
+        ((JArray)project["members"]).Add(new JObject { ["workspaceId"] = "root:other" });
+        JObject ambiguous = new();
+        Assert.Contains("Choose a project folder", ToolExecutorService.DefaultAgentIsolation(parent, project, ambiguous));
+        Assert.Null(ambiguous["isolation"]);
+        parent["mode"] = "chat";
+        Assert.Null(ToolExecutorService.DefaultAgentIsolation(parent, project, ambiguous));
+        Assert.Null(ambiguous["isolation"]);
+    }
+
     /// <summary>A chat the way storage keeps it, with these messages on its one branch.</summary>
     private static JObject Thread(params (string Role, string Content)[] messages)
     {

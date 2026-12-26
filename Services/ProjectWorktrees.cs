@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
@@ -116,7 +117,7 @@ internal static class ProjectWorktrees
         return (commit, null);
     }
 
-    internal static async Task<(JObject Record, string Error)> Create(User user, Workspace source, CancellationToken ct, Workspace checkout = null, string expectedCommit = null)
+    internal static async Task<(JObject Record, string Error)> Create(User user, Workspace source, CancellationToken ct, Workspace checkout = null, string expectedCommit = null, Func<bool> authorize = null)
     {
         if (Program.NoPersist) return (null, NoPersistError);
         checkout ??= source;
@@ -124,10 +125,18 @@ internal static class ProjectWorktrees
         if (error is not null) return (null, error);
         if (expectedCommit is not null && commit != expectedCommit)
             return (null, "The repository HEAD changed after approval. Review and approve the new base before trying again.");
+        bool Authorized() => !Program.NoPersist && user is not null && user.MayCreateSessions
+            && user.HasPermission(LLMAssistantAPI.PermCodeMode) && user.HasPermission(LLMAssistantAPI.PermToolShellExec)
+            && (authorize is null || authorize());
+        // Head is a Git subprocess and may wait. Never create a directory or invoke checkout on
+        // a permission grant that was revoked while it ran.
+        if (!Authorized()) return (null, "Permission was revoked before creating the worktree.");
         (string parent, string ownerError) = Parent(user, true);
         if (parent is null) return (null, ownerError ?? "The worktree owner is unavailable.");
         string id = Guid.NewGuid().ToString("N"), branch = "llm/" + id, path = Path.Combine(parent, id);
+        if (!Authorized()) return (null, "Permission was revoked before creating the worktree.");
         Directory.CreateDirectory(parent);
+        if (!Authorized()) return (null, "Permission was revoked before checkout. The worktree directory was left intact.");
         ProcessResult created = await WorkspaceGit.Run(checkout, ["worktree", "add", "-b", branch, path, commit], ct, 8000);
         if (created.StartError is not null || created.ExitCode != 0 || created.TimedOut || created.Cancelled || created.Truncated)
             return (null, "Git could not create the worktree. Any partial Git state has been left intact for inspection: " + WorkspaceGit.FirstLine(created.Stderr));

@@ -95,6 +95,8 @@ public sealed partial class TaskRuntime
                     if (s["runningSince"] is not null) History(s, "interrupted", "Server stopped during the previous run.");
                     s.Remove("runningSince");
                     s.Remove("workspaceWait");
+                    s.Remove("workspaceWaitSince");
+                    s.Remove("workspaceBlocker");
                     s.Remove("pendingAction");
                     if (s["notice"]?["status"]?.ToString() == "approval")
                     {
@@ -316,16 +318,30 @@ public sealed partial class TaskRuntime
                     JObject scope = ScheduleWorkspaceScope.Descriptor(_user, _schedule);
                     ScheduleWorkspaceScope.ApplyToThread(_schedule, scope);
                     using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, Program.GlobalProgramCancel);
+                    JObject lastBlocker = null;
+                    bool markedWorkspaceWait = false;
                     while (physicalLease is null)
                     {
                         wait.Token.ThrowIfCancellationRequested();
-                        physicalLease = WorkspaceOperationCoordinator.TryBeginPhysicalScope(_user, scope, out string error);
+                        physicalLease = WorkspaceOperationCoordinator.TryBeginPhysicalScope(_user, scope, out string error, taskId: _id);
                         if (physicalLease is not null) break;
                         if (error != WorkspaceOperationCoordinator.PhysicalScopeBusy) throw new InvalidOperationException(error);
-                        ScheduleStore.Mutate(_user, _id, s => { s["workspaceWait"] = true; return true; });
+                        JObject blocker = WorkspaceOperationCoordinator.PhysicalBlocker(_user, scope) ?? new JObject { ["kind"] = "other" };
+                        if (!markedWorkspaceWait || !JToken.DeepEquals(lastBlocker, blocker))
+                        {
+                            ScheduleStore.Mutate(_user, _id, s =>
+                            {
+                                s["workspaceWait"] = true;
+                                s["workspaceWaitSince"] ??= DateTime.UtcNow.ToString("o");
+                                s["workspaceBlocker"] = blocker.DeepClone();
+                                return true;
+                            });
+                            markedWorkspaceWait = true;
+                            lastBlocker = blocker;
+                        }
                         await Task.Delay(500, wait.Token);
                     }
-                    ScheduleStore.Mutate(_user, _id, s => { s.Remove("workspaceWait"); return true; });
+                    if (markedWorkspaceWait) ScheduleStore.Mutate(_user, _id, s => { s.Remove("workspaceWait"); s.Remove("workspaceWaitSince"); s.Remove("workspaceBlocker"); return true; });
                     if (ScheduleWorkspaceScope.Error(_user, _schedule) is string scopeError)
                     {
                         throw new InvalidOperationException(scopeError);
@@ -433,6 +449,8 @@ public sealed partial class TaskRuntime
                 s.Remove("runningSince");
                 s.Remove("pendingAction");
                 s.Remove("workspaceWait");
+                s.Remove("workspaceWaitSince");
+                s.Remove("workspaceBlocker");
                 if (s["notice"]?["status"]?.ToString() == "approval")
                 {
                     s.Remove("notice");

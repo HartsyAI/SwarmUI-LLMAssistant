@@ -11,6 +11,23 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <summary>Validates and executes tools by ID with args. Wraps exceptions into structured error results.</summary>
 public static class ToolExecutorService
 {
+    /// <summary>Default single-folder project agents to an approved worktree; multi-folder projects require an explicit choice.</summary>
+    internal static string DefaultAgentIsolation(JObject parent, JObject project, JObject args)
+    {
+        if (parent?.Value<string>("mode") != "code" || string.IsNullOrEmpty(parent.Value<string>("projectId"))
+            || args?["isolation"] is JToken value && value.Type != JTokenType.Null && (value.Type != JTokenType.String || !string.IsNullOrWhiteSpace(value.Value<string>()))) return null;
+        if (args?["workspaceId"] is JToken member && member.Type != JTokenType.Null && !string.IsNullOrWhiteSpace(member.ToString()))
+            return "Choose worktree isolation when specifying a project folder.";
+        if (project?["members"] is not JArray members || members.Count == 0)
+            return "The project folders are unavailable. Review the project before starting a coding session.";
+        if (members.Count != 1)
+            return "Choose a project folder for a worktree, or explicitly choose shared workspace. Other project folders remain shared.";
+        string workspace = members[0]?.Value<string>("workspaceId");
+        if (string.IsNullOrEmpty(workspace)) return "The project's folder is unavailable. Review the project before starting a coding session.";
+        args["isolation"] = "worktree";
+        args["workspaceId"] = workspace;
+        return null;
+    }
     /// <summary>Maps built-in tool <b>handler IDs</b> to the permission required to execute them.
     /// Keyed on the handler (the code that actually runs), not the tool definition's id alias —
     /// otherwise a user could define a custom tool <c>{ id: "harmless", handlerId: "shell_exec" }</c>
@@ -145,6 +162,19 @@ public static class ToolExecutorService
                     return Error($"You do not have permission to use the '{toolId}' tool (handler: {handlerId}). Ask an admin to grant '{requiredPerm.DisplayName}'.");
                 }
             }
+            // Apply the default before policy hooks so they can inspect or deny the actual requested isolation.
+            bool projectAgentIsolationSelected = false;
+            if (handler is Tools.BuiltIn.SessionStartTool && session?.User is not null && !string.IsNullOrEmpty(threadId))
+            {
+                JObject parent = ThreadStorageService.GetThread(session.User, threadId);
+                JObject project = null;
+                if (parent?.Value<string>("mode") == "code" && parent.Value<string>("projectId") is { Length: > 0 } projectId)
+                    (project, _) = ProjectStore.Get(session.User, projectId);
+                args ??= new JObject();
+                if (DefaultAgentIsolation(parent, project, args) is string defaultError) return Error(defaultError);
+                projectAgentIsolationSelected = parent?.Value<string>("mode") == "code" && !string.IsNullOrEmpty(parent.Value<string>("projectId"))
+                    && args["isolation"]?.Type == JTokenType.String && !string.IsNullOrWhiteSpace(args.Value<string>("isolation"));
+            }
             // Pre hooks: policy written by an admin or the user. They run after permissions (so a user who may not run the tool is not
             // told about it by a hook) and before validation and approval, and can refuse the call, change its arguments or force the
             // user to be asked.
@@ -164,6 +194,9 @@ public static class ToolExecutorService
                 forceAsk = pre.ForceAsk;
                 hookNotes.AddRange(pre.Notes);
             }
+            if (projectAgentIsolationSelected && (args?["isolation"] is null or { Type: JTokenType.Null }
+                || args["isolation"].Type == JTokenType.String && string.IsNullOrWhiteSpace(args.Value<string>("isolation"))))
+                return Error("The session isolation choice was removed by a policy hook. Choose worktree or shared explicitly.");
             // Basic validation: ensure required params are present
             string validationError = ValidateArgs(tool["parameters"] as JObject, args);
             if (validationError is not null)

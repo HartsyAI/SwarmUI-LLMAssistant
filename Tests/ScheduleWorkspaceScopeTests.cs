@@ -44,6 +44,10 @@ public class ScheduleWorkspaceScopeTests
         handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
         User user = MakeUser(handler, "task-scope-" + Guid.NewGuid().ToString("N"));
         handler.GenericSharedUser = MakeUser(handler, "task-scope-shared-" + Guid.NewGuid().ToString("N"));
+        // GetUninitializedObject skips SessionHandler's user registry initializer. Real task
+        // starts verify the caller against that registry before examining the task.
+        handler.Users = new();
+        handler.Users[user.UserID] = user;
         Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
         session.User = user;
         SessionHandler previousSessions = Program.Sessions;
@@ -148,6 +152,118 @@ public class ScheduleWorkspaceScopeTests
             JObject blockedWorktree = await ProjectWorktreeEndpoints.LLMAssistantCreateProjectWorktree(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, parentScope);
             Assert.Equal(ProjectWorktrees.NoPersistError, blockedWorktree.Value<string>("error"));
             Program.NoPersist = false;
+            // A plain project chat provides project identity, but expanding the task's scope
+            // still requires a separate folder review before it can run or create a worktree.
+            JObject isolatedTask = new() { ["id"] = "isolated-task", ["title"] = "Independent task", ["enabled"] = false,
+                ["history"] = new JArray(new JObject { ["status"] = "done" }), ["workspaceStamp"] = "old-folder-cursor",
+                ["deferUntil"] = "2099-01-01T00:00:00Z", ["pendingAction"] = new JObject { ["id"] = "old-approval" },
+                ["task"] = new JObject { ["mode"] = "independent", ["workspace"] = projectWorkspace.Id } };
+            Assert.Null(ScheduleWorkspaceScope.Capture(user, isolatedTask, parent, capturePlainProject: true));
+            Assert.Equal(project.Value<string>("id"), isolatedTask.Value<string>(ScheduleWorkspaceScope.Project));
+            Assert.Null(isolatedTask[ScheduleWorkspaceScope.Token]);
+            Assert.True(ScheduleStore.Save(user, isolatedTask));
+            Assert.False((await TaskWorktreeEndpoints.LLMAssistantPreviewTaskWorktree(session, new JObject { ["scheduleId"] = "isolated-task" })).Value<bool>("success"));
+            Assert.Null(ScheduleWorkspaceScope.Bind(user, isolatedTask, false));
+            isolatedTask[ScheduleWorkspaceScope.PendingWorktree] = true;
+            Assert.True(ScheduleStore.Save(user, isolatedTask));
+            Assert.Equal(ScheduleWorkspaceScope.PendingWorktreeError, TaskRules.Enable((JObject)isolatedTask.DeepClone(), DateTime.UtcNow));
+            JObject enablePending = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "isolated-task", ["enabled"] = true });
+            Assert.Equal(ScheduleWorkspaceScope.PendingWorktreeError, enablePending.Value<string>("error"));
+            JObject manualPending = await ScheduleEndpoints.LLMAssistantRunSchedule(session, new JObject { ["scheduleId"] = "isolated-task" });
+            Assert.False(manualPending.Value<bool>("started"));
+            Assert.Equal(ScheduleWorkspaceScope.PendingWorktreeError, manualPending.Value<string>("reason"));
+            foreach (string kind in new[] { "time", "workspace", "idle", "deferred", "external", "direct" })
+            {
+                ScheduleRunResult blocked = await ScheduleService.StartOccurrence(user, "isolated-task", DateTime.UtcNow, new JObject { ["kind"] = kind });
+                Assert.False(blocked.Started);
+                Assert.Equal(ScheduleWorkspaceScope.PendingWorktreeError, blocked.Reason);
+            }
+            JObject sharedTask = (JObject)isolatedTask.DeepClone();
+            sharedTask["id"] = "shared-fallback";
+            Assert.True(ScheduleStore.Save(user, sharedTask));
+            JObject staleShared = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "shared-fallback", ["confirmSharedWorkspace"] = "stale" });
+            Assert.False(staleShared.Value<bool>("success"));
+            Assert.NotNull(ScheduleStore.Get(user, "shared-fallback")[ScheduleWorkspaceScope.PendingWorktree]);
+            Role originalRole = user.CalculatedRole;
+            user.CalculatedRole = new Role("shared-without-shell");
+            user.CalculatedRole.Data.PermissionFlags.Add(LLMAssistantAPI.PermSchedules.ID);
+            user.CalculatedRole.Data.PermissionFlags.Add(LLMAssistantAPI.PermCodeMode.ID);
+            JObject sharedAccepted;
+            try
+            {
+                Assert.False(user.HasPermission(LLMAssistantAPI.PermToolShellExec));
+                JObject pendingList = await ScheduleEndpoints.LLMAssistantGetSchedules(session, new JObject());
+                JObject sharedChoice = pendingList["schedules"].OfType<JObject>().Single(s => s.Value<string>("id") == "shared-fallback");
+                Assert.Equal(sharedTask.Value<string>(ScheduleWorkspaceScope.Token), sharedChoice.Value<string>("pendingScopeToken"));
+                Assert.Contains(projectWorkspace.Root, sharedChoice["pendingScopeFolders"].Values<string>());
+                Assert.Contains(WorkspaceService.Resolve(user, "user:docs").Root, sharedChoice["pendingScopeFolders"].Values<string>());
+                sharedAccepted = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "shared-fallback", ["confirmSharedWorkspace"] = sharedTask[ScheduleWorkspaceScope.Token] });
+            }
+            finally { user.CalculatedRole = originalRole; }
+            Assert.True(sharedAccepted.Value<bool>("success"), sharedAccepted.Value<string>("error"));
+            Assert.Null(ScheduleStore.Get(user, "shared-fallback")[ScheduleWorkspaceScope.PendingWorktree]);
+            Assert.False(ScheduleStore.Get(user, "shared-fallback").Value<bool>("enabled"));
+            JObject missingProject = (JObject)isolatedTask.DeepClone();
+            missingProject["id"] = "cancel-missing-project";
+            missingProject[ScheduleWorkspaceScope.Project] = "deleted-project";
+            Assert.True(ScheduleStore.Save(user, missingProject));
+            JObject cancelled = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "cancel-missing-project", ["cancelPendingIsolation"] = true });
+            Assert.True(cancelled.Value<bool>("success"), cancelled.Value<string>("error"));
+            JObject cancelledTask = ScheduleStore.Get(user, "cancel-missing-project");
+            Assert.Null(cancelledTask[ScheduleWorkspaceScope.PendingWorktree]);
+            Assert.Null(cancelledTask[ScheduleWorkspaceScope.Token]);
+            Assert.NotNull(cancelledTask[ScheduleWorkspaceScope.ReviewRequired]);
+            Assert.False(cancelledTask.Value<bool>("enabled"));
+            Assert.Single((JArray)cancelledTask["history"]);
+            Assert.Equal(ScheduleWorkspaceScope.ReviewRequiredError,
+                (await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "cancel-missing-project", ["enabled"] = true })).Value<string>("error"));
+            Assert.Equal(ScheduleWorkspaceScope.ReviewRequiredError,
+                (await ScheduleService.RunNowAsync(user, "cancel-missing-project")).Reason);
+            JObject recoverable = (JObject)isolatedTask.DeepClone();
+            recoverable["id"] = "cancel-review";
+            Assert.True(ScheduleStore.Save(user, recoverable));
+            Assert.True((await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "cancel-review", ["cancelPendingIsolation"] = true })).Value<bool>("success"));
+            JObject review = ScheduleStore.Get(user, "cancel-review");
+            Assert.Null(ScheduleWorkspaceScope.Bind(user, review, true));
+            Assert.True((await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "cancel-review", ["confirmWorkspaceScope"] = review[ScheduleWorkspaceScope.Token] })).Value<bool>("success"));
+            Assert.Null(ScheduleStore.Get(user, "cancel-review")[ScheduleWorkspaceScope.ReviewRequired]);
+            Assert.Null(TaskWorktreeEndpoints.PermissionError(user));
+            user.MayCreateSessions = false;
+            try { Assert.NotNull(TaskWorktreeEndpoints.PermissionError(user)); }
+            finally { user.MayCreateSessions = true; }
+            user.CalculatedRole.Data.PermissionFlags.Remove("*");
+            try { Assert.NotNull(TaskWorktreeEndpoints.PermissionError(user)); }
+            finally { user.CalculatedRole.Data.PermissionFlags.Add("*"); }
+            JObject taskPreview = await TaskWorktreeEndpoints.LLMAssistantPreviewTaskWorktree(session, new JObject { ["scheduleId"] = "isolated-task" });
+            Assert.True(taskPreview.Value<bool>("success"), taskPreview.Value<string>("error"));
+            Assert.Contains(WorkspaceService.Resolve(user, "user:docs").Root, taskPreview["sharedFolders"].Values<string>());
+            JObject createRequest = new() { ["scheduleId"] = "isolated-task", ["scopeToken"] = taskPreview["scopeToken"].DeepClone(),
+                ["revisionToken"] = taskPreview["revisionToken"].DeepClone(), ["baseCommit"] = taskPreview["baseCommit"].DeepClone() };
+            JObject staleTask = ScheduleStore.Get(user, "isolated-task");
+            staleTask["title"] = "Edited after review";
+            Assert.True(ScheduleStore.Save(user, staleTask));
+            Assert.Contains("changed", (await TaskWorktreeEndpoints.LLMAssistantCreateTaskWorktree(session, createRequest)).Value<string>("error"));
+            taskPreview = await TaskWorktreeEndpoints.LLMAssistantPreviewTaskWorktree(session, new JObject { ["scheduleId"] = "isolated-task" });
+            createRequest["revisionToken"] = taskPreview["revisionToken"].DeepClone();
+            JObject isolatedResult = await TaskWorktreeEndpoints.LLMAssistantCreateTaskWorktree(session, createRequest);
+            Assert.True(isolatedResult.Value<bool>("success"), isolatedResult.Value<string>("error"));
+            JObject taskSaved = ScheduleStore.Get(user, "isolated-task");
+            Workspace ownedTaskTree = ScheduleWorkspaceScope.Resolve(user, taskSaved);
+            Assert.NotNull(ownedTaskTree);
+            worktrees.Add((projectWorkspace.Root, ownedTaskTree.Root));
+            Assert.NotEqual(projectWorkspace.Root, ownedTaskTree.Root);
+            Assert.False(taskSaved.Value<bool>("enabled"));
+            Assert.Null(taskSaved[ScheduleWorkspaceScope.PendingWorktree]);
+            Assert.Null(taskSaved["workspaceStamp"]);
+            Assert.Null(taskSaved["deferUntil"]);
+            Assert.Null(taskSaved["pendingAction"]);
+            Assert.Single((JArray)taskSaved["history"]);
+            Assert.Equal(taskSaved[ScheduleWorkspaceScope.Worktrees][projectWorkspace.Id]["id"].ToString(), taskSaved.Value<string>(TaskWorktreeEndpoints.OwnedField));
+            Assert.Equal("approved workspace", File.ReadAllText(Path.Combine(ownedTaskTree.Root, "task.txt")));
+            JObject duplicatePreview = await TaskWorktreeEndpoints.LLMAssistantPreviewTaskWorktree(session, new JObject { ["scheduleId"] = "isolated-task" });
+            JObject duplicate = await TaskWorktreeEndpoints.LLMAssistantCreateTaskWorktree(session, new JObject { ["scheduleId"] = "isolated-task",
+                ["scopeToken"] = duplicatePreview["scopeToken"], ["revisionToken"] = duplicatePreview["revisionToken"], ["baseCommit"] = duplicatePreview["baseCommit"] });
+            Assert.Contains("already has", duplicate.Value<string>("error"));
             List<JObject> isolatedChildren = [];
             for (int i = 0; i < 2; i++)
             {
@@ -253,7 +369,7 @@ public class ScheduleWorkspaceScopeTests
             Assert.Null(ScheduleWorkspaceScope.Error(user, otherMember));
             JObject discovered = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, parentScope);
             Assert.True(discovered.Value<bool>("success"));
-            Assert.Equal(2, ((JArray)discovered["worktrees"]).Count);
+            Assert.Equal(3, ((JArray)discovered["worktrees"]).Count);
             JObject unauthorizedDiscovery = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), "user:not-a-member", projectWorkspace.Id, parentScope);
             Assert.False(unauthorizedDiscovery.Value<bool>("success"));
             JObject staleDiscovery = await ProjectWorktreeEndpoints.LLMAssistantListProjectWorktrees(session, parent.Value<string>("id"), projectWorkspace.Id, projectWorkspace.Id, "stale");

@@ -124,6 +124,10 @@ async function llmaInit() {
 // a new thread to the backend. The thread is only saved when the user sends
 // their first message (see llmaSendMessage → llmaCreateThread).
 function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent = true, restoreInterrupted = true } = {}) {
+    if (LLMAState.sendPreparing) {
+        llmaShowToast(translate('Wait for the current message to finish preparing before switching chats.'), 'info');
+        return;
+    }
     const assistant = LLMAState.assistants.find(a => a.id === assistantId);
     if (!assistant) return;
     const hadActiveThread = !!LLMAState.activeThreadId;

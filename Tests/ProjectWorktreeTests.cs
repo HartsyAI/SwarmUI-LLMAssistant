@@ -81,6 +81,8 @@ public class ProjectWorktreeTests
         Workspace source = new("root:repo", "repo", root, false);
         User alice = User(handler, "alice-" + Guid.NewGuid().ToString("N"));
         User bob = User(handler, "bob-" + Guid.NewGuid().ToString("N"));
+        alice.CalculatedRole = new Role("worktree-test");
+        alice.CalculatedRole.Data.PermissionFlags.Add("*");
         Workspace resolved = null, second = null;
         string unmanaged = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         try
@@ -92,6 +94,12 @@ public class ProjectWorktreeTests
             Git(root, "add", "story.txt");
             Git(root, "commit", "-m", "base");
             File.WriteAllText(Path.Combine(root, "story.txt"), "uncommitted source");
+            // Caller-specific permissions can be revoked while the asynchronous HEAD check runs.
+            // Refusal here must occur before an owner namespace or checkout is created.
+            (JObject denied, string deniedError) = await ProjectWorktrees.Create(alice, source, CancellationToken.None, authorize: () => false);
+            Assert.Null(denied);
+            Assert.Contains("revoked", deniedError);
+            Assert.Null(alice.GetGenericData(ThreadStorageService.DataName, ProjectWorktrees.NamespaceKey));
             (JObject record, string error) = await ProjectWorktrees.Create(alice, source, CancellationToken.None);
             Assert.Null(error);
             JObject thread = new() { [ProjectWorktrees.Field] = new JObject { [source.Id] = record } };

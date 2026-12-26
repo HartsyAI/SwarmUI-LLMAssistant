@@ -148,7 +148,11 @@ public static partial class TaskRules
     }
 
     /// <summary>Re-enables a saved schedule from now. A past one-shot cannot be switched on.</summary>
-    public static string Enable(JObject schedule, DateTime nowUtc) => SetTriggers(schedule, schedule, nowUtc, true);
+    public static string Enable(JObject schedule, DateTime nowUtc)
+        => schedule?[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null }
+            ? ScheduleWorkspaceScope.PendingWorktreeError
+            : schedule?[ScheduleWorkspaceScope.ReviewRequired] is { Type: not JTokenType.Null }
+                ? ScheduleWorkspaceScope.ReviewRequiredError : SetTriggers(schedule, schedule, nowUtc, true);
 
     private static void SetNext(JObject schedule, DateTime? next, bool enabled)
     {

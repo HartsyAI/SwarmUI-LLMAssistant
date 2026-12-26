@@ -269,15 +269,28 @@ public static class BackgroundTurnService
                     {
                         IDisposable executionLease = null;
                         bool markedWorkspaceWait = false;
+                        JObject lastBlocker = null;
                         try
                         {
                             while (!entry.StopRequested && entry.Invocation?.StopToken.IsCancellationRequested != true && executionLease is null)
                             {
                                 executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, entry.ThreadId, out string executionError);
-                                if (executionLease is null && executionError == WorkspaceOperationCoordinator.PhysicalScopeBusy && !markedWorkspaceWait)
+                                if (executionLease is null && executionError == WorkspaceOperationCoordinator.PhysicalScopeBusy)
                                 {
-                                    ThreadStorageService.Mutate(user, entry.ThreadId, thread => { thread["workspaceWait"] = true; return true; });
-                                    markedWorkspaceWait = true;
+                                    JObject scope = ThreadStorageService.GetThread(user, entry.ThreadId);
+                                    JObject blocker = WorkspaceOperationCoordinator.PhysicalBlocker(user, scope) ?? new JObject { ["kind"] = "other" };
+                                    if (!markedWorkspaceWait || !JToken.DeepEquals(lastBlocker, blocker))
+                                    {
+                                        ThreadStorageService.Mutate(user, entry.ThreadId, thread =>
+                                        {
+                                            thread["workspaceWait"] = true;
+                                            thread["workspaceWaitSince"] ??= DateTime.UtcNow.ToString("o");
+                                            thread["workspaceBlocker"] = blocker.DeepClone();
+                                            return true;
+                                        });
+                                        lastBlocker = blocker;
+                                        markedWorkspaceWait = true;
+                                    }
                                 }
                                 else if (executionLease is null && executionError != WorkspaceOperationCoordinator.PhysicalScopeBusy && executionError != WorkspaceOperationCoordinator.ThreadBusy)
                                 {
@@ -288,7 +301,7 @@ public static class BackgroundTurnService
                         }
                         finally
                         {
-                            if (markedWorkspaceWait) ThreadStorageService.Mutate(user, entry.ThreadId, thread => { thread.Remove("workspaceWait"); return true; });
+                            if (markedWorkspaceWait) ThreadStorageService.Mutate(user, entry.ThreadId, thread => { thread.Remove("workspaceWait"); thread.Remove("workspaceWaitSince"); thread.Remove("workspaceBlocker"); return true; });
                         }
                         if (executionLease is null)
                         {

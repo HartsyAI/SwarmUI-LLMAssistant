@@ -137,6 +137,10 @@ public static class ScheduleRules
         // Only trusted activation or the user's own switch may enable a task. Keep its original source for the list.
         bool? switchedBy = request[ScheduleFields.Enabled]?.Type == JTokenType.Boolean ? request[ScheduleFields.Enabled].Value<bool>() : null;
         bool enabled = (source != ScheduleSources.Assistant || (task is not null && approved)) && (switchedBy ?? existing?[ScheduleFields.Enabled]?.Value<bool>() ?? true);
+        if (enabled && existing?[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null })
+            return (null, ScheduleWorkspaceScope.PendingWorktreeError);
+        if (enabled && existing?[ScheduleWorkspaceScope.ReviewRequired] is { Type: not JTokenType.Null })
+            return (null, ScheduleWorkspaceScope.ReviewRequiredError);
         if (task is not null && TaskRules.Validate(task, prompt, allowed) is string invalid)
         {
             return (null, invalid);

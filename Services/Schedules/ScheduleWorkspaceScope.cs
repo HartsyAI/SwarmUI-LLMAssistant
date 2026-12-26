@@ -10,6 +10,10 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Schedules;
 internal static class ScheduleWorkspaceScope
 {
     internal const string Token = "workspaceScopeToken", Project = "workspaceProjectId", Revision = "workspaceProjectRevision", Worktrees = "workspaceWorktrees";
+    internal const string PendingWorktree = "taskWorktreePending";
+    internal const string PendingWorktreeError = "Finish reviewing and creating the task worktree, or explicitly choose the shared workspace, before running this task.";
+    internal const string ReviewRequired = "taskScopeReviewRequired";
+    internal const string ReviewRequiredError = "Review the task's workspace folders before enabling or running it.";
     internal const string LegacyWorkspace = "workspaceLegacyId";
     internal const string UnavailableMessage = "The task's workspace or project cannot be safely accessed. Review it in Tasks.";
     internal static bool IsUnavailable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException
@@ -65,10 +69,14 @@ internal static class ScheduleWorkspaceScope
     }
 
     /// <summary>Capture only server-owned scope metadata from a confirmed project chat; never trust mappings from a client request.</summary>
-    internal static string Capture(User user, JObject schedule, JObject chat)
+    internal static string Capture(User user, JObject schedule, JObject chat, bool capturePlainProject = false)
     {
-        if (chat?[ProjectWorktrees.Field] is null) return null;
-        if (chat[ProjectWorktrees.Field] is not JObject || string.IsNullOrEmpty(chat.Value<string>("projectId"))
+        if (chat?[ProjectWorktrees.Field] is null && (!capturePlainProject || string.IsNullOrEmpty(chat?.Value<string>("projectId")))) return null;
+        // Legacy Chat schedules can infer the default Code workspace from tool IDs. They did not
+        // inherit a project before and must not acquire one merely because their chat has a project.
+        if (chat[ProjectWorktrees.Field] is null && string.IsNullOrEmpty(Workspace(schedule))) return null;
+        if (chat[ProjectWorktrees.Field] is { Type: not JTokenType.Null } && chat[ProjectWorktrees.Field] is not JObject
+            || string.IsNullOrEmpty(chat.Value<string>("projectId"))
             || string.IsNullOrEmpty(chat.Value<string>("scopeToken")) || WorkspaceScope.Compute(user, chat) != chat.Value<string>("scopeToken"))
             return "The chat's project worktree needs review before scheduling.";
         string workspace = ForTask(user, schedule);
@@ -77,10 +85,11 @@ internal static class ScheduleWorkspaceScope
         if (member is null) return error ?? "Choose a workspace in this chat's project.";
         schedule[Project] = chat["projectId"].DeepClone();
         schedule[Revision] = chat["projectRevision"].DeepClone();
-        schedule[Worktrees] = chat[ProjectWorktrees.Field].DeepClone();
+        if (chat[ProjectWorktrees.Field] is JObject worktrees) schedule[Worktrees] = worktrees.DeepClone();
+        else schedule.Remove(Worktrees);
         schedule.Remove(Token);
         // A different selected member needs explicit review, even though its map was already authorized for the chat.
-        if (workspace == chat.Value<string>("workspace") && WorkspaceScope.Compute(user, Descriptor(user, schedule)) == chat.Value<string>("scopeToken"))
+        if (chat[ProjectWorktrees.Field] is JObject && workspace == chat.Value<string>("workspace") && WorkspaceScope.Compute(user, Descriptor(user, schedule)) == chat.Value<string>("scopeToken"))
             schedule[Token] = chat["scopeToken"].DeepClone();
         return null;
     }

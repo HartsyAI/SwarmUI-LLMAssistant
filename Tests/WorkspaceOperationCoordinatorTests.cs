@@ -12,6 +12,22 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class WorkspaceOperationCoordinatorTests
 {
     [Fact]
+    public void Blocker_details_are_only_visible_to_the_owner_and_disappear_on_release()
+    {
+        string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        using IDisposable owner = WorkspaceOperationCoordinator.TryBeginPhysicalRoots([root], out _, "alice", "private-chat", "private-task");
+        JObject mine = WorkspaceOperationCoordinator.PhysicalBlockerForRoots("alice", [Path.Combine(root, "nested")]);
+        Assert.Equal("task", mine.Value<string>("kind"));
+        Assert.Equal("private-task", mine.Value<string>("taskId"));
+        JObject theirs = WorkspaceOperationCoordinator.PhysicalBlockerForRoots("bob", [root]);
+        Assert.Equal("other", theirs.Value<string>("kind"));
+        Assert.Null(theirs["threadId"]);
+        Assert.Null(theirs["taskId"]);
+        owner.Dispose();
+        Assert.Null(WorkspaceOperationCoordinator.PhysicalBlockerForRoots("alice", [root]));
+    }
+
+    [Fact]
     public void Physical_roots_are_reserved_atomically_and_released_for_other_operations()
     {
         string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));

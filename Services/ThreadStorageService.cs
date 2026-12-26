@@ -974,7 +974,7 @@ public static class ThreadStorageService
             summary["pinned"] = true;
         }
         // A chat the assistant started: where it hangs in the list and how it is doing, so the sidebar needs no thread loads.
-        foreach (string field in new[] { Sessions.SessionFields.Parent, Sessions.SessionFields.Status, Sessions.SessionFields.Depth, Schedules.ScheduleFields.HostMarker, "workspaceWait" })
+        foreach (string field in new[] { Sessions.SessionFields.Parent, Sessions.SessionFields.Status, Sessions.SessionFields.Depth, Schedules.ScheduleFields.HostMarker, "workspaceWait", "workspaceWaitSince", "workspaceBlocker" })
         {
             if (thread[field] is { Type: not JTokenType.Null } value)
             {

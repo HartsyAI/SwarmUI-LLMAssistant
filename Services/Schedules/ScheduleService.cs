@@ -49,6 +49,21 @@ public static class ScheduleService
         finally { Starting.TryRemove((user.UserID, id), out _); }
     }
 
+    /// <summary>Exclude task starts throughout an asynchronous scope change.</summary>
+    internal static async Task<T> WithoutOccurrenceAsync<T>(User user, string id, Func<Task<T>> action, T busy)
+    {
+        if (!Starting.TryAdd((user.UserID, id), 0)) return busy;
+        try
+        {
+            JObject current = ScheduleStore.Get(user, id);
+            string last = current?[ScheduleFields.LastThreadId]?.ToString();
+            if (TaskRuntime.IsLive(user, id) || !string.IsNullOrEmpty(last)
+                && (BackgroundTurnService.IsLive(user.UserID, last) || GenerationCancellationRegistry.IsActive(last))) return busy;
+            return await action();
+        }
+        finally { Starting.TryRemove((user.UserID, id), out _); }
+    }
+
     /// <summary>Whether the loop has been started.</summary>
     public static bool IsRunning => Volatile.Read(ref _started) != 0;
 
@@ -165,6 +180,17 @@ public static class ScheduleService
             if (ScheduleStore.Options(user).Value<bool>("paused"))
             {
                 return new(false, null, null, "All tasks are paused.");
+            }
+            // A user selected isolation. No manual, timer or event path may run the saved
+            // draft in its original shared folder while its worktree is still pending.
+            JObject currentTask = ScheduleStore.Get(user, scheduleId);
+            if (currentTask?[ScheduleWorkspaceScope.PendingWorktree] is { Type: not JTokenType.Null })
+            {
+                return new(false, null, null, ScheduleWorkspaceScope.PendingWorktreeError);
+            }
+            if (currentTask?[ScheduleWorkspaceScope.ReviewRequired] is { Type: not JTokenType.Null })
+            {
+                return new(false, null, null, ScheduleWorkspaceScope.ReviewRequiredError);
             }
             string kind = signal.Value<string>("kind");
             bool claimed = false;
