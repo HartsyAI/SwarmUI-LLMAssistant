@@ -65,6 +65,9 @@ public sealed class ToolTurnContext
     /// <summary>Saves the finished reply (defaults to the thread store; a turn without a thread saves nothing).</summary>
     public Action<JObject> Persist;
 
+    /// <summary>A turn-scoped audio model consumes the tool loop's messages directly, without a text provider.</summary>
+    internal Func<TextRequest, CancellationToken, IAsyncEnumerable<TextChunk>> VoiceRound;
+
     /// <summary>Optional task budget. Reserve before each provider round, then settle against reported usage.</summary>
     internal Schedules.TaskBudget Budget;
 }
@@ -149,7 +152,7 @@ public static class ToolTurnRunner
         ArgumentNullException.ThrowIfNull(sink);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, ct);
         DateTime startTime = DateTime.UtcNow;
-        ILLMProvider provider = await (ctx.ResolveProvider ?? LLMDispatcher.GetProvider)(input);
+        ILLMProvider provider = ctx.VoiceRound is null ? await (ctx.ResolveProvider ?? LLMDispatcher.GetProvider)(input) : null;
         ToolTurnContext resolved = WithDefaults(ctx, input.Model, sink);
         StringBuilder fullText = new();
         StringBuilder spokenText = new();
@@ -198,8 +201,9 @@ public static class ToolTurnRunner
                 ctx.Budget?.Reserve(input);
             }
             IAsyncEnumerable<TextChunk> chunks = runsTools
-                ? ToolLoop.Create(MakeRoundStream(input, provider, replay, size => { requests++; roundChars = size; }, ctx.Budget), SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
-                : provider.StreamAsync(input, linked.Token);
+                ? ToolLoop.Create(ctx.VoiceRound ?? MakeRoundStream(input, provider, replay, size => { requests++; roundChars = size; }, ctx.Budget),
+                    SeedRequest(input), new HostToolDispatcher(resolved, input), new ToolLoopOptions { MaxRounds = resolved.MaxRounds }).RunAsync(linked.Token)
+                : ctx.VoiceRound?.Invoke(SeedRequest(input), linked.Token) ?? provider.StreamAsync(input, linked.Token);
             await foreach (TextChunk chunk in chunks.WithCancellation(linked.Token))
             {
                 if (chunk.Kind is TextChunkKind.Chunk or TextChunkKind.Reasoning or TextChunkKind.NativeToolCall && pendingIteration)
