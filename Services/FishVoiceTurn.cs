@@ -1,3 +1,4 @@
+using System.IO;
 using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
@@ -16,8 +17,10 @@ public static class FishVoiceTurn
 
     /// <summary>Stream a complete 16 kHz mono utterance to an interactive voice sink. The caller supplies the
     /// authenticated session and cancels on interruption or disconnect. Keep the Thinker exclusive to this turn.</summary>
+    /// <remarks>The optional transcript contains earlier visible user and assistant turns, excluding the new audio.
+    /// Only text is replayed. System instructions and offered tools are resolved for the current session.</remarks>
     public static async Task<ToolTurnOutcome> RunAsync(Session session, string assistantId, FishThinkerReplyService thinker,
-        ReadOnlyMemory<float> samples, VoiceWsSink sink, CancellationToken cancel)
+        ReadOnlyMemory<float> samples, VoiceWsSink sink, CancellationToken cancel, IReadOnlyList<TextMessage> transcript = null)
     {
         ArgumentNullException.ThrowIfNull(session?.User);
         ArgumentNullException.ThrowIfNull(thinker);
@@ -37,9 +40,22 @@ public static class FishVoiceTurn
         string system = ChatEndpoints.ResolveInstructionForRequest(InstructionIds.Chat, assistantId, settings, session.User);
         system = (await LlmAddendumService.ApplyUnvariedAsync(system, session, settings, assistantId, ModelId,
             LlmAddendumService.TasksFor(input.Tools.Count > 0))).Prompt;
-        FishThinkerReplyOptions options = new() { History = string.IsNullOrEmpty(system) ? [] : [ChatMessage.System(system)] };
+        FishThinkerReplyOptions options = new() { History = History(system, transcript) };
         return await RunResolvedAsync(input, assistantId, sink, options,
             (round, text, token) => thinker.Generate([samples], round, text, token), cancel);
+    }
+
+    internal static List<ChatMessage> History(string system, IReadOnlyList<TextMessage> transcript)
+    {
+        List<ChatMessage> history = [];
+        if (!string.IsNullOrWhiteSpace(system)) history.Add(ChatMessage.System(system));
+        foreach (TextMessage turn in transcript ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(turn.Content)) continue;
+            if (turn.Role == TextRole.User) history.Add(ChatMessage.User(turn.Content));
+            else if (turn.Role == TextRole.Assistant) history.Add(ChatMessage.Assistant(turn.Content));
+        }
+        return history;
     }
 
     internal static Task<ToolTurnOutcome> RunResolvedAsync(ExtendedLLMInput input, string assistantId, VoiceWsSink sink,

@@ -384,6 +384,8 @@ All of these reach the same `tool_call` / `tool_result` events on `LLMAssistantS
 
 Interactive voice clients can connect to `LLMAssistantVoiceTurnAskWS` with the same start frame. It uses the Ask policy. Read-only tools can run immediately. Other calls wait for a `tool_approval` frame to be answered via `LLMAssistantResolveToolApproval` with the supplied `approvalId` and a decision of `allow` or `deny`. An approval covers one call. There is no standing voice grant. The wait expires after 90 seconds, and disconnecting cancels the turn. Clients that require confirmation should stop if this route is unavailable.
 
+For **local research** with [Fish Thinker](https://huggingface.co/fishaudio/realtime1-mini-thinker/blob/ef956067ef3ec89fc59d9391719b5472854d8a59/LICENSE), the in-process `FishVoiceTurn.RunAsync` accepts one 16 kHz mono utterance and requires HartsyInference alpha.521 or later. The host owns the model and audio buffer for the turn, supplies an authenticated session and a voice sink, and cancels on interruption or disconnect. The optional transcript supplies prior user and assistant text. Instructions and tools come from the active assistant and use the same Ask policy. After each result or denial the engine processes the original audio again. An identical proposal in the same turn stops the loop. The browser and satellite routes remain unchanged. This adapter has only been tested with scripted replies. It does not install weights.
+
 ### Running a tool yourself
 
 Type `/` in the composer to get a searchable picker of every tool enabled for the current assistant. Pick one, fill in the form, and it runs directly, with no model in the loop. The call is persisted into the thread exactly like a model-driven one.
