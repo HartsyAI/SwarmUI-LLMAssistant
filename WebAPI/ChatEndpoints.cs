@@ -155,19 +155,53 @@ public static class ChatEndpoints
         string threadId = rawInput.Value<string>("threadId");
         string error = null;
         bool existing = !string.IsNullOrEmpty(threadId);
+        bool newCode = !existing && rawInput.Value<string>("mode") == ThreadModes.Code;
         using IDisposable lease = existing ? WorkspaceOperationCoordinator.TryBegin(user, threadId, rawInput.Value<string>("expectedWorkspace"),
-            out error, requireCodeExpectation: true, expectedScope: rawInput.Value<string>("expectedScope")) : null;
-        if (existing && lease is null)
+            out error, requireCodeExpectation: true, expectedScope: rawInput.Value<string>("expectedScope"))
+            : newCode ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if ((existing || newCode) && lease is null)
         {
-            return Error(error);
+            return Error(error ?? "Workspace settings are changing. Try again.");
         }
         InstructionPreview preview = new(user);
         string assistantId = rawInput.Value<string>("assistantId") ?? AssistantService.GetActiveAssistantId(preview.Settings, user);
+        if (string.IsNullOrWhiteSpace(assistantId))
+        {
+            assistantId = AssistantService.GetActiveAssistantId(preview.Settings, user);
+        }
         JObject thread = existing ? (JObject)ThreadStorageService.GetThread(user, threadId)?.DeepClone()
-            : new JObject { ["assistantId"] = assistantId, ["messages"] = new JArray() };
+            : new JObject { ["assistantId"] = assistantId, ["messages"] = new JArray(), ["mode"] = newCode ? ThreadModes.Code : ThreadModes.Chat };
         if (thread is null || (thread.Value<string>("mode") == ThreadModes.Code && !user.HasPermission(LLMAssistantAPI.PermCodeMode)))
         {
             return Error("This chat is unavailable.");
+        }
+        if (!existing && rawInput["toolsEnabled"]?.Type == JTokenType.Boolean)
+        {
+            thread["toolsEnabled"] = rawInput.Value<bool>("toolsEnabled");
+        }
+        if (newCode)
+        {
+            string workspace = rawInput.Value<string>("workspaceId") ?? "user:default";
+            thread["workspace"] = workspace;
+            if (rawInput.Value<string>("projectId") is { Length: > 0 } project)
+            {
+                long revision = rawInput.Value<long>("expectedProjectRevision");
+                (Workspace selected, string projectError) = ProjectStore.ResolveMember(user, project, workspace, revision);
+                if (selected is null) return Error(projectError);
+                thread["workspace"] = selected.Id;
+                thread["projectId"] = project;
+                thread["projectRevision"] = revision;
+            }
+            else if (WorkspaceService.Resolve(user, workspace)?.Id != workspace)
+            {
+                return Error("This workspace is unavailable.");
+            }
+            if (WorkspaceScope.NeedsRootConfirmation(user, thread))
+            {
+                return Error("Confirm the shared workspace in the chat before previewing its instructions.");
+            }
+            thread["scopeToken"] = WorkspaceScope.Compute(user, thread);
+            if (thread.Value<string>("scopeToken") is null) return Error("This workspace is unavailable.");
         }
         assistantId = thread.Value<string>("assistantId") ?? assistantId;
         if (rawInput["draft"] is JObject draft)

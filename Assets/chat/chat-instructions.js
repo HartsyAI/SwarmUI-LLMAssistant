@@ -137,9 +137,9 @@ class LLMAInstructions {
             this.view.value = 'last';
         }
         if (this.lastSecond && this.lastSecond.threadId == LLMAState.activeThreadId) {
-            this.view.add(new Option(translate('Last second model request'), 'lastSecond'));
+            this.view.add(new Option(translate('Last request for model B'), 'lastSecond'));
         }
-        if (llmaIsCompareActive()) this.view.add(new Option(translate('Preview second model'), 'second'));
+        if (llmaIsCompareActive()) this.view.add(new Option(translate('Preview model B'), 'second'));
         this.show();
     }
 
@@ -152,6 +152,24 @@ class LLMAInstructions {
             source.scope, variant ? translate('Overrides default') + ' (' + source.kind + ' ' + source.pattern + ')' : translate('Default')].filter(Boolean).join(' · ');
     }
 
+    /** Mirror the pending settings a first send will apply when it creates its chat. */
+    options(message, mode) {
+        let options = llmaBuildPayload(message, mode);
+        options.assistantId = llmaChatAssistantId();
+        if (!options.threadId) {
+            if (typeof LLMAState.activeThreadToolsEnabled == 'boolean') options.toolsEnabled = LLMAState.activeThreadToolsEnabled;
+            if (llmaCodeMode.isCode) {
+                options.mode = 'code';
+                options.workspaceId = llmaCodeMode.pendingWorkspace || 'user:default';
+                if (llmaCodeMode.pendingProject) {
+                    options.projectId = llmaCodeMode.pendingProject.id;
+                    options.expectedProjectRevision = llmaCodeMode.pendingProject.revision;
+                }
+            }
+        }
+        return options;
+    }
+
     async show() {
         let revision = ++this.viewRevision;
         this.status.textContent = translate('Preparing instructions…');
@@ -159,14 +177,13 @@ class LLMAInstructions {
         this.sections.replaceChildren();
         this.copy.disabled = this.editButton.disabled = true;
         try {
-            let options = llmaBuildPayload(document.getElementById('llma-input').value, 'chat');
-            options.assistantId = llmaChatAssistantId();
+            let options = this.options(document.getElementById('llma-input').value, 'chat');
             if (this.view.value == 'second') options.model = LLMAState.compareModelB;
             let data = this.view.value == 'last' ? this.last : this.view.value == 'lastSecond' ? this.lastSecond : await llmaRequest('LLMAssistantPreviewInstructions', options);
             if (revision != this.viewRevision) return;
-            if (!data.success && data.error) throw new Error(data.error);
+            if (data.error) throw new Error(data.error);
             this.assistantId = data.assistantId;
-            this.status.textContent = this.description(data);
+            this.status.textContent = this.description(data) + ' · ' + translate('Tools') + ' ' + data.tools;
             if (data.wouldCompact) this.status.textContent += ' · ' + translate('History may be shortened before sending.');
             this.text.textContent = data.prompt || '';
             this.copy.disabled = !data.prompt;
@@ -192,7 +209,7 @@ class LLMAInstructions {
 
     draftOptions() {
         let name = document.getElementById('llma-asst-name').value.trim() || translate('New Assistant');
-        let data = llmaBuildPayload('', llmaActiveInstrTab);
+        let data = this.options('', llmaActiveInstrTab);
         data.assistantId = llmaEditingAsstId;
         data.draft = llmaReadAssistantDraft(name);
         if (llmaEditingAsstId != llmaChatAssistantId()) {
@@ -220,8 +237,12 @@ class LLMAInstructions {
                 status.textContent = this.description(data);
                 let override = data.source.kind != 'Default';
                 status.classList.toggle('llma-winner', override);
-                if (override && data.source.sourceId == data.assistantId) {
-                    document.querySelector('.llma-instr-variants-wrap').open = true;
+                for (let row of document.querySelectorAll('#llma-instr-variants .llma-variant-row')) {
+                    let matches = override && data.source.sourceId == data.assistantId
+                        && row.querySelector('.llma-variant-kind').value == data.source.kind.toLowerCase()
+                        && row.querySelector('.llma-variant-pattern').value.trim().toLowerCase() == data.source.pattern.toLowerCase();
+                    row.classList.toggle('llma-winner', matches);
+                    if (matches) row.closest('details').open = true;
                 }
             } catch (error) {
                 if (revision == this.revision) status.textContent = error.message || String(error);

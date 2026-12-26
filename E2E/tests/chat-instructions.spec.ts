@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, api, useDocumentCaps } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, api, useDocumentCaps, enableCodeToolsGlobally, resetCodeTools, reopen } from './fixtures';
 
 test('the last system message and the next preview match the request, and Edit opens this assistant', async ({ llm }) => {
     // Leave room for the tool definitions and the whole history in the mock's small window.
@@ -115,4 +115,49 @@ test('the assistant side panel opens the current editor directly', async ({ llm 
     await llm.locator('#llma-panel-inner [data-action="edit"]').click();
     await expect(llm.locator('#llma-asst-name')).toHaveValue('Swarmie');
     await expect(llm.locator('#llma-instr-area')).toBeFocused();
+});
+
+test('a preview before the first send honors the pending tool switch without creating a chat', async ({ llm }) => {
+    let tools = llm.locator('#llma-tools-toggle-btn');
+    await expect(tools).toHaveAttribute('aria-pressed', 'true');
+    await tools.click();
+    await llm.locator('#llma-instructions-btn').click();
+    await expect(llm.locator('#llma-inspect-source')).toContainText('Tools 0');
+    expect((await api(llm, 'LLMAssistantGetThreads')).threads).toHaveLength(0);
+    await llm.keyboard.press('Escape');
+    await expect(llm.locator('#llma-instructions-overlay')).toBeHidden();
+});
+
+test('a compatible local model exposes thinking controls and remembers the generation mode', async ({ llm }) => {
+    // Stand in for a listed local model. Qwen4RequestTests covers the corresponding engine request.
+    await llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        state.availableModels = [{ id: state.currentModel, provider: 'hartsy-local' }];
+    });
+    await llm.locator('#llma-thinking-toggle-btn').click();
+    let mode = llm.locator('#llma-thinking-mode');
+    await mode.selectOption('on');
+    await llm.locator('#llma-thinking-effort').selectOption('high');
+    let request = () => llm.evaluate(() => (window as any).llmaBuildPayload('question', 'chat'));
+    expect(await request()).toMatchObject({ enableThinking: true, thinkingEffort: 'high' });
+    await mode.selectOption('off');
+    expect((await request()).enableThinking).toBe(false);
+    expect(await llm.evaluate(() => localStorage.getItem('llma.thinkingMode'))).toBe('off');
+    await mode.selectOption('auto');
+    expect(await request()).not.toHaveProperty('enableThinking');
+    expect(await request()).not.toHaveProperty('thinkingEffort');
+});
+
+test('previewing an unsent Code chat includes code instructions and creates no thread', async ({ llm }) => {
+    await enableCodeToolsGlobally(llm);
+    try {
+        await reopen(llm);
+        await llm.locator('label[for="llma-mode-code"]').click();
+        await expect(llm.locator('#llma-mode-code')).toBeChecked();
+        await llm.locator('#llma-instructions-btn').click();
+        await expect(llm.locator('#llma-inspect-sections')).toContainText('Code mode');
+        expect((await api(llm, 'LLMAssistantGetThreads')).threads).toHaveLength(0);
+    } finally {
+        await resetCodeTools(llm);
+    }
 });

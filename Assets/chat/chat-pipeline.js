@@ -441,7 +441,7 @@
         if (LLMAState.currentModel) payload.model = LLMAState.currentModel;
 
         // Thread params
-        const tp = LLMAState.threadParams[LLMAState.activeThreadId] || {};
+        const tp = (LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams) || {};
         const d  = LLMAState.settings?.parameters || {};
         const get = (k) => tp[k] ?? d[k];
 
