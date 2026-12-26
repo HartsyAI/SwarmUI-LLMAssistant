@@ -49,7 +49,6 @@ class LLMAAccessibility {
         for (let list of document.querySelectorAll('#llma-settings-overlay .llma-modal-tabs')) {
             this.setupTabList(list, '.llma-modal-tab', tab => `llma-settings-${tab.dataset.tab}`);
         }
-        this.setupTabList(document.getElementById('llma-instr-tabs'), '.llma-instr-tab', null);
         this.setupAttachButton();
         this.setupSplitButtons();
         for (let id of ['llma-settings-overlay', 'llma-params-popover']) {

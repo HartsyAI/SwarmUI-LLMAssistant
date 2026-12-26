@@ -454,6 +454,7 @@
         // Thinking toggle: true/false only when the user picked On/Off; Auto leaves the field out so the template default applies.
         const enableThinking = llmaThinkingRequestValue(LLMAState.thinkingMode);
         if (enableThinking !== undefined) payload.enableThinking = enableThinking;
+        if (enableThinking && llmaThinking.effort) payload.thinkingEffort = llmaThinking.effort;
         if (get('maxContextMessages') > 0) payload.maxContextMessages = get('maxContextMessages');
         // Seed: -1 means "random, let the backend pick"; only forward when the user pinned a value.
         const seed = get('seed');
@@ -511,7 +512,13 @@
             }
         };
         try {
+            payload.inspectInstructions = true;
+            llmaInstructions.lastSecond = null;
             LLMAState._activeSocket = makeWSRequest(wsEndpoint, payload, data => {
+                if (data.instructions) {
+                    llmaInstructions.last = { ...data.instructions, threadId: payload.threadId };
+                    return;
+                }
                 takenUp(data);
                 // Before the reply starts, a long chat may be summarized (compacting / compaction / compactionFailed).
                 if (data.compacting) {

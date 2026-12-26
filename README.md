@@ -343,6 +343,20 @@ While a reply streams, and while the chat is a [session](#sessions) working in t
 
 An assistant bundles a persona, its system prompts, its parameters, and the tools it's allowed to use.
 
+### See what the model receives
+
+Choose **Instructions** below the message box. **Last prepared request** shows the exact system message LLM Assistant prepared for the most recent chat reply in this page, including separate choices for a comparison. The browser keeps this snapshot in memory only. **Preview next chat message** uses the current model, chat, draft message and saved settings. Memory recall and automatic summarization can change the final message at send time. The system message is separate from chat history, tool definitions and any extra rules applied by the provider. Check for private notes before sharing a copy.
+
+Choose **Edit assistant** to change the current assistant. **Chat** covers ordinary messages including attachments. A matching model override (including one inherited from a parent) replaces the default. The editor identifies the winning rule. **Preview effective prompt** includes unsaved changes. **Test with current model** sends a single sample with the selected task, effective prompt, parameters, tool definitions and, for the current assistant, the history that fits. It never runs a tool or saves the sample.
+
+### Thinking and reasoning
+
+Open **Thinking** beside **Instructions**. Auto follows backend defaults. On and Off request a change when supported. A local model can also accept an effort level when On. Local templates vary. For an OpenAI-compatible server that explicitly accepts a thinking switch, set **Server > Backends > Thinking Control** to the appropriate protocol, either `chat_template_kwargs.enable_thinking` or `reasoning_effort` (high or none). Leave it disabled for servers without that support. The mode is remembered in this browser, and local effort resets on reload.
+
+**Show reasoning in replies** controls visibility independently. Expand the **Reasoning** row on a reply or choose whether to expand automatically during generation and after completion. The app can show only reasoning the server returns. It recognizes inline `<think>` blocks and streamed `reasoning_content` or `reasoning` text. Hiding reasoning changes the display only.
+
+### Manage assistants
+
 ![Assistants list](Assets/screenshots/settings-assistants.png)
 
 Open `Settings > Assistants` to create one from scratch, or clone one of the bundled starter templates (Anime Persona, Code Reviewer, Concise Translator, Story Writer, Vision Analyzer).
@@ -1036,6 +1050,7 @@ Every route is registered with one base permission, which SwarmUI checks before 
 | `LLMAssistantVoiceTurnWS` | **WS** | `message?` \| `messages?`, `assistantId?`, `model?`, `temperature?`, `maxTokens?`, `enableThinking?`, `loops?`, `conversationId?` | streaming frames, **native** shape (below), stateless like `LLMAssistantVoiceTurn`, runs on any provider (the same tool loop as chat) |
 | `LLMAssistantUploadChatImage` | POST | `threadId`, `messageId`, `imageData` (data URI) | `{success, url, mediaType, width, height, bytesWritten}` |
 | `LLMAssistantUploadChatVideo` | POST | `threadId`, `messageId`, `videoData` (data URI; mp4, webm or mov, up to 64 MB) | `{success, url, mediaType, bytesWritten}` |
+| `LLMAssistantPreviewInstructions` | POST | `threadId?`, `assistantId?`, `model?`, `instructionId?`, `draft?`, `message?`, `sourceOnly?`, `sampleInput?` | System message and sources. A sample also requests a single reply. Requires settings, chat and thread access. |
 | `LLMAssistantTestInstruction` | POST | `instructionText`, `sampleInput`, `model?`, `assistantName?` | `{success, response}`, persists nothing |
 | `LLMAssistantDecide` | POST | the typed-decision request body (state plus choice, score or true/false questions) | the answer body plus `success`; answered by the local HartsyInference backend's decision model (Cloudflare Clef), so it fails with `{success: false, error}` when that backend is not available. Needs `llm_chat` |
 | `LLMAssistantCountTokens` | POST | `text` **or** `messages[]` | `{success, count, exact, source}` |

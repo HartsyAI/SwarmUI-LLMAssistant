@@ -857,7 +857,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         // Model sampling leaves every knob unset, so the engine fills each from the model's recommendation for the thinking mode the request
         // renders in (TextSamplingDefaults), else its plain defaults. Greedy keeps its 0, which the engine reads as greedy whatever the model.
         bool modelSampling = UsesModelSampling(settings.SamplingSource);
-        int? effort = ReasoningEffortFor(settings.ReasoningEffort);
+        int? effort = ReasoningEffortFor(input.ThinkingEffort) ?? ReasoningEffortFor(settings.ReasoningEffort);
         return new()
         {
             Messages = messages,

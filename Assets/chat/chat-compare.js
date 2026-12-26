@@ -338,7 +338,14 @@
             }
         };
         try {
+            wsPayload.inspectInstructions = true;
+            llmaInstructions.last = null;
+            llmaInstructions.lastSecond = null;
             LLMAState._activeSocket = makeWSRequest('LLMAssistantSendMessageWS', wsPayload, data => {
+                if (data.instructions) {
+                    llmaInstructions[data.lane == 1 ? 'lastSecond' : 'last'] = { ...data.instructions, threadId: wsPayload.threadId };
+                    return;
+                }
                 takenUp(data);
                 if (data.toolsUnsupported) {
                     llmaWarnToolsUnsupported(wsPayload.threadId, data.toolsUnsupported);

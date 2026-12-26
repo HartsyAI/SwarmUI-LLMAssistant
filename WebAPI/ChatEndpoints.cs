@@ -137,9 +137,99 @@ public static class ChatEndpoints
         }
     }
 
+    /// <summary>Prepare the current chat or an unsaved assistant using the normal turn builder. A sample requests
+    /// one model response with the same tool definitions, but no tool execution or conversation persistence.</summary>
+    public static async Task<JObject> LLMAssistantPreviewInstructions(Session session, JObject rawInput)
+    {
+        static JObject Error(string message) => new() { ["success"] = false, ["error"] = message };
+        User user = session.User;
+        if (!CanInspectInstructions(user))
+        {
+            return Error("Viewing instructions requires chat, settings and thread access.");
+        }
+        string mode = rawInput.Value<string>("instructionId") ?? InstructionIds.Chat;
+        if (!InstructionIds.All.Contains(mode))
+        {
+            return Error("Unknown instruction mode.");
+        }
+        string threadId = rawInput.Value<string>("threadId");
+        string error = null;
+        bool existing = !string.IsNullOrEmpty(threadId);
+        using IDisposable lease = existing ? WorkspaceOperationCoordinator.TryBegin(user, threadId, rawInput.Value<string>("expectedWorkspace"),
+            out error, requireCodeExpectation: true, expectedScope: rawInput.Value<string>("expectedScope")) : null;
+        if (existing && lease is null)
+        {
+            return Error(error);
+        }
+        InstructionPreview preview = new(user);
+        string assistantId = rawInput.Value<string>("assistantId") ?? AssistantService.GetActiveAssistantId(preview.Settings, user);
+        JObject thread = existing ? (JObject)ThreadStorageService.GetThread(user, threadId)?.DeepClone()
+            : new JObject { ["assistantId"] = assistantId, ["messages"] = new JArray() };
+        if (thread is null || (thread.Value<string>("mode") == ThreadModes.Code && !user.HasPermission(LLMAssistantAPI.PermCodeMode)))
+        {
+            return Error("This chat is unavailable.");
+        }
+        assistantId = thread.Value<string>("assistantId") ?? assistantId;
+        if (rawInput["draft"] is JObject draft)
+        {
+            if (draft.Value<string>("id") != assistantId)
+            {
+                return Error("The assistant changed. Reopen the editor.");
+            }
+            string validation = AssistantService.ValidateAssistant(draft, assistantId, preview.Settings);
+            if (validation is not null)
+            {
+                return Error(validation);
+            }
+            preview.Settings.AddAnnotation(preview);
+            JObject assistants = (JObject)preview.Settings["assistants"];
+            JObject original = assistants[assistantId] as JObject;
+            JObject edited = AssistantService.MergeForSave(draft, original, original?.Value<bool>("isBuiltIn") == true);
+            edited["_scope"] = "draft";
+            assistants[assistantId] = edited;
+        }
+        if (rawInput.Value<bool>("sourceOnly"))
+        {
+            string model = await LLMModelLookup.ResolveEffectiveModelIdAsync(rawInput.Value<string>("model"), session);
+            preview.Describe(assistantId, mode, await LLMModelLookup.GetByIdAsync(model, session), user);
+            return new JObject { ["success"] = true, ["source"] = preview.Source, ["model"] = model, ["assistantId"] = assistantId };
+        }
+        string sample = rawInput.Value<string>("sampleInput");
+        string message = sample ?? rawInput.Value<string>("message");
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            string id = Guid.NewGuid().ToString("N");
+            ((JArray)thread["messages"]).Add(new JObject { ["id"] = id, ["parentId"] = thread["activeLeafId"], ["role"] = Roles.User, ["content"] = message });
+            thread["activeLeafId"] = id;
+        }
+        rawInput["instructionId"] = mode;
+        PreparedTurn turn = await TurnSetupService.PrepareAsync(session, threadId ?? Guid.NewGuid().ToString("N"), thread, rawInput,
+            null, Program.GlobalProgramCancel, dryRun: true, preview: preview);
+        if (turn is null)
+        {
+            return Error("Cancelled.");
+        }
+        JObject result = preview.Snapshot(turn.Input, turn.AssistantId);
+        result["success"] = true;
+        result["wouldCompact"] = turn.WouldCompact;
+        if (!string.IsNullOrWhiteSpace(sample))
+        {
+            turn.Input.ConversationId = null;
+            result["response"] = await LLMDispatcher.Generate(turn.Input, Program.GlobalProgramCancel);
+        }
+        return result;
+    }
+
+    private static bool CanInspectInstructions(User user) => user.HasPermission(LLMAssistantAPI.PermChat)
+        && user.HasPermission(LLMAssistantAPI.PermThreads) && user.HasPermission(LLMAssistantAPI.PermSettings);
+
+    private static bool WantsInstructions(Session session, JObject thread, JObject input)
+        => input["inspectInstructions"]?.Type == JTokenType.Boolean && input.Value<bool>("inspectInstructions")
+            && CanInspectInstructions(session.User)
+            && (thread.Value<string>("mode") != ThreadModes.Code || session.User.HasPermission(LLMAssistantAPI.PermCodeMode));
+
     /// <summary>Test-runs an unsaved instruction text against the LLM with a sample user message,
-    /// without persisting anything (no thread, no memory write). Used by the assistant editor's
-    /// per-tab "Test" button so users can verify a persona/instruction <i>before</i> saving.
+    /// without persisting anything. Legacy single-message route. The editor uses LLMAssistantPreviewInstructions.
     /// <para>Variable substitution (<c>{{userName}}</c>, <c>{{currentDate}}</c>, etc.) is applied
     /// just like a real chat call, so previews honor the user's profile.</para></summary>
     public static async Task<JObject> LLMAssistantTestInstruction(Session session, JObject rawInput)
@@ -1017,12 +1107,18 @@ public static class ChatEndpoints
         MemoryExtractionSlot memorySlot = null;
         try
         {
-            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, rawInput, frame => SendWsFrame(socket, frame), cts.Token, approvalMode: approvalMode);
+            InstructionPreview inspection = WantsInstructions(session, thread, rawInput) ? new(session.User) : null;
+            PreparedTurn prepared = await TurnSetupService.PrepareAsync(session, threadId, thread, rawInput, frame => SendWsFrame(socket, frame), cts.Token, approvalMode: approvalMode, preview: inspection);
             if (prepared is null)
             {
                 // Stopped during setup, before a single token was ever requested: nothing to persist.
                 scope.MarkIdle();
                 return;
+            }
+            // Only the initiating socket gets this snapshot. It is never written to the thread or a shared log.
+            if (inspection is not null)
+            {
+                await SendWsFrame(socket, new JObject { ["instructions"] = inspection.Snapshot(prepared.Input, prepared.AssistantId) });
             }
             CancelToolTurnOnClose(socket, cts, prepared.EnabledTools.Count > 0, () => memorySlot?.Cancel());
             if (prepared.ToolsUnsupportedModel is not null)
@@ -1406,11 +1502,18 @@ public static class ChatEndpoints
                 input.BackendId = L.BackendId;
                 input.Device = L.Device;
                 input.EnableThinking = enableThinking;
+                input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
                 ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ReadTopP(rawInput));
                 AttachTools(input, enabledTools, session, assistantId, forceToolId);
                 if (cts.IsCancellationRequested)
                 {
                     return;
+                }
+                if (WantsInstructions(session, thread, rawInput))
+                {
+                    InstructionPreview inspection = new(session.User, settings);
+                    inspection.Describe(assistantId, instructionId, modelInfo, session.User);
+                    await SendJsonLane(socket, sendLock, lane, new JObject { ["instructions"] = inspection.Snapshot(input, assistantId) });
                 }
                 if (TurnSetupService.ToolsUnsupportedBy(modelInfo, enabledTools) is string unsupported)
                 {

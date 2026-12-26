@@ -4,7 +4,7 @@ using Xunit;
 namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 /// <summary>Pins the composer's Thinking toggle wiring in the shipped page and scripts (no browser runs in this project): the button sits
-/// in the chat panel's composer, a click cycles Auto → On → Off and is remembered, and every request built by <c>llmaBuildPayload</c>
+/// in the chat panel's composer, a menu selects Auto, On or Off and is remembered, and every request built by <c>llmaBuildPayload</c>
 /// (send, edit, regenerate, compare) carries <c>enableThinking</c> true or false, or leaves it out for Auto so the template default applies.
 /// The server side of the field is <see cref="WebAPI.ChatEndpoints.ReadOptionalBool(Newtonsoft.Json.Linq.JObject, string)"/>.</summary>
 public class ThinkingToggleWiringTests
@@ -34,7 +34,7 @@ public class ThinkingToggleWiringTests
     }
 
     [Fact]
-    public void ModesCycle_AutoOnOff_AndMapToTheRequestField()
+    public void Modes_AutoOnOff_AndMapToTheRequestField()
     {
         string utils = Read("Assets", "utils.js");
         Assert.Contains("thinkingMode:      'auto'", utils);
@@ -45,13 +45,12 @@ public class ThinkingToggleWiringTests
     }
 
     [Fact]
-    public void Click_CyclesAndRemembersTheMode()
+    public void Menu_SelectsAndRemembersTheMode()
     {
-        string composer = Read("Assets", "chat", "chat-composer.js");
-        Assert.Contains("document.getElementById('llma-thinking-toggle-btn')", composer);
-        Assert.Contains("LLMAState.thinkingMode = llmaNextThinkingMode(LLMAState.thinkingMode);", composer);
-        Assert.Contains("llmaSaveThinkingMode(LLMAState.thinkingMode);", composer);
-        Assert.Contains("LLMAState.thinkingMode = llmaLoadThinkingMode();", composer);
+        string controls = Read("Assets", "chat", "chat-instructions.js");
+        Assert.Contains("llma-thinking-mode", controls);
+        Assert.Contains("llmaSaveThinkingMode(LLMAState.thinkingMode);", controls);
+        Assert.Contains("LLMAState.thinkingMode = llmaLoadThinkingMode();", controls);
     }
 
     [Fact]

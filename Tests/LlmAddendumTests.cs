@@ -322,7 +322,8 @@ public sealed class LlmAddendumTests
     public void TheAssistantEditorOnlyWritesItsOwnValueWhenItHadOneOrTheUserChangedIt()
     {
         string script = Read("Assets", "llmassistant.js");
-        int save = At(script, "async function llmaSaveAssistantFromEditor");
+        int save = At(script, "function llmaReadAssistantDraft");
+        Assert.Contains("const assistant = llmaReadAssistantDraft(name);", script);
         int write = At(script, "assistant.promptAddendum =", save);
         Assert.True(save > 0 && write > save);
         string guard = script[Math.Max(save, write - 160)..write];

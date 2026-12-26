@@ -39,7 +39,7 @@ public static class TurnSetupService
     /// <paramref name="approvalMode"/> is the mode the turn really runs with (null: the one the request or chat names), and <paramref name="unattended"/> says nobody can
     /// answer an approval, so Ask refuses instead of waiting; both only shape what a code-mode chat is told (see <see cref="CodeModePromptService"/>).</summary>
     public static async Task<PreparedTurn> PrepareAsync(Session session, string threadId, JObject thread, JObject rawInput, Func<JObject, Task> notify, CancellationToken ct, bool dryRun = false,
-        string approvalMode = null, bool unattended = false)
+        string approvalMode = null, bool unattended = false, InstructionPreview preview = null)
     {
         string instructionId = rawInput["instructionId"]?.ToString();
         string forceToolId = rawInput["forceToolId"]?.ToString();
@@ -52,7 +52,7 @@ public static class TurnSetupService
         // Assistant is locked to the thread (set at creation). Per-message override would make history
         // confusing; assistant identity is part of the thread's identity.
         string assistantId = thread["assistantId"]?.ToString();
-        JObject settings = SettingsService.GetMergedSettings(session.User);
+        JObject settings = preview?.Settings ?? SettingsService.GetMergedSettings(session.User);
         if (string.IsNullOrEmpty(assistantId))
         {
             assistantId = AssistantService.GetActiveAssistantId(settings, session.User);
@@ -63,6 +63,8 @@ public static class TurnSetupService
         LLMModelInfo modelInfo = await LLMModelLookup.GetByIdAsync(model, session);
         // The saved notes {{userProfile}} shows depend on what the user just said (see MemoryRecall); a dry run records no use.
         string systemPrompt = await ChatEndpoints.ResolveInstructionForTurnAsync(instructionId, assistantId, settings, session, thread, dryRun, ct, modelInfo);
+        preview?.Describe(assistantId, instructionId, modelInfo, session.User);
+        preview?.Record("Assistant instructions", systemPrompt);
         // Attach the tools enabled for this assistant, unless tool calling is switched off for this thread or assistant (see EffectiveToolsEnabled).
         bool toolsOn = ChatEndpoints.EffectiveToolsEnabled(thread, assistantId, settings, session.User);
         List<JObject> enabledTools = toolsOn
@@ -79,16 +81,21 @@ public static class TurnSetupService
         enabledTools = SessionManager.NarrowTools(enabledTools, thread);
         // The chat-model style for the model answering this turn goes right after the instruction, before anything else is appended; its tools task is on when tools are really sent (see LlmAddendumService).
         (systemPrompt, LlmAddendum addendum) = await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, model, modelInfo, enabledTools.Count > 0);
+        preview?.Record("Model style", systemPrompt);
         // A chat in code mode is told how to work as a coding agent. The text never changes within a chat, so it goes early, where it keeps the reused prefix long (see CodeModePromptService).
         systemPrompt = CodeModePromptService.Append(systemPrompt, session.User, thread, enabledTools, modelInfo, ContextWindowService.Resolve(modelInfo, settings, thread));
+        preview?.Record("Code mode", systemPrompt);
         bool roleplay = AssistantResolver.Resolve(assistantId, session.User, settings).Roleplay;
         systemPrompt += RoleplayGuidance(thread, roleplay);
         systemPrompt = thread.Value<bool>("taskInCharacter")
             ? systemPrompt + "\n\nStay in character. Write only your contribution to the scene. Do not speak for the user or add a work report."
             : SessionManager.AppendSessionNote(systemPrompt, thread);
+        preview?.Record("Roleplay and session", systemPrompt);
         systemPrompt = PromptAssetService.AppendIndex(systemPrompt, enabledTools, session.User, thread);
+        preview?.Record("Skills", systemPrompt);
         // A chat with a code tool also follows the workspace's own AGENTS.md (or CLAUDE.md).
         systemPrompt = ProjectInstructionsService.Append(systemPrompt, session.User, thread, enabledTools, ContextWindowService.Resolve(modelInfo, settings, thread), rawInput["expectedScope"]?.ToString());
+        preview?.Record("Project instructions", systemPrompt);
         // The chat's working memory goes last, verbatim, and is never summarized (see WorkingMemoryService). It is read again after a compaction, which may update it.
         // The section is kept: the budget reports it as its own slice, apart from the instructions around it.
         string basePrompt = systemPrompt;
@@ -120,6 +127,7 @@ public static class TurnSetupService
                 toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
             }
         }
+        preview?.Record("Working memory", systemPrompt);
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
@@ -177,6 +185,7 @@ public static class TurnSetupService
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
+        input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget, messageLimitOmitted);

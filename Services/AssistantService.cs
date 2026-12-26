@@ -149,7 +149,7 @@ public static class AssistantService
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>Validates a save payload. Returns null when acceptable, else a user-facing message.</summary>
-    private static string ValidateAssistant(JObject data, string id, JObject mergedSettings)
+    internal static string ValidateAssistant(JObject data, string id, JObject mergedSettings)
     {
         if (!IdPattern.IsMatch(id))
         {
@@ -208,7 +208,7 @@ public static class AssistantService
 
     /// <summary>Merges a save payload onto the stored record: editor fields + built-in instruction modes
     /// from the payload, everything else preserved; <c>isBuiltIn</c> forced from stored state.</summary>
-    private static JObject MergeForSave(JObject payload, JObject existing, bool storedIsBuiltIn)
+    internal static JObject MergeForSave(JObject payload, JObject existing, bool storedIsBuiltIn)
     {
         JObject result = existing is null ? [] : (JObject)existing.DeepClone();
         result["id"] = payload["id"];
