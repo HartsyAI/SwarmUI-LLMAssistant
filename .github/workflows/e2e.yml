@@ -13,7 +13,7 @@ on:
 
 # Keep all shards on a complete engine release, including while NuGet is indexing the next one.
 env:
-  HartsyInferenceVersion: '[2.0.0-alpha.498]'
+  HartsyInferenceVersion: '[2.0.0-alpha.521]'
 
 jobs:
   # Pull requests only: the unit tests (on the first runner), and the browser specs the pull request adds or changes, split test by test over
