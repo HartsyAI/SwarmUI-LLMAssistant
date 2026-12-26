@@ -1397,6 +1397,12 @@ Build the engine first (`HartsyInference.{LLM,Cpu,Cuda,Vulkan}` at `net8.0`), an
 
 ## Troubleshooting
 
+**What did LLM Assistant send to the model?**
+
+For the system message alone, use **Instructions** in chat. To inspect all chat generation requests, set SwarmUI's **Server Configuration > Logs > Log Level** to **Verbose** or launch with `--loglevel Verbose`. Search the server logs for `[LLMAssistant][Request]` and follow the same request ID across `SystemPrompt`, `Messages`, `Tools`, `Parameters` and `RawRequest`. Each tool round and background generation has its own ID.
+
+`RawRequest` shows the outgoing chat JSON or the native HartsyInference text request before the engine renders the model's template. Null local sampling fields leave the choice to the engine. HTTP headers, media bytes and attachment URLs are omitted. **Verbose logs can contain private conversations, memory, tool results and secrets typed into text across all users.** Use Verbose only while diagnosing a problem, review logs before sharing and restore the previous level afterward.
+
 **A local backend stays at "Will now load..." after I add it or restart SwarmUI.**
 Match the backend number in the log to its card under `Server > Backends`. If you added an experimental backend by mistake, switch it off and restart SwarmUI to clear the pending load. Leave **Show Advanced** off and use **LLM: Local (HartsyInference GGUF)**. It should show **running** before you send a message. The model loads on the first request.
 
