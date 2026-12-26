@@ -1399,7 +1399,9 @@ Build the engine first (`HartsyInference.{LLM,Cpu,Cuda,Vulkan}` at `net8.0`), an
 
 **What did LLM Assistant send to the model?**
 
-For the system message alone, use **Instructions** in chat. To inspect all chat generation requests, set SwarmUI's **Server Configuration > Logs > Log Level** to **Verbose** or launch with `--loglevel Verbose`. Search the server logs for `[LLMAssistant][Request]` and follow the same request ID across `SystemPrompt`, `Messages`, `Tools`, `Parameters` and `RawRequest`. Each tool round and background generation has its own ID.
+For the system message alone, use **Instructions** in chat. To inspect all chat generation requests, set SwarmUI's **Server Configuration > Logs > Log Level** to **Verbose** or launch with `--loglevel Verbose`. Open **Server > Logs**, select **Verbose** and filter for `[LLMAssistant][Request]`. Replace the filter with the 12-character ID from the request you want. Each tool round and background generation has its own ID.
+
+Read `SystemPrompt` for the full instructions and `Messages` for numbered turns by role. System turns refer back to their instructions by number. `Parameters` summarizes the settings the provider supplied, and `Tools` shows the indented definitions. For scripts, parse only `RawRequest`, which keeps the redacted payload on one line as compact JSON.
 
 `RawRequest` shows the outgoing chat JSON or the native HartsyInference text request before the engine renders the model's template. Null local sampling fields leave the choice to the engine. HTTP headers, media bytes and attachment URLs are omitted. **Verbose logs can contain private conversations, memory, tool results and secrets typed into text across all users.** Use Verbose only while diagnosing a problem, review logs before sharing and restore the previous level afterward.
 

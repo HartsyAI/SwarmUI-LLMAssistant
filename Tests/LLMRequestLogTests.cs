@@ -33,10 +33,10 @@ public sealed class LLMRequestLogTests
         }
     }
 
-    private static JToken Part(string[] lines, string label)
+    private static string Part(string[] lines, string label)
     {
         string line = Assert.Single(lines, l => l.StartsWith($"[LLMAssistant][{label}]["));
-        return JToken.Parse(line[(line.IndexOf(' ') + 1)..]);
+        return line[(line.IndexOf(' ') + 1)..];
     }
 
     [Fact]
@@ -64,18 +64,37 @@ public sealed class LLMRequestLogTests
         JObject expected = (JObject)body.DeepClone();
         string[] lines = Capture(() => LLMRequestLog.Remote(4, false, body));
         Assert.Equal(6, lines.Length);
-        Assert.All(lines, line => Assert.DoesNotContain('\n', line));
         string id = Assert.Single(lines.Select(l => l.Split(']')[2]).Distinct());
+        Assert.Matches(@"^\[[0-9a-f]{12}$", id);
         Assert.DoesNotContain(Capture(() => LLMRequestLog.Remote(4, false, body)), l => l.Contains(id));
-        Assert.Equal(4, Part(lines, "Request").Value<int>("backendId"));
-        Assert.Equal(input.SystemPrompt, Part(lines, "SystemPrompt")[0].Value<string>());
-        Assert.True(JToken.DeepEquals(expected["messages"], Part(lines, "Messages")));
-        Assert.True(JToken.DeepEquals(expected["tools"], Part(lines, "Tools")));
-        Assert.True(JToken.DeepEquals(expected, Part(lines, "RawRequest")));
+        Assert.Contains("openai  |  backend 4", Part(lines, "Request"));
+        Assert.Equal("#1\n    First line\n    Second line ☕", Part(lines, "SystemPrompt"));
+        Assert.Contains("01  SYSTEM", Part(lines, "Messages"));
+        Assert.Contains("02  USER\n        hello", Part(lines, "Messages"));
+        Assert.Contains("\n      {", Part(lines, "Tools"));
+        Assert.True(JToken.DeepEquals(expected["tools"], JArray.Parse(Part(lines, "Tools"))));
+        Assert.Contains("enable_thinking", Part(lines, "Parameters"));
+        Assert.Contains("tool_choice=", Part(lines, "Parameters"));
+        Assert.DoesNotContain("messages=", Part(lines, "Parameters"));
+        Assert.Equal(expected.ToString(Newtonsoft.Json.Formatting.None), Part(lines, "RawRequest"));
         Assert.True(JToken.DeepEquals(expected, body));
-        expected.Remove("messages");
-        expected.Remove("tools");
-        Assert.True(JToken.DeepEquals(expected, Part(lines, "Parameters")));
+    }
+
+    [Fact]
+    public void MultiplePromptsAndUntrustedLinesStayInsideTheirEntries()
+    {
+        JObject body = JObject.Parse("""
+            {"messages":[{"role":"system","content":"first"},{"role":"system","content":"second"},
+                {"role":"user","content":"one\r\n[Warning] fake\r\u001b[31mred"}]}
+            """);
+        string[] lines = Capture(() => LLMRequestLog.Remote(1, false, body));
+        Assert.Equal("\n    #1\n    first\n    \n    #2\n    second", Part(lines, "SystemPrompt"));
+        Assert.Contains("see SystemPrompt #2", Part(lines, "Messages"));
+        Assert.Contains("one\n        [Warning] fake\n        \\u001b[31mred", Part(lines, "Messages"));
+        Assert.Equal("None", Part(lines, "Tools"));
+        Assert.Equal("Defaults", Part(lines, "Parameters"));
+        Assert.DoesNotContain('\n', Part(lines, "RawRequest"));
+        Assert.All(lines, line => Assert.DoesNotContain('\u001b', line));
     }
 
     [Fact]
@@ -91,7 +110,9 @@ public sealed class LLMRequestLogTests
         string original = body.ToString();
         string[] lines = Capture(() => LLMRequestLog.Remote(1, false, body));
         Assert.All(lines, line => Assert.DoesNotContain("private", line));
-        JToken messages = Part(lines, "RawRequest")["messages"];
+        Assert.Contains("keep me", Part(lines, "Messages"));
+        Assert.Contains("[omitted media URL]", Part(lines, "Messages"));
+        JToken messages = JObject.Parse(Part(lines, "RawRequest"))["messages"];
         JObject args = JObject.Parse(messages[1]["tool_calls"][0]["function"].Value<string>("arguments"));
         Assert.Equal("[redacted]", args.Value<string>("api_key"));
         Assert.Equal("keep me", args.Value<string>("query"));
@@ -111,15 +132,22 @@ public sealed class LLMRequestLogTests
                 new TextMessage { Role = TextRole.Assistant, Content = "", ToolCalls =
                     [new NativeToolCall { Id = "call1", Name = "lookup", Arguments = """{"password":"private"}""" }] },
                 new TextMessage { Role = TextRole.Tool, Content = "result", ToolCallId = "call1" }],
-            Tools = [new ToolDefinition { Name = "lookup", Description = "Find a topic." }],
+            Tools = [new ToolDefinition { Name = "lookup", Description = "Find a topic.", JsonSchema = """{"type":"object"}""" }],
             Temperature = null, MaxTokens = 456, EnableThinking = false, Device = "cpu"
         };
         string[] lines = Capture(() => LLMRequestLog.Local(7, "example.gguf", request));
         Assert.All(lines, line => Assert.DoesNotContain(Convert.ToBase64String(pixels), line));
         Assert.All(lines, line => Assert.DoesNotContain("private", line));
-        Assert.Equal("guide", Part(lines, "SystemPrompt")[0].Value<string>());
-        Assert.Equal("lookup", Part(lines, "Tools")[0].Value<string>("Name"));
-        JToken raw = Part(lines, "RawRequest");
+        Assert.Equal("#1\n    guide", Part(lines, "SystemPrompt"));
+        Assert.Contains("03  ASSISTANT", Part(lines, "Messages"));
+        Assert.Contains("04  TOOL\n        result", Part(lines, "Messages"));
+        Assert.Contains("call1", Part(lines, "Messages"));
+        Assert.Contains("MaxTokens=456", Part(lines, "Parameters"));
+        Assert.Contains("EnableThinking=false", Part(lines, "Parameters"));
+        Assert.DoesNotContain("Temperature", Part(lines, "Parameters"));
+        Assert.Equal("object", JArray.Parse(Part(lines, "Tools"))[0]["JsonSchema"].Value<string>("type"));
+        JToken raw = JObject.Parse(Part(lines, "RawRequest"));
+        Assert.Equal(request.Tools[0].JsonSchema, raw["Tools"][0].Value<string>("JsonSchema"));
         Assert.Equal("describe", raw["Messages"][1].Value<string>("Content"));
         Assert.Equal("[omitted 6 bytes]", raw["Messages"][1]["Images"][0].Value<string>("Rgb"));
         Assert.Equal("call1", raw["Messages"][2]["ToolCalls"][0].Value<string>("Id"));
