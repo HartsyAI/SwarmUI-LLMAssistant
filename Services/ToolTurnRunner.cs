@@ -112,7 +112,7 @@ public interface IToolTurnSink
     /// <summary>A call the turn never ran (the round limit, an error or a stop), with its stand-in result: <c>{id, name, result}</c>.</summary>
     Task ToolNotRun(JObject result);
 
-    /// <summary>Whether the user on the other end can answer an approval request. A sink that cannot (a voice call, a collector) makes a
+    /// <summary>Whether the user on the other end can answer an approval request. A sink that cannot (a headless voice call, a collector) makes a
     /// call that needs approval fail with an explanation instead of waiting for an answer that will never come.</summary>
     bool CanApprove => false;
 

@@ -94,7 +94,22 @@ public sealed class ToolApprovalGate(string mode, string owner, string threadId,
             ["risk"] = risk.ToString().ToLowerInvariant(),
             ["mode"] = Mode,
         });
-        string answer = await request.Answer;
+        string answer;
+        if (sink is VoiceWsSink voice)
+        {
+            try
+            {
+                answer = await request.Answer.WaitAsync(voice.ApprovalTimeout, ct);
+            }
+            catch (TimeoutException)
+            {
+                return Denied(toolId, "unavailable");
+            }
+            ct.ThrowIfCancellationRequested();
+            // A voice turn never carries an approval forward to a future call.
+            return answer == "allow" && sink.IsOpen ? null : Denied(toolId, "user");
+        }
+        answer = await request.Answer;
         if (answer == "allow_chat" && !string.IsNullOrEmpty(threadId))
         {
             _grants.Add(owner, threadId, grantKey);
