@@ -382,6 +382,8 @@ Muse Spark (engine family `muse-spark`) is parsed by the engine itself: its own 
 
 All of these reach the same `tool_call` / `tool_result` events on `LLMAssistantSendMessageWS`. The voice routes use their own shape (`native_tool_call` / `tool_result` / `done`, see [Streaming frames](#streaming-frames)), and `LLMAssistantVoiceTurnWS` runs on any provider with the same loop.
 
+Interactive voice clients can connect to `LLMAssistantVoiceTurnAskWS` with the same start frame. It uses the Ask policy. Read-only tools can run immediately. Other calls wait for a `tool_approval` frame to be answered via `LLMAssistantResolveToolApproval` with the supplied `approvalId` and a decision of `allow` or `deny`. An approval covers one call. There is no standing voice grant. The wait expires after 90 seconds, and disconnecting cancels the turn. Clients that require confirmation should stop if this route is unavailable.
+
 ### Running a tool yourself
 
 Type `/` in the composer to get a searchable picker of every tool enabled for the current assistant. Pick one, fill in the form, and it runs directly, with no model in the loop. The call is persisted into the thread exactly like a model-driven one.
