@@ -102,7 +102,7 @@ public static class TurnSetupService
         string memorySection = WorkingMemoryService.Section(session.User, thread);
         systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
         // A conversation near the model's window is summarized first, so this request fits. The tools' definitions take room in it too.
-        List<JObject> offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId);
+        List<JObject> offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId, settings);
         // Everything here is sized at this model's measured rate for its text (see TokenCalibrationService), so the trigger and the fit agree.
         double tokensPerChar = TokenCalibrationService.RatioFor(session.User, model);
         int toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
@@ -123,7 +123,7 @@ public static class TurnSetupService
             {
                 // The chat has a summary now, so recall_history is offered from this turn on, not only from the next one; its definition joins the tokens.
                 enabledTools = SessionManager.NarrowTools(RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn), thread);
-                offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId);
+                offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId, settings);
                 toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
             }
         }

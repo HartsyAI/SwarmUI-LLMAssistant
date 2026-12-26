@@ -640,8 +640,10 @@ function llmaSetupParamsPopover() {
     if (!btn || !popover) return;
 
     let cleanup = null;
-    let topPChanged = false;
-    document.getElementById('llma-p-top-p')?.addEventListener('input', () => { topPChanged = true; });
+    let changed = new Set();
+    for (let key of ['temperature', 'max-tokens', 'top-p']) {
+        document.getElementById('llma-p-' + key)?.addEventListener('input', () => changed.add(key));
+    }
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
         llmaCloseAllPopovers(popover);
@@ -655,12 +657,13 @@ function llmaSetupParamsPopover() {
             const assistantId = LLMAState.activeThreadAssistantId || LLMAState.activeAssistantId;
             const assistant = LLMAState.assistants.find(a => a.id === assistantId);
             const get = (k) => tp[k] ?? d[k];
-            llmaSetEl('llma-p-temperature',     get('temperature')        ?? 0.8);
-            llmaSetEl('llma-p-max-tokens',      get('maxTokens')          ?? 4096);
-            llmaSetEl('llma-p-top-p',           tp.topP ?? assistant?._effectiveParameters?.topP ?? d.topP ?? 0.9);
+            const effective = key => tp[key] ?? assistant?._effectiveParameters?.[key] ?? d[key];
+            llmaSetEl('llma-p-temperature',     effective('temperature') ?? 0.8);
+            llmaSetEl('llma-p-max-tokens',      effective('maxTokens')   ?? 4096);
+            llmaSetEl('llma-p-top-p',           effective('topP')        ?? 0.9);
             llmaSetEl('llma-p-context',         get('maxContextMessages') ?? 0);
             llmaSetEl('llma-p-loops',           get('loops')              ?? 0);
-            topPChanged = false;
+            changed.clear();
         }
 
         if (open) {
@@ -677,10 +680,11 @@ function llmaSetupParamsPopover() {
                 let value = parseFloat(document.getElementById(id)?.value);
                 return Number.isFinite(value) ? value : undefined;
             };
+            let previous = LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams;
             let params = {
-                temperature:     readNumber('llma-p-temperature'),
-                maxTokens:       parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined,
-                topP:               topPChanged ? readNumber('llma-p-top-p') : (LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams)?.topP,
+                temperature:        changed.has('temperature') ? readNumber('llma-p-temperature') : previous?.temperature,
+                maxTokens:          changed.has('max-tokens') ? parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined : previous?.maxTokens,
+                topP:               changed.has('top-p') ? readNumber('llma-p-top-p') : previous?.topP,
                 maxContextMessages: parseInt(document.getElementById('llma-p-context')?.value, 10) || 0,
                 // Clamped to the input's range; unset (0) leaves the saved and backend defaults in force and shows them next time.
                 loops:              llmaReadBoundedInt('llma-p-loops') || undefined,

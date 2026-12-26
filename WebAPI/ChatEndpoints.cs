@@ -1389,13 +1389,13 @@ public static class ChatEndpoints
     }
 
     /// <summary>The enabled tools as a request offers them: each tool's handler may enrich its definition for this user.</summary>
-    internal static List<JObject> OfferedTools(List<JObject> enabledTools, Session session, string assistantId)
+    internal static List<JObject> OfferedTools(List<JObject> enabledTools, Session session, string assistantId, JObject settings = null)
     {
         List<JObject> offered = [];
         foreach (JObject tool in enabledTools ?? [])
         {
             ToolHandler handler = ToolRegistryService.GetHandler(tool["handlerId"]?.ToString());
-            offered.Add(handler is null ? tool : handler.EnrichForUser(tool, session, assistantId));
+            offered.Add(handler is null ? tool : handler.EnrichForTurn(tool, session, assistantId, settings));
         }
         return offered;
     }

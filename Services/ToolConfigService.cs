@@ -31,6 +31,9 @@ public static class ToolConfigService
     /// <summary>Returns the effective config block for a tool: user defaults overlaid with the
     /// resolved assistant's config. Empty JObject if nothing is set.</summary>
     public static JObject GetConfig(string toolId, User user, string assistantId = null)
+        => GetConfig(toolId, user, assistantId, null);
+
+    public static JObject GetConfig(string toolId, User user, string assistantId, JObject settings)
     {
         if (string.IsNullOrEmpty(toolId))
         {
@@ -47,7 +50,7 @@ public static class ToolConfigService
         }
         if (!string.IsNullOrEmpty(assistantId) && user is not null)
         {
-            ResolvedAssistant resolved = AssistantResolver.Resolve(assistantId, user);
+            ResolvedAssistant resolved = AssistantResolver.Resolve(assistantId, user, settings);
             if (resolved.ToolConfig.TryGetValue(toolId, out JObject asstConfig) && asstConfig is not null)
             {
                 merged.Merge(asstConfig.DeepClone(), DeepMerge);

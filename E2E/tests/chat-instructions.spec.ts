@@ -25,6 +25,9 @@ async function checkDraft(llm: import('@playwright/test').Page) {
     await expect(llm.locator('#llma-asst-name')).toHaveValue('Swarmie');
     await expect(llm.locator('#llma-instr-mode')).toHaveValue('chat');
     await llm.locator('#llma-instr-area').fill('UNSAVED marker {{assistantName}}');
+    await llm.locator('.llma-params-section > summary').click();
+    await llm.locator('#llma-asst-temperature').fill('0.2');
+    await llm.locator('#llma-asst-max-tokens').fill('512');
     await llm.locator('#llma-instr-preview').click();
     await expect(llm.locator('#llma-draft-prompt')).toContainText('UNSAVED marker Swarmie');
     await llm.locator('#llma-instr-test-btn').click();
@@ -35,11 +38,28 @@ async function checkDraft(llm: import('@playwright/test').Page) {
     expect(sample.messages[0].content).toContain('UNSAVED marker Swarmie');
     expect(sample.messages.some((m: any) => m.content == 'probe complete')).toBeTruthy();
     expect(sample.tools).toEqual(sent.tools);
+    expect(sample.temperature).toBeCloseTo(0.2);
+    expect(sample.max_tokens ?? sample.max_completion_tokens).toBe(512);
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     let next = await api(llm, 'LLMAssistantPreviewInstructions', { threadId, model: 'mock-model' });
     expect(next.prompt).toBe(sent.messages[0].content);
     expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.messages).toHaveLength(2);
 }
+
+test('tool descriptions use the unsaved assistant config for this sample only', async ({ llm }) => {
+    let draft = { id: 'draft-caption', name: 'Draft caption', instructions: { chat: 'Caption it' },
+        toolsEnabled: true, enabledToolIds: ['caption_image'], toolConfig: { caption_image: { defaultStyle: 'artistic' } } };
+    for (let style of ['artistic', 'technical']) {
+        draft.toolConfig.caption_image.defaultStyle = style;
+        let sampleInput = 'caption config probe ' + style;
+        let result = await api(llm, 'LLMAssistantPreviewInstructions', { model: 'mock-model', assistantId: draft.id, draft, sampleInput });
+        expect(result.success, result.error).toBe(true);
+        let sample = (await mockRequests()).find(r => r.messages.at(-1).content == sampleInput);
+        let tool = sample.tools.find((t: any) => t.function.name == 'caption_image');
+        expect(tool.function.description).toContain('default style (`' + style + '`)');
+    }
+    expect((await api(llm, 'LLMAssistantGetAssistants')).assistants.some((a: any) => a.id == draft.id)).toBe(false);
+});
 
 test('remote reasoning streams separately and visibility can change without resending', async ({ llm }, testInfo) => {
     await setScenarios([{ match: 'reason probe', rounds: [{ reasoning: 'A returned detail.', text: 'The answer.' }] }]);

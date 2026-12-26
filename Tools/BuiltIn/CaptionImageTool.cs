@@ -38,6 +38,9 @@ public class CaptionImageTool : ToolHandler
     };
 
     public override JObject EnrichForUser(JObject toolDef, Session session, string assistantId = null)
+        => EnrichForTurn(toolDef, session, assistantId, null);
+
+    public override JObject EnrichForTurn(JObject toolDef, Session session, string assistantId, JObject settings)
     {
         if (toolDef is null)
         {
@@ -59,7 +62,7 @@ public class CaptionImageTool : ToolHandler
         // Mention the per-assistant default style if one is configured.
         if (session?.User is not null)
         {
-            string defaultStyle = ToolConfigService.GetConfig(HandlerId, session.User, assistantId)[ConfigDefaultStyle]?.ToString();
+            string defaultStyle = ToolConfigService.GetConfig(HandlerId, session.User, assistantId, settings)[ConfigDefaultStyle]?.ToString();
             if (!string.IsNullOrEmpty(defaultStyle) && StyleInstructions.ContainsKey(defaultStyle))
             {
                 string desc = enriched["description"]?.ToString() ?? "";
