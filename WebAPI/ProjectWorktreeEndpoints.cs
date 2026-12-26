@@ -83,6 +83,8 @@ public static class ProjectWorktreeEndpoints
             return Fail("This chat already has a worktree for that project member.");
         (Workspace source, string memberError) = ProjectStore.ResolveMember(user, thread.Value<string>("projectId"), workspaceId, thread.Value<long?>("projectRevision"));
         if (source is null) return Fail(memberError);
+        using IDisposable sourceExecution = WorkspaceOperationCoordinator.TryBeginPhysicalRoots([ProjectWorktrees.Canonical(source.Root)], out string busyError);
+        if (sourceExecution is null) return Fail(busyError);
         (JObject checkedThread, string checkError) = SessionManager.ChangeScope(user, threadId, current => current);
         if (checkedThread is null) return Fail(checkError);
         (JObject record, string createError) = await ProjectWorktrees.Create(user, source, CancellationToken.None);

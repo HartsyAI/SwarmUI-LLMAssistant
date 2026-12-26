@@ -127,6 +127,8 @@ public static class WorkspaceEndpoints
         {
             return Task.FromResult(new JObject { ["success"] = false, ["error"] = $"There is no instructions template named '{template}'." });
         }
+        using IDisposable rootLease = WorkspaceOperationCoordinator.TryBeginRootRead();
+        if (rootLease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = WorkspaceOperationCoordinator.ChangeInProgress });
         string id = WorkspaceService.Create(session.User, name, out string error, out bool created);
         if (id is null)
         {
@@ -135,6 +137,12 @@ public static class WorkspaceEndpoints
         JObject reply = new() { ["success"] = true, ["id"] = id };
         if (created && wanted != ProjectInstructionsScaffold.Blank && WorkspaceService.Resolve(session.User, id) is Workspace made)
         {
+            using IDisposable execution = WorkspaceOperationCoordinator.TryBeginPhysicalRoots([ProjectWorktrees.Canonical(made.Root)], out string busyError);
+            if (execution is null)
+            {
+                reply["warning"] = busyError;
+                return Task.FromResult(reply);
+            }
             string written = ProjectInstructionsScaffold.Write(made, wanted, CodeModePromptService.SharedCodeSettings(), out string scaffoldError);
             if (written is null)
             {
@@ -155,6 +163,8 @@ public static class WorkspaceEndpoints
     {
         using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = scopeError });
+        using IDisposable execution = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError, direct: true);
+        if (execution is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = executionError });
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure);
         if (workspace is null)
         {
@@ -378,6 +388,8 @@ public static class WorkspaceEndpoints
     {
         using IDisposable lease = WorkspaceOperationCoordinator.TryBegin(session.User, threadId, expectedWorkspace, out string scopeError, requireCodeExpectation: true, expectedScope: expectedScope);
         if (lease is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = scopeError });
+        using IDisposable execution = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError, direct: true);
+        if (execution is null) return Task.FromResult(new JObject { ["success"] = false, ["error"] = executionError });
         Workspace workspace = WorkspaceFor(session, threadId, out JObject failure, workspaceId);
         if (workspace is null)
         {

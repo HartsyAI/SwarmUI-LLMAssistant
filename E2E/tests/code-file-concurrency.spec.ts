@@ -2,7 +2,7 @@ import { test, expect, api, reopen, openTab, send, lastAssistant, setScenarios, 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-test('two chats approve concurrent creates in one workspace', async ({ llm }, testInfo) => {
+test('a second chat is told the workspace is busy and can retry after the first finishes', async ({ llm }, testInfo) => {
     test.setTimeout(180_000);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'llma-chat-race-'));
     const rootId = 'race-' + Date.now().toString(36), workspace = 'root:' + rootId;
@@ -26,12 +26,19 @@ test('two chats approve concurrent creates in one workspace', async ({ llm }, te
         await setScenarios(['first', 'second'].map(name => ({ match: `race ${name}`, rounds: [
             { toolCalls: [{ name: 'code_write', arguments: { path: 'same.txt', content: name } }] }, { text: `Completed ${name}.` }
         ] })));
-        await Promise.all([send(llm, 'race first'), send(other, 'race second')]);
-        await Promise.all([expect(llm.locator('.llma-tool-approval').last()).toBeVisible(), expect(other.locator('.llma-tool-approval').last()).toBeVisible()]);
+        await send(llm, 'race first');
+        await expect(llm.locator('.llma-tool-approval').last()).toBeVisible();
         await llm.screenshot({ path: testInfo.outputPath('first-chat-approval.png') });
-        await other.screenshot({ path: testInfo.outputPath('second-chat-approval.png') });
-        await Promise.all([llm.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click(), other.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click()]);
-        await Promise.all([expect(lastAssistant(llm)).toContainText('Completed first.'), expect(lastAssistant(other)).toContainText('Completed second.')]);
+        await send(other, 'race second');
+        await expect(other.locator('body')).toContainText('Another chat or task is using this workspace');
+        await expect(other.locator('.llma-tool-approval')).toHaveCount(0);
+        await other.screenshot({ path: testInfo.outputPath('second-chat-workspace-busy.png') });
+        await llm.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click();
+        await expect(lastAssistant(llm)).toContainText('Completed first.');
+        await send(other, 'race second');
+        await expect(other.locator('.llma-tool-approval').last()).toBeVisible();
+        await other.locator('.llma-tool-approval').last().locator('[data-decision="allow"]').click();
+        await expect(lastAssistant(other)).toContainText('Completed second.');
         const results = (await mockRequests()).flatMap((r: any) => (r.messages ?? []).filter((m: any) => m.role === 'tool').map((m: any) => JSON.parse(m.content))).filter((r: any) => r.path === 'same.txt' || /already exists/i.test(r.error || ''));
         expect(results.filter((r: any) => r.success)).toHaveLength(1);
         expect(results.filter((r: any) => r.success === false)).toHaveLength(1);

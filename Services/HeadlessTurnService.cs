@@ -127,8 +127,8 @@ public static class HeadlessTurnService
             {
                 return Fail("A reply is already being written for this chat. Wait for it to finish, or stop it first.", threadId);
             }
-            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, threadId);
-            if (executionLease is null) return Fail("This chat is already running an operation. Wait for it to finish or stop it first.", threadId);
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, threadId, out string executionError);
+            if (executionLease is null) return Fail(executionError, threadId);
             SessionManager.DeliverReports(user, threadId);
             JObject userMessage = new() { ["role"] = Roles.User, ["content"] = message };
             if (documents is not null)

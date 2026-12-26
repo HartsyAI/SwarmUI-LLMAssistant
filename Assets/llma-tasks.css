@@ -29,6 +29,24 @@
 .llma-tasks .input-group { width: 100%; max-width: none; }
 .llma-tasks .llma-schedule-text { min-width: 0; flex: 1 1 240px; }
 .llma-tasks .badge { max-width: 100%; white-space: normal; text-align: left; }
+.llma-schedule-more { position: relative; }
+.llma-schedule-more > summary { cursor: pointer; list-style: none; }
+.llma-schedule-more > summary::-webkit-details-marker { display: none; }
+.llma-schedule-more > div {
+    position: absolute;
+    inset-inline-end: 0;
+    top: calc(100% + 4px);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 10rem;
+    padding: 6px;
+    background: var(--background);
+    border: 1px solid var(--light-border);
+    border-radius: 8px;
+}
+.llma-schedule-more > div .basic-button { text-align: left; }
 .llma-task-history { font-size: 13px; overflow-wrap: anywhere; }
 .llma-task-history pre { white-space: pre-wrap; color: var(--text); }
 .llma-task-row { flex-wrap: wrap; }

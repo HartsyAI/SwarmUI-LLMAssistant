@@ -34,6 +34,21 @@ public static class ScheduleService
     /// <summary>One start per user and schedule, including simultaneous manual, timer and event requests.</summary>
     private static readonly ConcurrentDictionary<(string, string), byte> Starting = new();
 
+    /// <summary>Exclude starts while changing a task's chat association. A queued or running occurrence must finish first.</summary>
+    internal static T WithoutOccurrence<T>(User user, string id, Func<T> action, T busy)
+    {
+        if (!Starting.TryAdd((user.UserID, id), 0)) return busy;
+        try
+        {
+            JObject current = ScheduleStore.Get(user, id);
+            string last = current?[ScheduleFields.LastThreadId]?.ToString();
+            if (TaskRuntime.IsLive(user, id) || !string.IsNullOrEmpty(last)
+                && (BackgroundTurnService.IsLive(user.UserID, last) || GenerationCancellationRegistry.IsActive(last))) return busy;
+            return action();
+        }
+        finally { Starting.TryRemove((user.UserID, id), out _); }
+    }
+
     /// <summary>Whether the loop has been started.</summary>
     public static bool IsRunning => Volatile.Read(ref _started) != 0;
 

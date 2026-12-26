@@ -70,6 +70,8 @@ public static class ScheduleEndpoints
             if (lastRow is not null)
             {
                 schedule["lastStatus"] = lastRow[SessionFields.Status];
+                if (lastRow.Value<bool>("workspaceWait") && TaskRuntime.IsLive(user, schedule.Value<string>("id")))
+                    schedule["workspaceWait"] = true;
             }
         }
         JObject settings = SettingsService.GetMergedSettings(user);
@@ -193,6 +195,17 @@ public static class ScheduleEndpoints
         }
         string id = request["scheduleId"]?.ToString();
         JObject schedule = ScheduleStore.Get(user, id);
+        if (request["stopRun"] is JValue { Type: JTokenType.Boolean, Value: true })
+        {
+            if (schedule is null || !TaskRuntime.TryCancel(user, id)) return Fail("There is no active run to stop.");
+            return new JObject { ["success"] = true, ["id"] = id };
+        }
+        if (request["unlinkChat"] is JValue { Type: JTokenType.String } chat)
+        {
+            if (schedule is null) return Fail("There is no such task.");
+            return ScheduleService.WithoutOccurrence(user, id, () => Unlink(user, schedule, chat.ToString()),
+                Fail("This task is starting or running. Wait for it to finish before unlinking."));
+        }
         if (schedule is not null && request["confirmWorkspaceScope"] is JValue { Type: JTokenType.String } confirmed)
         {
             using IDisposable scopeLease = WorkspaceOperationCoordinator.TryBeginRootRead();
@@ -242,6 +255,42 @@ public static class ScheduleEndpoints
             return error is null ? new JObject { ["success"] = true } : Fail(error);
         }
         return Fail("Choose a task operation.");
+    }
+
+    /// <summary>Detach only the specified source chat, retaining the approved workspace, history and task definition.</summary>
+    internal static JObject Unlink(User user, JObject schedule, string chatId)
+    {
+        if (schedule is null || string.IsNullOrWhiteSpace(chatId)) return Fail("There is no such task or conversation.");
+        JObject task = schedule["task"] as JObject;
+        bool linked = task?.Value<string>("threadId") == chatId;
+        bool creator = schedule.Value<string>(ScheduleFields.CreatedBy) == chatId;
+        if (!linked && !creator) return Fail("This task is no longer linked to that conversation. Refresh and try again.");
+        if (linked)
+        {
+            bool chatTrigger = TaskEvents.Triggers(schedule).Any(t => t.Value<string>("kind") == "idle"
+                || t.Value<string>("kind") == "event" && t.Value<string>("event") is "message" or "reply");
+            bool chatRules = task.Descendants().OfType<JObject>().Any(item => item.Value<string>("scope") == "chat"
+                || item.Value<string>("field")?.StartsWith("chat.", StringComparison.Ordinal) == true);
+            if (chatTrigger || chatRules) return Fail("Edit the task's chat triggers and chat conditions or actions before unlinking it.");
+        }
+        JObject updated = (JObject)schedule.DeepClone();
+        if (creator)
+        {
+            updated.Remove(ScheduleFields.CreatedBy);
+            updated["managedByUser"] = true;
+        }
+        if (linked)
+        {
+            JObject nextTask = (JObject)updated["task"];
+            nextTask.Remove("threadId");
+            if (nextTask.Value<string>("mode") == "linked") nextTask["mode"] = "independent";
+            updated.Remove("persistentId");
+        }
+        // This changes the task's context. Require explicit review before any unattended execution resumes.
+        updated["enabled"] = false;
+        updated.Remove("nextRunAt");
+        if (!ScheduleStore.TryUnlink(user, updated, schedule)) return Fail("The task changed. Refresh and try again.");
+        return new JObject { ["success"] = true, ["schedule"] = updated };
     }
 
     private static JObject Save(User user, JObject request)

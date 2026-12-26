@@ -210,7 +210,7 @@ function seedData(runDir, multiUser = false) {
 }
 
 /** Starts the mock and Swarm; resolves with { stop() } once both answer. */
-export async function startStack({ isolated = false } = {}) {
+export async function startStack({ isolated = false, multiUser = isolated } = {}) {
     let root = swarmRoot();
     let swarmDll = path.join(root, 'src', 'bin', 'live_release', 'SwarmUI.dll');
     if (!fs.existsSync(swarmDll)) {
@@ -245,7 +245,7 @@ export async function startStack({ isolated = false } = {}) {
     await waitFor(`${MOCK_URL}/__health`, 'MockLLM', 30000, mock);
     log(`MockLLM up on ${MOCK_URL}`);
 
-    let seeded = seedData(runDir, isolated);
+    let seeded = seedData(runDir, multiUser);
     let sandbox = buildPrivateRoot(root, isolated, runDir);
     log('starting throwaway SwarmUI (it builds the extension first, which takes a minute or two)...');
     let swarmLogPath = path.join(runDir, 'swarm.log');

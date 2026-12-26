@@ -147,6 +147,15 @@ public static class ToolEndpoints
         // result/asset associates with the active thread. Null for the Settings "Run Test" caller.
         string assistantId = rawInput["assistantId"]?.ToString();
         string threadId = rawInput["threadId"]?.ToString();
+        string handlerId = string.IsNullOrEmpty(toolId) ? null : ToolRegistryService.GetTool(toolId, user: session?.User)?.Value<string>("handlerId");
+        bool threadlessCode = string.IsNullOrEmpty(threadId) && ToolRegistryService.GetHandler(handlerId) is CodeToolBase and not CodeTodoTool;
+        using IDisposable rootRead = threadlessCode ? WorkspaceOperationCoordinator.TryBeginRootRead() : null;
+        if (threadlessCode && rootRead is null)
+            return new JObject { ["success"] = false, ["error"] = WorkspaceOperationCoordinator.ChangeInProgress };
+        string defaultScopeError = null;
+        using IDisposable defaultScope = threadlessCode ? WorkspaceOperationCoordinator.TryBeginPhysicalScope(session.User, new JObject { ["mode"] = "code" }, out defaultScopeError) : null;
+        if (threadlessCode && defaultScope is null)
+            return new JObject { ["success"] = false, ["error"] = defaultScopeError };
         string scopeError = null;
         using IDisposable workspaceLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBegin(session.User, threadId,
             rawInput["expectedWorkspace"]?.Type == JTokenType.Null ? null : rawInput["expectedWorkspace"]?.ToString(), out scopeError, requireCodeExpectation: true, expectedScope: rawInput["expectedScope"]?.ToString());
@@ -154,10 +163,11 @@ public static class ToolEndpoints
         {
             return new JObject { ["success"] = false, ["error"] = scopeError };
         }
-        using IDisposable executionLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, direct: true);
+        string executionError = null;
+        using IDisposable executionLease = string.IsNullOrEmpty(threadId) ? null : WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out executionError, direct: true);
         if (!string.IsNullOrEmpty(threadId) && executionLease is null)
         {
-            return new JObject { ["success"] = false, ["error"] = "This chat is already running a reply. Wait for it to finish or stop it first." };
+            return new JObject { ["success"] = false, ["error"] = executionError };
         }
         JToken argToken = rawInput["arguments"] ?? rawInput["args"];
         JObject args;

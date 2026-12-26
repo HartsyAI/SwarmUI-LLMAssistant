@@ -236,7 +236,7 @@ class LLMATaskEditor {
         this.select(row, 'Response', { normal: 'Standard', role: 'In character' }, task.inCharacter ? 'role' : 'normal', type => task.inCharacter = type == 'role');
         let worktreeNote = document.createElement('p');
         worktreeNote.className = 'small text-muted mt-2';
-        worktreeNote.textContent = translate('When a selected chat uses a worktree, task runs share its files with that chat and its agents. A run does not get a separate copy.');
+        worktreeNote.textContent = translate('When a selected chat uses a worktree, task runs share its files with that chat and its agents. A run waits for other assistant work using those files; it does not get a separate copy.');
         context.appendChild(worktreeNote);
         let triggers = this.section('When', 'Any of these triggers can start the task. Date and time use this browser’s local time. Cron uses the time zone above.');
         for (let trigger of task.triggers) {
