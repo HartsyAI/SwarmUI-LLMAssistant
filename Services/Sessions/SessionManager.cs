@@ -144,7 +144,7 @@ public static class SessionManager
                         if (linked is { Type: not (JTokenType.String or JTokenType.Null) } || createdBy is { Type: not (JTokenType.String or JTokenType.Null) })
                             return (null, "The task list could not be checked; the workspace was not changed.");
                         if (createdBy?.Type == JTokenType.String && createdBy.ToString() == threadId)
-                            return (null, "This chat created a task. Delete that task or start a new chat before changing its workspace.");
+                            return (null, "This chat created a task. Unlink it in Tasks or start a new chat before changing its workspace.");
                         if (linked?.Type == JTokenType.String && linked.ToString() == threadId)
                             return (null, "This chat is linked to a task. Unlink or delete that task before changing its workspace.");
                     }
@@ -461,6 +461,7 @@ public static class SessionManager
                 return false;
             }
             thread[SessionFields.Status] = status;
+            if (status != SessionStatuses.Queued) thread.Remove("workspaceWait");
             if (status != SessionStatuses.AwaitingApproval)
             {
                 thread.Remove(SessionFields.PendingApproval);
@@ -504,6 +505,7 @@ public static class SessionManager
             }
             thread[SessionFields.Status] = status;
             thread.Remove(SessionFields.PendingApproval);
+            thread.Remove("workspaceWait");
             string report = LastReply(thread);
             if (string.IsNullOrEmpty(report) && !string.IsNullOrEmpty(error))
             {

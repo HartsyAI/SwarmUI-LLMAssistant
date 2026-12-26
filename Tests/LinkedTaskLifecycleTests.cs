@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.Schedules;
 using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using LiteDB;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
@@ -13,6 +14,111 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 [Collection("Schedule store isolation")]
 public class LinkedTaskLifecycleTests
 {
+    [Fact]
+    public async Task Stop_run_cancels_queued_occurrence_without_disabling_schedule_and_reconcile_clears_stale_wait()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = MakeUser(handler, "stop-test-" + Guid.NewGuid().ToString("N"));
+        handler.GenericSharedUser = MakeUser(handler, "stop-shared-" + Guid.NewGuid().ToString("N"));
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        SessionHandler previousSessions = Program.Sessions;
+        bool previousNoPersist = Program.NoPersist;
+        Program.Sessions = handler;
+        Program.NoPersist = false;
+        try
+        {
+            JObject schedule = new() { ["id"] = "stop", ["enabled"] = true, ["title"] = "Stop test", ["assistantId"] = "default",
+                ["approvalMode"] = "ask", ["task"] = new JObject { ["mode"] = "independent", ["triggers"] = new JArray() } };
+            Assert.True(ScheduleStore.Save(user, schedule));
+            JObject run = ThreadStorageService.CreateThread(user, "default", "Queued");
+            TaskRuntime runtime = new(user, schedule, new JObject { ["kind"] = "manual" }, new JObject());
+            Assert.True(runtime.StartSession(session, run.Value<string>("id"), new() { MaxRunningPerUser = 0 }, [], "model").Started);
+            JObject stopped = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "stop", ["stopRun"] = true });
+            Assert.True(stopped.Value<bool>("success"));
+            for (int i = 0; i < 100 && TaskRuntime.IsLive(user, "stop"); i++) await Task.Delay(20);
+            Assert.False(TaskRuntime.IsLive(user, "stop"));
+            Assert.True(ScheduleStore.Get(user, "stop").Value<bool>("enabled"));
+            Assert.False((await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "stop", ["stopRun"] = true })).Value<bool>("success"));
+            ScheduleStore.Mutate(user, "stop", s => { s["workspaceWait"] = true; return true; });
+            TaskRuntime.Reconcile(user, ScheduleStore.List(user));
+            Assert.Null(ScheduleStore.Get(user, "stop")["workspaceWait"]);
+        }
+        finally { Program.Sessions = previousSessions; Program.NoPersist = previousNoPersist; }
+    }
+
+    [Fact]
+    public async Task Unlink_preserves_scope_and_history_pauses_and_rejects_chat_rules_or_stale_requests()
+    {
+        using LiteDatabase db = new(new MemoryStream());
+        SessionHandler handler = (SessionHandler)RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler));
+        handler.DBLock = new();
+        handler.GenericData = db.GetCollection<SessionHandler.GenericDataStore>("generic");
+        User user = MakeUser(handler, "unlink-test-" + Guid.NewGuid().ToString("N"));
+        handler.GenericSharedUser = MakeUser(handler, "unlink-shared-" + Guid.NewGuid().ToString("N"));
+        Session session = (Session)RuntimeHelpers.GetUninitializedObject(typeof(Session));
+        session.User = user;
+        SessionHandler previousSessions = Program.Sessions;
+        bool previousNoPersist = Program.NoPersist;
+        Program.Sessions = handler;
+        Program.NoPersist = false;
+        try
+        {
+            JObject schedule = new() { ["id"] = "unlink", ["enabled"] = true, ["source"] = "assistant", ["createdBy"] = "chat-a",
+                ["workspaceScopeToken"] = "approved", ["workspaceProjectId"] = "project", ["workspaceProjectRevision"] = 4,
+                ["workspaceWorktrees"] = new JObject { ["member"] = "tree" }, ["history"] = new JArray(new JObject { ["result"] = "done" }),
+                ["nextRunAt"] = "2030-01-01T00:00:00Z", ["task"] = new JObject { ["mode"] = "linked", ["threadId"] = "chat-a",
+                    ["workspace"] = "user:repo", ["triggers"] = new JArray(new JObject { ["kind"] = "idle", ["minutes"] = 30 }) } };
+            Assert.True(ScheduleStore.Save(user, schedule));
+            JObject beforeBlockedUnlink = ScheduleStore.Get(user, "unlink");
+            JObject request = new() { ["scheduleId"] = "unlink", ["unlinkChat"] = "chat-a" };
+            JObject blocked = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, request);
+            Assert.Contains("chat triggers", blocked.Value<string>("error"));
+            Assert.True(JToken.DeepEquals(beforeBlockedUnlink, ScheduleStore.Get(user, "unlink")));
+            schedule["task"]["triggers"] = new JArray(new JObject { ["kind"] = "event", ["event"] = "message" });
+            Assert.True(ScheduleStore.Save(user, schedule));
+            blocked = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, request);
+            Assert.Contains("chat triggers", blocked.Value<string>("error"));
+            schedule["task"]["triggers"] = new JArray(new JObject { ["kind"] = "manual" });
+            schedule["task"]["branches"] = new JArray(new JObject { ["when"] = new JObject { ["field"] = "chat.example", ["op"] = "exists" }, ["actions"] = new JArray(new JObject { ["kind"] = "skip" }) });
+            Assert.True(ScheduleStore.Save(user, schedule));
+            blocked = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, request);
+            Assert.Contains("chat conditions", blocked.Value<string>("error"));
+            ((JObject)schedule["task"]).Remove("branches");
+            Assert.True(ScheduleStore.Save(user, schedule));
+            JObject busy = ScheduleService.WithoutOccurrence(user, "unlink", () => ScheduleEndpoints.LLMAssistantSaveSchedule(session, request).GetAwaiter().GetResult(), new JObject());
+            Assert.Contains("starting or running", busy.Value<string>("error"));
+            JObject stale = (JObject)schedule.DeepClone();
+            schedule["title"] = "changed";
+            Assert.True(ScheduleStore.Save(user, schedule));
+            Assert.Contains("changed", ScheduleEndpoints.Unlink(user, stale, "chat-a").Value<string>("error"));
+            JObject result = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, request);
+            Assert.True(result.Value<bool>("success"));
+            JObject saved = ScheduleStore.Get(user, "unlink");
+            Assert.False(saved.Value<bool>("enabled"));
+            Assert.Null(saved["createdBy"]);
+            Assert.Null(saved["task"]["threadId"]);
+            Assert.Equal("independent", saved["task"].Value<string>("mode"));
+            Assert.Equal("approved", saved.Value<string>("workspaceScopeToken"));
+            Assert.True(JToken.DeepEquals(schedule["workspaceWorktrees"], saved["workspaceWorktrees"]));
+            Assert.True(JToken.DeepEquals(schedule["history"], saved["history"]));
+            Assert.Equal("user:repo", saved["task"].Value<string>("workspace"));
+            Assert.Null(saved["nextRunAt"]);
+            JObject again = await ScheduleEndpoints.LLMAssistantSaveSchedule(session, request);
+            Assert.Contains("no longer linked", again.Value<string>("error"));
+
+            JObject distinct = new() { ["id"] = "distinct", ["createdBy"] = "chat-a", ["enabled"] = true,
+                ["task"] = new JObject { ["mode"] = "linked", ["threadId"] = "chat-b" } };
+            Assert.True(ScheduleStore.Save(user, distinct));
+            Assert.True((await ScheduleEndpoints.LLMAssistantSaveSchedule(session, new JObject { ["scheduleId"] = "distinct", ["unlinkChat"] = "chat-a" })).Value<bool>("success"));
+            Assert.Equal("chat-b", ScheduleStore.Get(user, "distinct")["task"].Value<string>("threadId"));
+        }
+        finally { Program.Sessions = previousSessions; Program.NoPersist = previousNoPersist; }
+    }
+
     [Fact]
     public void Linked_turn_uses_source_messages_with_the_scheduled_projects_identity_and_member()
     {
@@ -90,6 +196,10 @@ public class LinkedTaskLifecycleTests
             Assert.True(started.Started);
             Assert.Equal(SessionStatuses.Queued, started.Status);
             Assert.Null(WorkspaceOperationCoordinator.TryBeginChange(user, sourceId, null, out _, requireCodeExpectation: false));
+            JObject unlinkWhileQueued = await ScheduleEndpoints.LLMAssistantSaveSchedule(session,
+                new JObject { ["scheduleId"] = "linked-claim", ["unlinkChat"] = sourceId });
+            Assert.Contains("starting or running", unlinkWhileQueued.Value<string>("error"));
+            Assert.Equal(sourceId, ScheduleStore.Get(user, "linked-claim")["task"].Value<string>("threadId"));
             Assert.True(ScheduleStore.Delete(user, "linked-claim"));
             bool released = false;
             for (int i = 0; i < 100 && !released; i++)

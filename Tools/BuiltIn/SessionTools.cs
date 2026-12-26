@@ -317,6 +317,10 @@ public sealed class SessionWaitTool : SessionToolBase
                     return Failed("The session no longer exists.");
                 }
                 string status = SessionManager.StatusOf(child);
+                if (SessionStatuses.IsActive(status) && WorkspaceOperationCoordinator.ScopesOverlap(user, parent, child))
+                {
+                    return Failed("This session shares your workspace and will run after your current turn finishes. End this turn before waiting for its report.");
+                }
                 bool stuck = SessionStatuses.IsActive(status) && !BackgroundTurnService.IsLive(user.UserID, childId) && !GenerationCancellationRegistry.IsActive(childId);
                 if (stuck)
                 {

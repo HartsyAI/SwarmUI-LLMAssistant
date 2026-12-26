@@ -16,6 +16,8 @@ class LLMASessions {
         this.pollMs = 2500;
         /** The status each chat had at the last read, to know when the open chat's session changed. */
         this.lastStatus = new Map();
+        /** Whether each session is waiting to use its workspace. */
+        this.lastWorkspaceWait = new Map();
     }
 
     /** Whether a chat in the list is a session. */
@@ -121,10 +123,12 @@ class LLMASessions {
         }
         let changed = false;
         for (let thread of threads) {
-            if (thread.id == LLMAState.activeThreadId && this.isSession(thread) && this.lastStatus.has(thread.id) && this.lastStatus.get(thread.id) != thread.sessionStatus) {
+            if (thread.id == LLMAState.activeThreadId && this.isSession(thread) && this.lastStatus.has(thread.id)
+                && (this.lastStatus.get(thread.id) != thread.sessionStatus || this.lastWorkspaceWait.get(thread.id) != !!thread.workspaceWait)) {
                 changed = true;
             }
             this.lastStatus.set(thread.id, thread.sessionStatus);
+            this.lastWorkspaceWait.set(thread.id, !!thread.workspaceWait);
         }
         this.refreshCards();
         let body = document.getElementById('llma-code-body');
@@ -141,10 +145,11 @@ class LLMASessions {
     /** Takes the status of a chat just read into its row of the list, so nothing goes by an older one, and has the list watched while it works. */
     adoptStatus(thread) {
         let row = LLMAState.threads.find(t => t.id == thread.id);
-        if (!row || row.sessionStatus == thread.sessionStatus) {
+        if (!row || (row.sessionStatus == thread.sessionStatus && !!row.workspaceWait == !!thread.workspaceWait)) {
             return;
         }
         row.sessionStatus = thread.sessionStatus;
+        row.workspaceWait = thread.workspaceWait;
         this.onThreadsLoaded(LLMAState.threads);
         llmaActions.syncTail();
     }
@@ -165,13 +170,14 @@ class LLMASessions {
             return;
         }
         this.lastStatus.set(thread.id, thread.sessionStatus);
+        this.lastWorkspaceWait.set(thread.id, !!thread.workspaceWait);
         let status = thread.sessionStatus || 'idle';
         let parent = LLMAState.threads.find(t => t.id == thread.parentThreadId);
         let banner = document.createElement('div');
         banner.id = 'llma-session-banner';
         banner.className = 'alert alert-secondary d-flex flex-wrap align-items-center gap-2 mb-0 rounded-0 py-2';
         let state = document.createElement('span');
-        state.innerHTML = `${this.dotHtml(status)} <strong>${llmaEscapeHtml(this.label(status))}</strong>`;
+        state.innerHTML = `${this.dotHtml(status)} <strong>${llmaEscapeHtml(thread.workspaceWait ? translate('Waiting for workspace') : this.label(status))}</strong>`;
         banner.appendChild(state);
         let from = document.createElement('span');
         from.className = 'flex-grow-1';
@@ -200,7 +206,9 @@ class LLMASessions {
         else if (this.isActive(status)) {
             let note = document.createElement('div');
             note.className = 'w-100 small text-secondary';
-            note.textContent = translate('Working in the background. Its reply appears here when the turn ends.');
+            note.textContent = thread.workspaceWait
+                ? translate('Another assistant is using these files. This run will continue when they are available. You can stop it while it waits.')
+                : translate('Working in the background. Its reply appears here when the turn ends.');
             banner.appendChild(note);
         }
         let messages = document.getElementById('llma-messages');

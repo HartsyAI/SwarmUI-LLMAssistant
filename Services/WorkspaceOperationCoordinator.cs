@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.IO;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 
@@ -9,6 +10,10 @@ public static class WorkspaceOperationCoordinator
 {
     /// <summary>The operation can be retried after an in-progress workspace change completes.</summary>
     public const string ChangeInProgress = "A workspace change is in progress. Try again.";
+    /// <summary>A workspace is reserved by another running chat or task.</summary>
+    public const string PhysicalScopeBusy = "Another chat or task is using this workspace. Wait for it to finish and try again.";
+    /// <summary>The same chat is already running another operation.</summary>
+    public const string ThreadBusy = "This chat is already running an operation. Wait for it to finish or stop it first.";
     private sealed class UserState
     {
         public Dictionary<string, int> Active = new(StringComparer.Ordinal);
@@ -50,6 +55,7 @@ public static class WorkspaceOperationCoordinator
     private sealed class ExecutionLease(User user, string threadId, bool direct) : IDisposable
     {
         private bool _released;
+        internal IDisposable Physical;
         public void Dispose()
         {
             lock (Gate)
@@ -63,6 +69,7 @@ public static class WorkspaceOperationCoordinator
                     if (count == 1) state.Direct.Remove(threadId);
                     else state.Direct[threadId] = count - 1;
                 }
+                Physical?.Dispose();
             }
         }
     }
@@ -70,15 +77,107 @@ public static class WorkspaceOperationCoordinator
     /// <summary>Excludes simultaneous generations and manual tools in one chat. The caller must hold a workspace lease for its lifetime.
     /// Separate manual calls can coexist, preserving the existing concurrent tool API.</summary>
     public static IDisposable TryBeginExecution(User user, string threadId, bool direct = false)
+        => TryBeginExecution(user, threadId, out _, direct);
+
+    /// <summary>Also reports whether a reservation failed because the workspace is busy or unavailable.</summary>
+    public static IDisposable TryBeginExecution(User user, string threadId, out string error, bool direct = false)
     {
+        JObject thread = ThreadStorageService.GetThread(user, threadId);
+        IDisposable physical = TryBeginPhysicalScope(user, thread, out error);
+        if (physical is null) return null;
         lock (Gate)
         {
             UserState state = States.GetValue(user, _ => new UserState());
-            if (state.Running.Contains(threadId) || (!direct && state.Direct.ContainsKey(threadId))) return null;
+            if (state.Running.Contains(threadId) || (!direct && state.Direct.ContainsKey(threadId))) { physical.Dispose(); error = ThreadBusy; return null; }
             if (direct) state.Direct[threadId] = state.Direct.GetValueOrDefault(threadId) + 1;
             else state.Running.Add(threadId);
-            return new ExecutionLease(user, threadId, direct);
+            return new ExecutionLease(user, threadId, direct) { Physical = physical };
         }
+    }
+
+    private static readonly List<string[]> ActiveRoots = [];
+
+    private sealed class PhysicalLease(string[] roots) : IDisposable
+    {
+        private bool _released;
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                if (!_released) { _released = true; ActiveRoots.Remove(roots); }
+            }
+        }
+    }
+
+    private static bool Overlaps(string a, string b)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return a.Equals(b, comparison) || a.StartsWith(Path.EndsInDirectorySeparator(b) ? b : b + Path.DirectorySeparatorChar, comparison)
+            || b.StartsWith(Path.EndsInDirectorySeparator(a) ? a : a + Path.DirectorySeparatorChar, comparison);
+    }
+
+    private static string[] PhysicalRoots(User user, JObject thread)
+    {
+        if (thread is null) return null;
+        // Chat-only conversations have no coding scope and must not block unrelated chats.
+        if (thread.Value<string>("mode") != "code" && string.IsNullOrEmpty(thread.Value<string>("scopeToken"))) return [];
+        List<string> roots = [];
+        string projectId = thread.Value<string>("projectId");
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            (JObject project, string error) = ProjectStore.Get(user, projectId);
+            if (error is not null || project?.Value<long?>("revision") != thread.Value<long?>("projectRevision") || project["members"] is not JArray members) return null;
+            foreach (JObject member in members.OfType<JObject>())
+            {
+                (Workspace workspace, _) = ProjectWorktrees.ResolveMember(user, thread, member.Value<string>("workspaceId"));
+                if (workspace is null) return null;
+                roots.Add(Path.TrimEndingDirectorySeparator(ProjectWorktrees.Canonical(workspace.Root)));
+            }
+        }
+        else
+        {
+            string id = thread.Value<string>("workspace");
+            Workspace workspace = WorkspaceService.Resolve(user, id == "user:default" ? "" : id);
+            if (workspace is null) return null;
+            roots.Add(Path.TrimEndingDirectorySeparator(ProjectWorktrees.Canonical(workspace.Root)));
+        }
+        return roots.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>Reserves every physical project root atomically across users and overlapping paths. Call while workspace bindings are pinned.</summary>
+    public static IDisposable TryBeginPhysicalScope(User user, JObject scope, out string error)
+    {
+        string[] roots;
+        try { roots = PhysicalRoots(user, scope); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { roots = null; }
+        if (roots is null) { error = "The workspace folders could not be verified. Reopen the project and try again."; return null; }
+        return TryBeginPhysicalRoots(roots, out error);
+    }
+
+    internal static IDisposable TryBeginPhysicalRoots(string[] roots, out string error)
+    {
+        lock (Gate)
+        {
+            if (ActiveRoots.Any(active => active.Any(a => roots.Any(b => Overlaps(a, b)))))
+            {
+                error = PhysicalScopeBusy;
+                return null;
+            }
+            ActiveRoots.Add(roots);
+            error = null;
+            return new PhysicalLease(roots);
+        }
+    }
+
+    /// <summary>Checks whether two conversations can use overlapping physical roots. An unverifiable scope is treated as overlapping.</summary>
+    public static bool ScopesOverlap(User user, JObject first, JObject second)
+    {
+        try
+        {
+            string[] a = PhysicalRoots(user, first), b = PhysicalRoots(user, second);
+            return a is null || b is null || a.Any(left => b.Any(right => Overlaps(left, right)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return true; }
     }
 
     /// <summary>Starts work if the chat still has the workspace the caller displayed. Trusted internal callers may omit the expected workspace.</summary>

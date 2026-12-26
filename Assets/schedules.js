@@ -131,6 +131,38 @@ class LLMASchedulesSettings {
         return reply;
     }
 
+    /** Refresh run controls when a task starts, waits or finishes, without disturbing an open editor. */
+    async pollRuns() {
+        let list = document.getElementById('llma-schedules-list');
+        if (this.pollingRuns || this.editorOpen || !list?.getClientRects().length || list.querySelector('details[open]')) {
+            return;
+        }
+        this.pollingRuns = true;
+        let revision = this.revision;
+        try {
+            let reply = await llmaRequest('LLMAssistantGetSchedules', {});
+            if (!reply?.success || revision != this.revision || this.editorOpen || !list.getClientRects().length) {
+                return;
+            }
+            if (this.renderedRunState != this.runState(reply.schedules || [])) {
+                this.items = reply.schedules || [];
+                this.renderList();
+            }
+        }
+        catch (err) {
+            // The next poll or a manual refresh can retry.
+        }
+        finally {
+            this.pollingRuns = false;
+        }
+    }
+
+    /** State that changes the controls and workspace-wait message on a task row. */
+    runState(items) {
+        return JSON.stringify(items.map(s => [s.id, s.runningSince, s.workspaceWait, s.lastThreadId,
+            !!LLMAState.threads?.find(t => t.id == s.lastThreadId)?.workspaceWait]));
+    }
+
     /** Loads the list from the server and draws it. */
     async load() {
         let revision = ++this.revision;
@@ -199,6 +231,7 @@ class LLMASchedulesSettings {
         if (!list) {
             return;
         }
+        this.renderedRunState = this.runState(this.items);
         let filter = document.getElementById('llma-task-filter').value;
         let items = this.items.filter(s => filter == 'all' || (filter == 'active' && s.enabled) || (filter == 'paused' && !s.enabled)
             || (filter == 'approval' && (s.pendingAction || s.lastStatus == 'awaiting_approval')) || (filter == 'history' && s.history?.length));
@@ -210,7 +243,9 @@ class LLMASchedulesSettings {
         for (let s of items) {
             let id = escapeHtml(s.id);
             let fromAssistant = s.source == 'assistant';
-            let status = s.lastStatus ? `<span class="ms-1">${llmaSessions.dotHtml(s.lastStatus)} ${escapeHtml(llmaSessions.label(s.lastStatus))}</span>` : '';
+            let chats = [...new Set([s.createdBy, s.task?.threadId].filter(Boolean))];
+            let waiting = s.workspaceWait || LLMAState.threads?.find(t => t.id == s.lastThreadId)?.workspaceWait;
+            let status = s.lastStatus ? `<span class="ms-1">${llmaSessions.dotHtml(s.lastStatus)} ${escapeHtml(waiting ? translate('Waiting') : llmaSessions.label(s.lastStatus))}</span>` : '';
             let recent = s.history?.[0];
             let summary = recent ? [recent.status, recent.reason == s.lastSkipped ? null : recent.reason].filter(Boolean).join(' · ') : translate('No activity');
             let next = s.enabled && s.nextRunAt ? `${translate('Next')}: ${escapeHtml(this.when(s.nextRunAt))}` : (s.enabled ? '' : translate('Off'));
@@ -225,13 +260,22 @@ class LLMASchedulesSettings {
                 + `<br><small class="text-muted">${next}${next ? ' · ' : ''}${last}${s.runCount ? ` · ${s.runCount} ${translate('runs')}` : ''}</small>`
                 + (s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(translate('Skipped'))}: ${escapeHtml(s.lastSkipped)}</small>` : '')
                 + (s.scopeReviewError && s.scopeReviewError != s.lastSkipped ? `<br><small class="text-warning">${escapeHtml(s.scopeReviewError)}</small>` : '')
+                + (waiting ? `<br><small>${translate('Waiting for the shared workspace.')}</small>` : '')
                 + `</span>`
                 + `<span class="d-flex flex-wrap gap-2 ms-auto">`
                 + `<button type="button" class="basic-button llma-schedule-run" ${this.data.paused ? 'disabled' : ''}>${translate('Run now')}</button>`
+                + (s.runningSince ? `<button type="button" class="basic-button llma-schedule-stop">${translate('Stop run')}</button>` : '')
                 + (s.scopeReviewToken ? `<button type="button" class="basic-button llma-schedule-review-scope">${translate('Review folders')}</button>` : '')
-                + (s.threadId ? `<button type="button" class="basic-button llma-schedule-open">${translate('Open')}</button>` : '')
+                + chats.map(chat => {
+                    let name = this.data.threads?.find(t => t.id == chat)?.title || translate('Unavailable chat');
+                    let label = chats.length > 1 ? `${translate(chat == s.createdBy ? 'Unlink creator' : 'Unlink conversation')}: ${name}` : translate('Unlink chat');
+                    return `<button type="button" class="basic-button llma-schedule-unlink" data-chat-id="${escapeHtml(chat)}" title="${escapeHtml(name)}">${escapeHtml(label)}</button>`;
+                }).join('')
                 + `<button type="button" class="basic-button llma-schedule-edit">${translate('Edit')}</button>`
-                + `<button type="button" class="basic-button llma-schedule-delete">${translate('Delete')}</button>`
+                + `<details class="llma-schedule-more"><summary class="basic-button">${translate('More')}</summary><div>`
+                + (s.threadId ? `<button type="button" class="basic-button llma-schedule-open">${translate('Open')}</button>` : '')
+                + (s.lastThreadId && s.lastThreadId != s.threadId ? `<button type="button" class="basic-button llma-schedule-open-run">${translate('Open latest run')}</button>` : '')
+                + `<button type="button" class="basic-button llma-schedule-delete">${translate('Delete')}</button></div></details>`
                 + `</span></div>`
                 + (s.pendingAction ? `<div class="llma-task-row mt-2"><span>${escapeHtml(s.pendingAction.text)}</span>
                     <button type="button" class="basic-button llma-task-approve">${translate('Approve')}</button>
@@ -246,6 +290,7 @@ class LLMASchedulesSettings {
             let s = this.items.find(i => i.id == row.dataset.scheduleId);
             row.querySelector('.llma-schedule-switch').addEventListener('change', (e) => this.setEnabled(s, e.target.checked));
             row.querySelector('.llma-schedule-run').addEventListener('click', () => this.runNow(s));
+            row.querySelector('.llma-schedule-stop')?.addEventListener('click', () => this.change({ scheduleId: s.id, stopRun: true }));
             row.querySelector('.llma-schedule-review-scope')?.addEventListener('click', () => {
                 let folders = (s.scopeReviewFolders || []).join('\n');
                 let shared = s.scopeSharedWorktrees ? '\n\n' + translate('Runs share the worktree with the source chat and its agents. They do not get a fresh copy.') : '';
@@ -254,6 +299,13 @@ class LLMASchedulesSettings {
                 }
             });
             row.querySelector('.llma-schedule-open')?.addEventListener('click', () => this.open(s));
+            row.querySelector('.llma-schedule-open-run')?.addEventListener('click', () => {
+                document.getElementById('llma-settings-close')?.click();
+                llmaSwitchThread(s.lastThreadId);
+            });
+            for (let button of row.querySelectorAll('.llma-schedule-unlink')) {
+                button.addEventListener('click', () => this.unlink(s, button.dataset.chatId));
+            }
             row.querySelector('.llma-schedule-edit').addEventListener('click', () => this.openEditor(s));
             row.querySelector('.llma-schedule-delete').addEventListener('click', () => this.remove(s));
             row.querySelector('.llma-task-history')?.addEventListener('toggle', e => {
@@ -309,6 +361,20 @@ class LLMASchedulesSettings {
     /** Turns a schedule on or off, keeping everything else about it. */
     async setEnabled(schedule, enabled) {
         return this.change({ scheduleId: schedule.id, enabled });
+    }
+
+    /** Removes one chat association while keeping the task and its worktree. */
+    async unlink(schedule, chatId) {
+        let name = this.data.threads?.find(t => t.id == chatId)?.title || translate('this chat');
+        let message = `${translate('Unlink')} "${name}" ${translate('from')} "${schedule.title}"?\n\n`
+            + translate('The task will be paused for review. Its history and folders will be kept. If this is its linked conversation, future runs will start independently.');
+        if (!confirm(message)) {
+            return;
+        }
+        let reply = await this.change({ scheduleId: schedule.id, unlinkChat: chatId });
+        if (reply?.success) {
+            llmaShowToast(translate('Chat unlinked from task.'), 'info');
+        }
     }
 
     /** Starts a run now. */
@@ -637,6 +703,7 @@ function llmaSetupSchedulesTab() {
     }
     document.getElementById('llma-task-filter').addEventListener('change', () => manager.renderList());
     document.getElementById('llma-task-refresh').addEventListener('click', () => manager.load());
+    setInterval(() => manager.pollRuns(), 3000);
     document.getElementById('llma-task-pause').addEventListener('click', () => manager.change({ paused: !manager.data.paused }));
     document.getElementById('llma-task-auto').addEventListener('change', e => manager.change({ autoActivate: e.target.checked }));
     document.getElementById('llma-task-template').addEventListener('change', e => {

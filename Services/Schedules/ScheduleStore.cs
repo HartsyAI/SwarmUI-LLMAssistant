@@ -86,6 +86,16 @@ public static class ScheduleStore
         }
     }
 
+    /// <summary>Save an association-only edit without resetting the task's durable cursors or approved workspace.</summary>
+    internal static bool TryUnlink(User user, JObject schedule, JObject expected)
+    {
+        lock (WriteLock)
+        {
+            if (expected is null || !JToken.DeepEquals(expected, Get(user, schedule.Value<string>("id")))) return false;
+            return Save(user, schedule);
+        }
+    }
+
     /// <summary>A user's schedules, oldest first.</summary>
     public static JArray List(User user)
     {

@@ -275,6 +275,17 @@ public class ProjectStoreTests
             Assert.Equal("second only", File.ReadAllText(Path.Combine(secondRoot.Root, "created.txt")));
             Assert.Single(ChangeJournalService.List(user, threadId, secondRoot));
             Assert.Empty(ChangeJournalService.List(user, threadId, firstRoot));
+            // A different chat or scheduled run holding any member blocks workspace mutations in this project.
+            using (IDisposable busyRoot = WorkspaceOperationCoordinator.TryBeginPhysicalRoots([ProjectWorktrees.Canonical(secondRoot.Root)], out _))
+            {
+                Assert.NotNull(busyRoot);
+                JObject revertBusy = await WorkspaceEndpoints.LLMAssistantRevertWorkspaceChange(session, threadId, "created.txt", expectedWorkspace: "user:one", expectedScope: scopeToken, workspaceId: "user:two");
+                Assert.Equal(WorkspaceOperationCoordinator.PhysicalScopeBusy, revertBusy.Value<string>("error"));
+                Assert.Equal("second only", File.ReadAllText(Path.Combine(secondRoot.Root, "created.txt")));
+                JObject instructionsBusy = await WorkspaceEndpoints.LLMAssistantAddWorkspaceInstructions(session, threadId, expectedWorkspace: "user:one", expectedScope: scopeToken);
+                Assert.Equal(WorkspaceOperationCoordinator.PhysicalScopeBusy, instructionsBusy.Value<string>("error"));
+                Assert.False(File.Exists(Path.Combine(firstRoot.Root, "AGENTS.md")));
+            }
             using (IDisposable lease = WorkspaceOperationCoordinator.TryBegin(user, threadId, "user:one", out string leaseError, true, expectedScope: scopeToken))
             {
                 Assert.NotNull(lease);

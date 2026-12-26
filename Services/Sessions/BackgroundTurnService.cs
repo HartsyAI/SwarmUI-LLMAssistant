@@ -251,7 +251,7 @@ public static class BackgroundTurnService
                 {
                     // Do not discard an inbox batch while a brief workspace update is committing.
                     IDisposable workspaceLease = null;
-                    while (!entry.StopRequested && workspaceLease is null)
+                    while (!entry.StopRequested && entry.Invocation?.StopToken.IsCancellationRequested != true && workspaceLease is null)
                     {
                         workspaceLease = WorkspaceOperationCoordinator.TryBegin(user, entry.ThreadId, null, out string scopeError);
                         if (workspaceLease is null && scopeError != WorkspaceOperationCoordinator.ChangeInProgress)
@@ -268,10 +268,27 @@ public static class BackgroundTurnService
                     using (workspaceLease)
                     {
                         IDisposable executionLease = null;
-                        while (!entry.StopRequested && executionLease is null)
+                        bool markedWorkspaceWait = false;
+                        try
                         {
-                            executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, entry.ThreadId);
-                            if (executionLease is null) await Task.Delay(25, Program.GlobalProgramCancel);
+                            while (!entry.StopRequested && entry.Invocation?.StopToken.IsCancellationRequested != true && executionLease is null)
+                            {
+                                executionLease = WorkspaceOperationCoordinator.TryBeginExecution(user, entry.ThreadId, out string executionError);
+                                if (executionLease is null && executionError == WorkspaceOperationCoordinator.PhysicalScopeBusy && !markedWorkspaceWait)
+                                {
+                                    ThreadStorageService.Mutate(user, entry.ThreadId, thread => { thread["workspaceWait"] = true; return true; });
+                                    markedWorkspaceWait = true;
+                                }
+                                else if (executionLease is null && executionError != WorkspaceOperationCoordinator.PhysicalScopeBusy && executionError != WorkspaceOperationCoordinator.ThreadBusy)
+                                {
+                                    throw new InvalidOperationException(executionError);
+                                }
+                                if (executionLease is null) await Task.Delay(executionError == WorkspaceOperationCoordinator.PhysicalScopeBusy ? 250 : 25, Program.GlobalProgramCancel);
+                            }
+                        }
+                        finally
+                        {
+                            if (markedWorkspaceWait) ThreadStorageService.Mutate(user, entry.ThreadId, thread => { thread.Remove("workspaceWait"); return true; });
                         }
                         if (executionLease is null)
                         {
@@ -280,6 +297,11 @@ public static class BackgroundTurnService
                         }
                         using (executionLease)
                         {
+                            if (entry.StopRequested || entry.Invocation?.StopToken.IsCancellationRequested == true)
+                            {
+                                SessionManager.SetStatus(user, entry.ThreadId, SessionStatuses.Idle);
+                                break;
+                            }
                             if (entry.Invocation is null)
                             {
                                 foreach (string message in batch)

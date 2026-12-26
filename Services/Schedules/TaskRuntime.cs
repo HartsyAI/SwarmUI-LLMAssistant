@@ -59,10 +59,18 @@ public sealed partial class TaskRuntime
 
     internal static void Cancel(User user, string id)
     {
+        TryCancel(user, id);
+    }
+
+    /// <summary>Request cancellation of this user's current occurrence, including a queued session.</summary>
+    internal static bool TryCancel(User user, string id)
+    {
         if (Live.TryGetValue((user.UserID, id), out TaskRuntime run))
         {
             _ = run._stop.CancelAsync();
+            return true;
         }
+        return false;
     }
 
     internal static void NoteTyping(User user, string threadId) => Typing[(user.UserID, threadId)] = DateTime.UtcNow.AddSeconds(15);
@@ -76,16 +84,17 @@ public sealed partial class TaskRuntime
         foreach (JObject item in list.OfType<JObject>())
         {
             string id = item.Value<string>("id");
-            if (item["runningSince"] is not null && !IsLive(user, id))
+            if ((item["runningSince"] is not null || item["workspaceWait"] is not null) && !IsLive(user, id))
             {
                 ScheduleStore.Mutate(user, id, s =>
                 {
-                    if (s["runningSince"] is null || IsLive(user, id))
+                    if (IsLive(user, id) || s["runningSince"] is null && s["workspaceWait"] is null)
                     {
                         return false;
                     }
-                    History(s, "interrupted", "Server stopped during the previous run.");
+                    if (s["runningSince"] is not null) History(s, "interrupted", "Server stopped during the previous run.");
                     s.Remove("runningSince");
+                    s.Remove("workspaceWait");
                     s.Remove("pendingAction");
                     if (s["notice"]?["status"]?.ToString() == "approval")
                     {
@@ -299,8 +308,29 @@ public sealed partial class TaskRuntime
         catch { scopeLease?.Dispose(); throw; }
         Utilities.RunCheckedTask(async () =>
         {
+            IDisposable physicalLease = null;
             try
             {
+                if (scopeLease is not null)
+                {
+                    JObject scope = ScheduleWorkspaceScope.Descriptor(_user, _schedule);
+                    ScheduleWorkspaceScope.ApplyToThread(_schedule, scope);
+                    using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, Program.GlobalProgramCancel);
+                    while (physicalLease is null)
+                    {
+                        wait.Token.ThrowIfCancellationRequested();
+                        physicalLease = WorkspaceOperationCoordinator.TryBeginPhysicalScope(_user, scope, out string error);
+                        if (physicalLease is not null) break;
+                        if (error != WorkspaceOperationCoordinator.PhysicalScopeBusy) throw new InvalidOperationException(error);
+                        ScheduleStore.Mutate(_user, _id, s => { s["workspaceWait"] = true; return true; });
+                        await Task.Delay(500, wait.Token);
+                    }
+                    ScheduleStore.Mutate(_user, _id, s => { s.Remove("workspaceWait"); return true; });
+                    if (ScheduleWorkspaceScope.Error(_user, _schedule) is string scopeError)
+                    {
+                        throw new InvalidOperationException(scopeError);
+                    }
+                }
                 await ExecuteAsync(null, null, Program.GlobalProgramCancel);
                 Finish("done", null);
             }
@@ -312,7 +342,7 @@ public sealed partial class TaskRuntime
             {
                 Finish("failed", ex.Message);
             }
-            finally { scopeLease?.Dispose(); }
+            finally { physicalLease?.Dispose(); scopeLease?.Dispose(); }
         }, "LLMAssistant.TaskActions");
         return new(true, null, "running", null);
     }
@@ -402,6 +432,7 @@ public sealed partial class TaskRuntime
             {
                 s.Remove("runningSince");
                 s.Remove("pendingAction");
+                s.Remove("workspaceWait");
                 if (s["notice"]?["status"]?.ToString() == "approval")
                 {
                     s.Remove("notice");

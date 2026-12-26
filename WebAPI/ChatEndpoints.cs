@@ -830,8 +830,8 @@ public static class ChatEndpoints
             {
                 await BackgroundTurnService.StopAsync(session.User, threadId);
             }
-            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
-            if (executionLease is null) return RefuseUnsent("This chat is already running an operation. Wait for it to finish or stop it first.");
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError);
+            if (executionLease is null) return RefuseUnsent(executionError);
             SessionManager.DeliverReports(session.User, threadId);
             // Append the user message to the thread BEFORE generation so it persists even if generation
             // fails or the client disconnects mid-stream. In the branch model this hangs off the current
@@ -901,8 +901,8 @@ public static class ChatEndpoints
             if (MessageActions.Find(thread, messageId) is null) { return Refuse($"Message '{messageId}' not found in thread."); }
             // A session still working in the background is stopped first (what it had is saved), so it cannot append to the branch made here. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
-            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
-            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError);
+            if (executionLease is null) return Refuse(executionError);
             // Read again: stopping saved what the turn had.
             JObject original = MessageActions.Find(ThreadStorageService.GetThread(session.User, threadId), messageId);
             if (original is null) { return Refuse($"Message '{messageId}' not found in thread."); }
@@ -947,8 +947,8 @@ public static class ChatEndpoints
             if (!MessageActions.TryResolveReplyPoint(thread, messageId, out _, out string error)) { return Refuse(error); }
             // A session still working in the background is stopped first (what it had is saved), so its reply cannot land beside the new one. Only a request that can be carried out stops it.
             await BackgroundTurnService.StopAsync(session.User, threadId);
-            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId);
-            if (executionLease is null) return Refuse("This chat is already running an operation. Wait for it to finish or stop it first.");
+            using IDisposable executionLease = WorkspaceOperationCoordinator.TryBeginExecution(session.User, threadId, out string executionError);
+            if (executionLease is null) return Refuse(executionError);
             // Read again: stopping saved what the turn had.
             if (!MessageActions.TryResolveReplyPoint(ThreadStorageService.GetThread(session.User, threadId), messageId, out string replyTo, out error)) { return Refuse(error); }
             // Move the active leaf to the turn being answered; the streamed reply appends as a new child of it.
