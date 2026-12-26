@@ -610,6 +610,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         await MaybeEvictForLowMemory();
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
+        LLMRequestLog.Local(AbstractBackendData?.ID, spec.Requested, request);
         return (spec, request, deviceKey);
     }
 

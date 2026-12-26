@@ -475,6 +475,7 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
             Content = Utilities.JSONContent(body)
         };
         ApplyHeaders(request, input);
+        LLMRequestLog.Remote(AbstractBackendData?.ID, IsAnthropic, body);
         HttpResponseMessage response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
         {
