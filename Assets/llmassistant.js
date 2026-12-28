@@ -235,6 +235,9 @@ async function llmaLoadAssistants() {
         LLMAState.assistants = [];
         LLMAState.loadErrors.assistants = llmaShortError(e) || translate('Failed to load assistants');
     }
+    // An edit to this assistant or its parent can change what the open chat offers.
+    llmaUpdateToolsToggleBtn();
+    llmaUpdateToolApprovalAvailability();
 }
 
 // -- Model Loading --

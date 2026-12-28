@@ -365,8 +365,22 @@ class LLMAMessageActions {
         }
         if (canRetry) {
             // Summarizing is a separate user action. Never replay a tool turn to recover memory.
-            if (llmaKvCacheShortfall(this.failures().get(last.id)) && LLMAState.messages.length - llmaContext.anchorIndex() - 1 > 4) {
-                let compact = llmaCreateActionBtn(translate('Compact chat'), () => llmaContext.compact(), 'basic-button llma-msg-compact');
+            if (llmaKvCacheShortfall(this.failures().get(last.id)) && llmaContext.canCompact()) {
+                let compact = llmaCreateActionBtn(translate('Compact chat'), async () => {
+                    let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+                    if (!release) {
+                        return;
+                    }
+                    try {
+                        await llmaContext.compact();
+                    }
+                    finally {
+                        release();
+                        if (row.isConnected) {
+                            this.syncTail();
+                        }
+                    }
+                }, 'basic-button llma-msg-compact');
                 compact.type = 'button';
                 compact.title = translate('Summarize earlier messages without retrying this request');
                 row.appendChild(compact);

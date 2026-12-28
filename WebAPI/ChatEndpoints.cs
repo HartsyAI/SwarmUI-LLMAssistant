@@ -526,7 +526,13 @@ public static class ChatEndpoints
             AttachTools(input, enabledTools, session, assistantId, forceToolId: null);
 
             CollectingSink collected = new();
-            ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(input, new ToolTurnContext { Session = session, AssistantId = assistantId }, collected);
+            // This one-shot device API has no approval channel. Match voice streaming without interactive approvals.
+            ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(input, new ToolTurnContext
+            {
+                Session = session,
+                AssistantId = assistantId,
+                ApprovalMode = ApprovalModes.Auto
+            }, collected);
             string spokenText = (outcome.SpokenText ?? outcome.FullText).Trim();
             JArray deviceCalls = VoiceWsSink.DeviceCalls(outcome.ToolEvents);
             bool truncated = outcome.Truncated;

@@ -1,4 +1,22 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode, api } from './fixtures';
+
+test('the open composer reflects an edited assistant without switching chats', async ({ llm }) => {
+    let badge = llm.locator('#llma-tool-access');
+    await expect(badge).toHaveAttribute('title', /Web Search/);
+    await llm.route('**/API/LLMAssistantGetAssistants', async route => {
+        let response = await route.fetch();
+        let body = await response.json();
+        for (let assistant of body.assistants) {
+            assistant._effectiveToolIds = ['swarm_docs'];
+        }
+        await route.fulfill({ response, json: body });
+    }, { times: 1 });
+    await llm.evaluate(() => (window as any).llmaLoadAssistants());
+    await expect(badge).toHaveText('No external tools listed');
+    await expect(badge).not.toHaveAttribute('title', /Web Search/);
+    await llm.evaluate(() => (window as any).llmaLoadAssistants());
+    await expect(badge).toHaveAttribute('title', /Web Search/);
+});
 
 test('new chats start in Ask and identify external tools even before a call', async ({ llm }) => {
     let badge = llm.locator('#llma-tool-access');
@@ -61,17 +79,44 @@ test('KV pressure gives a recovery hint and retains the engine figures', async (
         { match: 'earlier edit', rounds: [{ text: 'Previous image.' }] },
         { match: 'edit again', rounds: [{ error: { status: 500, message } }] }
     ]);
-    await llm.locator('#llma-tools-toggle-btn').click();
-    for (let i = 0; i < 3; i++) {
-        await send(llm, 'earlier edit ' + i);
+    // Only three messages after the failure. The chat is compactable with this profile, not the default four.
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    try {
+        expect((await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { keepRecentMessages: 1 } })).success).toBe(true);
+        await llm.evaluate(() => (window as any).llmaLoadSettings());
+        await llm.locator('#llma-tools-toggle-btn').click();
+        await send(llm, 'earlier edit');
         await expect(lastAssistant(llm)).toContainText('Previous image.');
         await expect(llm.locator('#llma-stop-btn')).toBeHidden();
+        await send(llm, 'edit again');
+        let error = llm.locator('.llma-msg-error');
+        await expect(error).toContainText('/compact');
+        await expect(error).toContainText(message);
+        await llm.locator('.llma-msg-compact').click();
+        await expect(llm.locator('.llma-compaction-text')).toContainText('Earlier edits.');
+        await expect(llm.locator('.llma-msg-compact')).toHaveCount(0);
+        await expect(llm.locator('.llma-msg-retry')).toBeVisible();
+        expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'edit again')).toHaveLength(1);
     }
-    await send(llm, 'edit again');
-    let error = llm.locator('.llma-msg-error');
-    await expect(error).toContainText('/compact');
-    await expect(error).toContainText(message);
-    await llm.locator('.llma-msg-compact').click();
-    await expect(llm.locator('.llma-compaction-text')).toContainText('Earlier edits.');
-    expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'edit again')).toHaveLength(1);
+    finally {
+        await api(llm, 'LLMAssistantResetContextProfile', profile);
+    }
+});
+
+test('non-streaming voice returns enabled device actions while interactive chat stays in Ask', async ({ llm }) => {
+    let tools = (await api(llm, 'LLMAssistantGetTools')).tools;
+    let volume = tools.find((tool: any) => tool.id === 'set_volume');
+    expect(volume).toBeDefined();
+    try {
+        let saved = await api(llm, 'LLMAssistantSaveTool', { tool: { ...volume, enabled: true }, scope: 'shared' });
+        expect(saved.success).toBe(true);
+        let action = { name: 'set_volume', arguments: { level: 42 } };
+        await setScenarios([{ match: 'voice check', rounds: [{ toolCalls: [action] }, { text: 'Done.' }] }]);
+        let response = await api(llm, 'LLMAssistantVoiceTurn', { message: 'voice check', model: 'mock-model', assistantId: 'default' });
+        expect(response.toolCalls).toEqual([action]);
+        await expect(llm.locator('#llma-approval-ask')).toBeChecked();
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveTool', { tool: volume, scope: 'shared' });
+    }
 });
