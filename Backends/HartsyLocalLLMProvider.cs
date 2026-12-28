@@ -46,7 +46,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
-        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoints. Use a CPU backend. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
+        [ConfigComment("Enables CPU checkpoints when positive. Sets the budget for Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4. Native Mistral 5 uses RAM Limit and RAM Reserve.")]
         public int StreamingTextMiB = 0;
 
         [ConfigComment("How hard the engine works to fit models into GPU memory. Auto is right for almost everyone.\nPerformance keeps the model loaded. Balanced, Aggressive and Maximum free more memory between replies, to share the GPU with image generation.")]
@@ -678,16 +678,19 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         }
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
+        int evictBelowGb = Settings.EvictBelowGb;
         if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
         {
             request = StreamingText.FitDefaultReply(request, streamed.ContextLength, input.UseDefaultReplyLimit || input.MaxTokens <= 0);
-            if (Settings.EvictBelowGb > 0)
+            // Nano currently estimates and reserves memory inside LoadMistral5, before replacing its own slot.
+            if (streamed.Family == LocalModelDiscovery.Mistral5Family) evictBelowGb = 0;
+            if (evictBelowGb > 0)
             {
                 // Ask the engine to validate the exact CPU route and context before releasing unrelated slots.
                 await Engine.MemoryEstimation.EstimateAsync(spec, new(1, 1) { Text = request }, ct);
             }
         }
-        int released = MaybeEvictForLowMemory(Engine.Text, Settings.EvictBelowGb, spec, request, primary, Memory, ct);
+        int released = MaybeEvictForLowMemory(Engine.Text, evictBelowGb, spec, request, primary, Memory, ct);
         if (released > 0)
         {
             Logs.Info($"[LLMAssistant] Released {released} idle local model(s) under the free RAM floor.");
@@ -699,6 +702,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     public override async IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, [EnumeratorCancellation] CancellationToken ct)
     {
+        using GenerationClaim claim = new(AbstractBackendData);
         (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await foreach (TextChunk chunk in Engine.Text.StreamAsync(spec, request, ct).WithCancellation(ct))
         {
@@ -714,6 +718,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     public override async Task GenerateLive(ExtendedLLMInput input, string batchId, Func<JObject, Task> onChunk, CancellationToken ct)
     {
+        using GenerationClaim claim = new(AbstractBackendData);
         (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await ForwardEngineStreamAsync(Engine.Text.StreamAsync(spec, request, ct), onChunk, input.Model, deviceKey);
     }
@@ -1503,7 +1508,46 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     }
 
     /// <inheritdoc/>
-    public override Task<bool> FreeMemory(bool systemRam) => Task.FromResult(Engine?.Text.Unload() ?? false);
+    public override Task<bool> FreeMemory(bool systemRam)
+        => Task.FromResult(FreeIdleMemory(AbstractBackendData, () => Engine?.Text.Unload() ?? false));
+
+    internal static bool FreeIdleMemory(BackendHandler.BackendData data, Func<bool> unload)
+    {
+        if (data is null) return unload();
+        lock (data.AccessLock)
+        {
+            return !data.CheckIsInUseAtAll && unload();
+        }
+    }
+
+    /// <summary>Rich LLM requests bypass the image scheduler. Count them in Swarm's shared backend idle detection.</summary>
+    internal sealed class GenerationClaim : IDisposable
+    {
+        private BackendHandler.BackendData _data;
+
+        public GenerationClaim(BackendHandler.BackendData data)
+        {
+            _data = data;
+            if (data is null) return;
+            lock (data.AccessLock)
+            {
+                data.Claim();
+                MemCleaner.TickIsGenerating();
+            }
+        }
+
+        public void Dispose()
+        {
+            BackendHandler.BackendData data = Interlocked.Exchange(ref _data, null);
+            if (data is null) return;
+            lock (data.AccessLock)
+            {
+                MemCleaner.TickIsGenerating();
+                data.UpdateLastReleaseTime();
+                Interlocked.Decrement(ref data.Usages);
+            }
+        }
+    }
 
     /// <summary>Let the engine measure available RAM and release only idle slots for other models.</summary>
     internal static int MaybeEvictForLowMemory(ITextService text, int evictBelowGb, ModelSpec spec, TextRequest request,
