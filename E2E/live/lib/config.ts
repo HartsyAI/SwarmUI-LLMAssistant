@@ -24,6 +24,7 @@ function num(name: string, fallback: number): number {
 export const config = {
     baseUrl: text('LLMA_LIVE_BASE_URL').replace(/\/+$/, ''),
     chatModel: text('LLMA_LIVE_MODEL'),
+    assistantId: text('LLMA_LIVE_ASSISTANT'),
     imageModel: text('LLMA_LIVE_IMAGE_MODEL'),
     embedModel: text('LLMA_LIVE_EMBED_MODEL'),
     /** Text the engine version the local backend lists must contain (a version, or an engine commit), for a run pinned to one build. */

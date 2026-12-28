@@ -30,6 +30,7 @@ class LLMACodeMode {
         this.workspaceId = '';
         this.scopeVersion = 0;
         this.workspaceChange = null;
+        this.waitingWorkspaceChoices = 0;
         /** The chat whose workspace change is waiting for confirmation. */
         this.workspaceChangeThread = null;
         /** Control states owned temporarily by a workspace-change lock. */
@@ -860,8 +861,14 @@ class LLMACodeMode {
             return true;
         }
         let threadId = LLMAState.activeThreadId;
-        while (this.workspaceChange) {
-            await this.workspaceChange;
+        this.waitingWorkspaceChoices++;
+        try {
+            while (this.workspaceChange) {
+                await this.workspaceChange;
+            }
+        }
+        finally {
+            this.waitingWorkspaceChoices--;
         }
         if (threadId != LLMAState.activeThreadId) {
             return false;
@@ -1044,6 +1051,11 @@ class LLMACodeMode {
             this.changesError = null;
             this.openDiffs.clear();
             this.diffs.clear();
+            // File and change listings take read leases. Starting them between two picker choices
+            // would cause the server to reject the second choice as busy.
+            if (this.waitingWorkspaceChoices) {
+                return actual == requested && projectConfirmed;
+            }
             this.refreshChanges();
         }
         this.renderPanel();

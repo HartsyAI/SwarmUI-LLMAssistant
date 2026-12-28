@@ -243,7 +243,7 @@ public static class ChatEndpoints
         {
             return Error("Cancelled.");
         }
-        JObject result = preview.Snapshot(turn.Input, turn.AssistantId);
+        JObject result = preview.Snapshot(turn.Input, turn.AssistantId, turn.Budget);
         result["success"] = true;
         result["wouldCompact"] = turn.WouldCompact;
         if (!string.IsNullOrWhiteSpace(sample))
@@ -1158,7 +1158,7 @@ public static class ChatEndpoints
             // Only the initiating socket gets this snapshot. It is never written to the thread or a shared log.
             if (inspection is not null)
             {
-                await SendWsFrame(socket, new JObject { ["instructions"] = inspection.Snapshot(prepared.Input, prepared.AssistantId) });
+                await SendWsFrame(socket, new JObject { ["instructions"] = inspection.Snapshot(prepared.Input, prepared.AssistantId, prepared.Budget) });
             }
             CancelToolTurnOnClose(socket, cts, prepared.EnabledTools.Count > 0, () => memorySlot?.Cancel());
             if (prepared.ToolsUnsupportedModel is not null)

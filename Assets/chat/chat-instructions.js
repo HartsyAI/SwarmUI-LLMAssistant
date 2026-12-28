@@ -46,6 +46,7 @@ class LLMAThinking {
         this.button.classList.toggle('on', !disabled && this.mode.value == 'on');
         this.button.classList.toggle('off', !disabled && this.mode.value == 'off');
         this.button.querySelector('.llma-thinking-toggle-label').textContent = disabled ? translate('Display') : this.mode.selectedIndex == 0 ? translate('Auto') : this.mode.selectedOptions[0].text;
+        this.button.setAttribute('aria-label', translate('Thinking') + ' ' + this.button.querySelector('.llma-thinking-toggle-label').textContent);
         document.getElementById('llma-effort-row').hidden = !local || this.mode.value != 'on';
         document.getElementById('llma-thinking-support').textContent = disabled
             ? translate('This backend does not send thinking requests. You can still display reasoning it returns.')
@@ -170,6 +171,54 @@ class LLMAInstructions {
         return options;
     }
 
+    /** Show how much of the window goes to each part and which messages survived fitting. */
+    showBudget(data) {
+        let budget = data.budget;
+        if (!budget?.slices) {
+            return;
+        }
+        let titles = {
+            instructions: translate('Instructions'), toolDefinitions: translate('Tool definitions'),
+            workingMemory: translate('Working memory'), recentTurns: translate('Recent messages'),
+            olderHistory: translate('Earlier messages'), reservedOutput: translate('Reserved for the reply')
+        };
+        let details = document.createElement('details');
+        details.className = 'llma-inspect-tools';
+        let summary = document.createElement('summary');
+        let total = budget.estimatedTokens.toLocaleString();
+        let limit = budget.window > 0 ? ' / ' + budget.window.toLocaleString() : '';
+        summary.textContent = translate('Estimated context including reply') + ' · ' + total + limit + ' ' + translate('tokens');
+        let list = document.createElement('dl');
+        for (let item of budget.slices) {
+            let name = document.createElement('dt');
+            name.textContent = titles[item.name] || item.name;
+            let value = document.createElement('dd');
+            value.textContent = item.granted.toLocaleString();
+            if (item.wanted > item.granted) {
+                value.textContent += ' · ' + (item.wanted - item.granted).toLocaleString() + ' ' + translate('omitted');
+            }
+            list.append(name, value);
+        }
+        let caption = document.createElement('dt');
+        caption.textContent = translate('Messages included in order');
+        list.append(caption);
+        for (let message of data.history || []) {
+            let row = document.createElement('dd');
+            row.textContent = message.role + ' · ' + message.characters.toLocaleString() + ' ' + translate('characters');
+            if (message.attachments) {
+                row.textContent += ' · ' + message.attachments + ' ' + translate('attachments');
+            }
+            if (message.calls) {
+                row.textContent += ' · ' + message.calls + ' ' + translate('tool calls');
+            }
+            list.append(row);
+        }
+        let note = document.createElement('p');
+        note.textContent = translate('Estimates use the prepared text. Media, model formatting and later tool calls can change actual usage.');
+        details.append(summary, note, list);
+        this.sections.append(details);
+    }
+
     async show() {
         let revision = ++this.viewRevision;
         this.status.textContent = translate('Preparing instructions…');
@@ -186,6 +235,7 @@ class LLMAInstructions {
             this.status.textContent = this.description(data) + ' · ' + translate('Tools') + ' ' + data.tools;
             if (data.wouldCompact) this.status.textContent += ' · ' + translate('History may be shortened before sending.');
             this.text.textContent = data.prompt || '';
+            this.showBudget(data);
             if (data.toolDescriptions?.length) {
                 let details = document.createElement('details');
                 details.className = 'llma-inspect-tools';

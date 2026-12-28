@@ -62,6 +62,27 @@ function llmaEffectiveToolsEnabled() {
     return asst?.toolsEnabled !== false;
 }
 
+/** Identify the configured first hop without exposing addresses or assuming an API runs inference locally. */
+function llmaUpdateModelDestination() {
+    let label = document.getElementById('llma-model-destination');
+    if (!label) {
+        return;
+    }
+    let ids = [LLMAState.currentModel];
+    if (LLMAState.compareMode && LLMAState.compareModelB) {
+        ids.push(LLMAState.compareModelB);
+    }
+    let names = ids.map(id => {
+        let routes = new Set((LLMAState.availableModels || []).filter(m => m.id == id).map(m =>
+            m.provider == 'hartsy-local' ? translate('Local model')
+                : m.metadata?.endpoint == 'loopback' ? translate('Local API')
+                : m.metadata?.endpoint == 'network' ? translate('Network API') : translate('Route unknown')));
+        return routes.size == 1 ? [...routes][0] : translate('Route unknown');
+    });
+    label.textContent = ids[0] ? [...new Set(names)].join(' + ') : '';
+    label.title = translate('Where SwarmUI sends chat requests. An API can forward requests elsewhere. Tool access is separate.');
+}
+
 /** Describe configured tools only. A model provider or other integration can independently be remote. */
 function llmaToolAccess(assistant, enabled, code = false) {
     let ids = assistant?._effectiveToolIds || assistant?.enabledToolIds || [];

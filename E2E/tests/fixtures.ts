@@ -56,7 +56,7 @@ export async function api(page: Page, route: string, body: Record<string, unknow
             });
             let result = await threadReply.json();
             let thread = typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread;
-            if (thread?.mode == 'code') {
+            if (thread?.mode == 'code' || (r == 'LLMAssistantSetThreadWorkspace' && thread?.scopeToken)) {
                 if (!('expectedWorkspace' in args)) args.expectedWorkspace = thread.workspace || 'user:default';
                 if (!('expectedScope' in args)) args.expectedScope = thread.scopeToken || null;
             }
@@ -126,6 +126,19 @@ export async function reopen(page: Page) {
     await page.reload();
     await page.evaluate(() => (document.getElementById('maintab_llmassistant') as HTMLElement).click());
     await expect(page.locator('#llma-model-select option[value="mock-model"]')).toHaveCount(1, { timeout: 30_000 });
+}
+
+/** Accept only the Chat workspace confirmation for tests using our isolated workspace. */
+export function confirmChatWorkspace(page: Page) {
+    page.on('dialog', async dialog => {
+        if (dialog.type() == 'confirm' && dialog.message().includes('Confirm the exact folders')) {
+            await dialog.accept();
+        }
+        else {
+            await dialog.dismiss();
+            throw new Error('Unexpected dialog in Chat: ' + dialog.message());
+        }
+    });
 }
 
 export async function setMode(page: Page, mode: 'ask' | 'auto' | 'plan') {

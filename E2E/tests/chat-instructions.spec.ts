@@ -18,6 +18,11 @@ async function checkDraft(llm: import('@playwright/test').Page) {
     await llm.locator('#llma-instructions-btn').click();
     await expect(llm.locator('#llma-inspect-view')).toHaveValue('last');
     await expect.poll(() => llm.locator('#llma-inspect-text').textContent()).toBe(sent.messages[0].content);
+    let context = llm.locator('details').filter({ hasText: 'Estimated context including reply' });
+    await context.locator('summary').click();
+    await expect(context).toContainText('Tool definitions');
+    await expect(context).toContainText('user · 12 characters');
+    await expect(context).toContainText('16,000');
     await llm.locator('#llma-inspect-view').selectOption('next');
     await expect(llm.locator('#llma-inspect-source')).toContainText('Swarmie');
     expect(await llm.locator('#llma-inspect-text').textContent()).toBe(sent.messages[0].content);

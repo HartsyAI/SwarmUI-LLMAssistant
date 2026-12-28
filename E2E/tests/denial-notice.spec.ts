@@ -1,9 +1,10 @@
-import { test, expect, api, send, setScenarios, enableCodeTools, resetCodeTools, reopen, setMode, openTab, mockRequests } from './fixtures';
+import { test, confirmChatWorkspace, expect, api, send, setScenarios, enableCodeTools, resetCodeTools, reopen, setMode, openTab, mockRequests } from './fixtures';
 
 test.afterEach(async ({ llm }) => { await resetCodeTools(llm); });
 
 for (let compare of [false, true]) {
     test(`declined write remains visibly not run ${compare ? 'in compare' : 'in chat'}`, async ({ llm }, testInfo) => {
+        confirmChatWorkspace(llm);
         await enableCodeTools(llm);
         await reopen(llm);
         await setMode(llm, 'ask');
@@ -34,7 +35,8 @@ for (let compare of [false, true]) {
         await llm.locator(`.llma-thread-item[data-id="${threadId}"]`).click();
         replies = compare ? llm.locator('.llma-compare-col') : llm.locator('.llma-msg-row.assistant').last();
         await expect.poll(async () => (await replies.allTextContents()).filter(t => t.includes('A tool call was declined and was not run.')).length).toBe(expected);
-        let read = await api(llm, 'LLMAssistantExecuteTool', { threadId, toolId: 'code_read', arguments: { path: 'denied-example.txt' } });
+        let saved = (await api(llm, 'LLMAssistantGetThread', { threadId })).thread;
+        let read = await api(llm, 'LLMAssistantExecuteTool', { threadId, expectedScope: saved.scopeToken, expectedWorkspace: saved.workspace || 'user:default', toolId: 'code_read', arguments: { path: 'denied-example.txt' } });
         expect(read.result.success).toBe(false);
         expect(read.result.error).toMatch(/not found|does not exist/i);
     });

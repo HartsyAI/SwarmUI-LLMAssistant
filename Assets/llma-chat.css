@@ -1136,12 +1136,34 @@ mark.llma-find-mark.active {
 .llma-stop-btn:hover { background: color-mix(in srgb, var(--backend-errored) 25%, transparent); }
 .llma-input-footer {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 4px 10px;
     justify-content: space-between;
     padding: 6px 4px 0;
     width: 100%;
     max-width: 760px;
+}
+.llma-model-destination {
+    color: var(--text);
+    font-size: 11px;
+}
+.llma-input-footer .llma-input-hint { margin-left: auto; }
+@media (max-width: 680px) {
+    .llma-input-footer .llma-input-hint { display: none; }
+    .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn span { display: none; }
+    .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn {
+        width: 44px;
+        justify-content: center;
+        padding: 0;
+    }
+    .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn svg { width: 18px; height: 18px; }
+    .llma-input-wrap { padding-inline: 8px; }
+    .llma-input-actions { column-gap: 2px; }
+    .llma-input-actions .llma-input-actions-left > .llma-thinking-toggle-btn { max-width: 78px; overflow: hidden; text-overflow: ellipsis; }
+    .llma-input-actions-left > .llma-thinking-toggle-btn { padding-inline: 4px; }
+    .llma-input-footer { justify-content: flex-start; padding-block: 0; }
+    .llma-input-footer .llma-char-count { margin-left: auto; }
 }
 .llma-tool-access {
     border: 0;

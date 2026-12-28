@@ -1,6 +1,7 @@
 import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode, api } from './fixtures';
 
 test('the open composer reflects an edited assistant without switching chats', async ({ llm }) => {
+    await expect(llm.locator('#llma-model-destination')).toHaveText('Local API');
     let badge = llm.locator('#llma-tool-access');
     await expect(badge).toHaveAttribute('title', /Web Search/);
     await llm.route('**/API/LLMAssistantGetAssistants', async route => {
@@ -67,9 +68,9 @@ test('the first request offers docs as a short definition without any tool resul
     expect(docs.function.description).toContain('For SwarmUI help');
     expect(body.messages.some((m: any) => m.role === 'tool')).toBe(false);
     await llm.locator('#llma-instructions-btn').click();
-    await llm.locator('.llma-inspect-tools summary').click();
+    await llm.locator('.llma-inspect-tools summary').filter({ hasText: 'Tool descriptions' }).click();
     await expect(llm.locator('.llma-inspect-tools dt').filter({ hasText: 'swarm_docs' })).toHaveCount(1);
-    await expect(llm.locator('.llma-inspect-tools dl')).toContainText(docs.function.description);
+    await expect(llm.locator('.llma-inspect-tools dl').filter({ hasText: 'swarm_docs' })).toContainText(docs.function.description);
 });
 
 test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {
