@@ -330,7 +330,13 @@ public static class ToolTurnRunner
             spokenText.ToString(), rounds, roundLimit, error, usage.Any ? usage : null);
         if (fullText.Length > 0 || toolEvents.Count > 0)
         {
-            resolved.Persist(BuildMessage(outcome, input.Model, startTime, ctx, outcome.Truncated ? "tool_round_limit" : outcome.StopReason));
+            JObject message = BuildMessage(outcome, input.Model, startTime, ctx, outcome.Truncated ? "tool_round_limit" : outcome.StopReason);
+            // Two compare lanes can both request Auto on backends with different memory policies.
+            if (ctx.Lane >= 0 && input.BackendId >= 0)
+            {
+                message["meta"]!["backendId"] = input.BackendId;
+            }
+            resolved.Persist(message);
         }
         if (failure is not null)
         {

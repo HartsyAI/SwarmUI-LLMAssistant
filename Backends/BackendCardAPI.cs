@@ -21,9 +21,27 @@ public static class BackendCardAPI
         API.RegisterAPICall(LLMAssistantListBackendModels, false, Permissions.ViewBackendsList);
     }
 
-    /// <summary>The GPU choices for one Device value of the local LLM card, so the card can relist GPU when Device changes.</summary>
-    public static Task<JObject> LLMAssistantListGpus(Session session, string device = "auto")
+    /// <summary>Restricted lists name configured selectors, without probing GPUs outside the list.</summary>
+    public static Task<JObject> LLMAssistantListGpus(Session session, string device = "auto", string allowed_gpus = "")
     {
+        if (!string.IsNullOrWhiteSpace(allowed_gpus))
+        {
+            // Startup validates the whole policy even when CPU is selected.
+            IReadOnlyList<string> keys;
+            try
+            {
+                keys = LocalMemory.Policy(new() { AllowedGpus = allowed_gpus }).Devices;
+            }
+            catch (ArgumentException)
+            {
+                return Task.FromResult(new JObject { ["reason"] = "Use distinct cuda:N or vulkan:N entries in Allowed GPUs." });
+            }
+            string requested = LocalDeviceChoices.RequestedKind(device);
+            if (requested != "cpu")
+            {
+                return Task.FromResult(RestrictedGpus(requested, keys));
+            }
+        }
         (string kind, IReadOnlyList<LocalDeviceChoices.Choice> choices) = LocalDeviceChoices.ForDevice(device);
         return Task.FromResult(new JObject
         {
@@ -31,6 +49,30 @@ public static class BackendCardAPI
             ["values"] = new JArray(choices.Select(c => c.Value)),
             ["names"] = new JArray(choices.Select(c => c.Name))
         });
+    }
+
+    private static JObject RestrictedGpus(string kind, IReadOnlyList<string> keys)
+    {
+        // Auto matches the first permitted key at an ordinal. Zero is a selector, not a pin,
+        // for both Auto and Vulkan. Explicit CUDA 0, in contrast, must be permitted itself.
+        Dictionary<string, string> choices = new();
+        foreach (string key in keys)
+        {
+            if (kind != "auto" && !key.StartsWith(kind + ":", StringComparison.Ordinal)) continue;
+            if (kind != "cuda") choices.TryAdd("0", key);
+            choices.TryAdd(key[(key.IndexOf(':') + 1)..], key);
+        }
+        if (choices.Count == 0)
+        {
+            return new JObject { ["reason"] = $"Allowed GPUs contains no {kind} device. Change Device or Allowed GPUs." };
+        }
+        return new JObject
+        {
+            ["values"] = new JArray(choices.Keys),
+            ["names"] = new JArray(choices.Select(c => c.Key == "0" && kind != "cuda" ? $"Auto (first choice {c.Value})" : c.Value)),
+            ["kinds"] = new JArray(choices.Values.Select(key => key.Split(':')[0])),
+            ["allows_cuda_split"] = LocalMemory.AllowsCudaSplit(keys)
+        };
     }
 
     /// <summary>Default Model choices for one remote LLM backend, asked with the viewer's own key: the server's list, sorted, or Anthropic's in

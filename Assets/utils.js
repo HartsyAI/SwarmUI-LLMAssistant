@@ -604,6 +604,9 @@ function llmaGenerateId() {
  */
 function llmaDeviceLabel(device) {
     let text = (device || '').trim();
+    if (text === 'auto') { return translate('Auto'); }
+    // Independent slots are separate from one model split across several cards.
+    if (text.includes(' / ')) { return text.split(' / ').map(llmaDeviceLabel).join(' / '); }
     // The numbers named for each API, in the order the APIs appear. A CUDA key with no number is the first card; another API's stays bare.
     let apis = new Map();
     for (let found of text.matchAll(/\b(cuda|vulkan|metal)(?::(\d+(?:\+\d+)*))?/gi)) {
@@ -621,6 +624,20 @@ function llmaDeviceLabel(device) {
     return /offload/i.test(text) ? `${label} ${translate('offload')}` : label;
 }
 
+/** Plain text for both the native model picker and the paged search results. */
+function llmaPlacementTitle(model) {
+    let placed = model.metadata?.placement || '';
+    // For multiple slots, each line already identifies its own device and shared memory.
+    if (placed.includes(' / ') && model.metadata?.placement_reason) { return model.metadata.placement_reason; }
+    // The engine already explains estimated Vulkan heap space in its placement reason.
+    let why = [placed, model.metadata?.placement_reason].filter(part => part).join(': ');
+    let shared = model.metadata?.shares_host_memory;
+    if (placed && (shared === 'true' || shared === true)) {
+        why += '\n' + translate('The GPU shares system RAM. Its allocations count toward the RAM budget.');
+    }
+    return why;
+}
+
 /**
  * One option of a model select: the model's name and, once the engine holds it, where it was placed. The full placement and its reason are the tooltip.
  * @param {object} model - A model as the model list gives it.
@@ -629,7 +646,7 @@ function llmaDeviceLabel(device) {
 function llmaModelOptionHtml(model) {
     let placed = model.metadata?.placement || '';
     let label = llmaEscapeHtml(model.name || model.id) + (placed ? ` · ${llmaEscapeHtml(llmaDeviceLabel(placed))}` : '');
-    let why = [placed, model.metadata?.placement_reason].filter(part => part).join(': ');
+    let why = llmaPlacementTitle(model);
     let title = why ? ` title="${llmaEscapeHtml(why)}"` : '';
     return `<option value="${llmaEscapeHtml(model.id)}"${title}>${label}</option>`;
 }

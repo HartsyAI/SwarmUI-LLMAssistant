@@ -2084,7 +2084,8 @@ public static class ChatEndpoints
     {
         int requested = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
         return model is not null && model.DefaultReplyTokens != ExtendedLLMInput.DefaultMaxTokens
-            && (requested <= 0 || requested == ExtendedLLMInput.DefaultMaxTokens) ? model.DefaultReplyTokens : requested;
+            && (requested <= 0 || (maxTokens < 0 && requested == ExtendedLLMInput.DefaultMaxTokens))
+            ? model.DefaultReplyTokens : requested;
     }
 
     /// <summary>Applies per-request parameter overrides on top of resolved parameters.
@@ -2097,6 +2098,7 @@ public static class ChatEndpoints
     {
         input.Temperature = temperature >= 0 ? temperature : parameters?["temperature"]?.Value<double>() ?? ExtendedLLMInput.DefaultTemperature;
         input.MaxTokens = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        input.UseDefaultReplyLimit = maxTokens < 0 && input.MaxTokens == ExtendedLLMInput.DefaultMaxTokens;
         input.TopP = topP ?? parameters?["topP"]?.Value<double>() ?? ExtendedLLMInput.DefaultTopP;
         int resolvedLoops = loops > 0 ? loops : ReadPositiveInt(parameters, "loops");
         input.Loops = resolvedLoops > 0 ? resolvedLoops : null;

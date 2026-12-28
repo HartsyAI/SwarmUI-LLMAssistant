@@ -108,18 +108,20 @@ public static class ModelEndpoints
         {
             return new JObject { ["success"] = false, ["error"] = "The local HartsyInference LLM backend is not available." };
         }
+        return await DecisionResponse(() => provider.DecideAsync(input.ToString(), CancellationToken.None));
+    }
+
+    /// <summary>Return engine policy refusals in the same response as invalid decision requests.</summary>
+    internal static async Task<JObject> DecisionResponse(Func<Task<string>> decide)
+    {
         try
         {
-            string answer = await provider.DecideAsync(input.ToString(), CancellationToken.None);
+            string answer = await decide();
             JObject result = JObject.Parse(answer);
             result["success"] = true;
             return result;
         }
-        catch (ArgumentException ex)
-        {
-            return new JObject { ["success"] = false, ["error"] = ex.Message };
-        }
-        catch (SwarmReadableErrorException ex)
+        catch (Exception ex) when (ex is ArgumentException or SwarmReadableErrorException or NotSupportedException)
         {
             return new JObject { ["success"] = false, ["error"] = ex.Message };
         }
@@ -223,7 +225,9 @@ public static class ModelEndpoints
             Task<List<LLMModelInfo>> listing = provider is HartsyLocalLLMProvider
                 ? Task.Run(() => provider.ListModelsFor(session, token), token)
                 : provider.ListModelsFor(session, token);
-            return (provider, await listing.WaitAsync(token) ?? [], null);
+            List<LLMModelInfo> models = await listing.WaitAsync(token);
+            LLMModelLookup.RecordListing(provider, session, models);
+            return (provider, models ?? [], null);
         }
         catch (OperationCanceledException)
         {

@@ -123,27 +123,29 @@ Dropdowns list only what works here: the local card's **Device** and **GPU** com
 
 ![Local LLM backend settings](Assets/screenshots/backend-local.png)
 
-The local card has three sections: Basics, Memory and Advanced. A backend you already have keeps every saved value; only a new backend starts on **Device: Auto**.
+The local card groups settings under **Basics**, **Memory**, **Devices and offload**, **Memory limits** and **Advanced**. New backends start with **Device** set to **Auto**. Existing backends keep their saved settings. The card shows a warning if a saved GPU or placement conflicts with a new restriction.
 
 #### Local engine basics
 
 | Setting | Default | Notes |
 |---|---|---|
-| **Device** (`Device`) | `auto` | Which hardware runs the model. **Auto** tries CUDA, then Vulkan, then the CPU, and takes the first one that passes the engine's test computation. **CUDA** is the fast path for NVIDIA RTX 30-series cards and newer. **Vulkan** runs AMD, Intel and older NVIDIA cards (RTX 20-series, GTX 16-series). **CPU** needs no GPU but is slow. Only the choices that work on this machine are listed. |
-| **GPU** (`GPUDeviceId`) | `0` | Each GPU by number and name, for example `GPU 0: NVIDIA GeForce RTX 3060 (12 GB)`. Under CUDA the number is the CUDA ordinal, which is fastest-first and can differ from `nvidia-smi`'s order. Under Vulkan, `0` lets the engine pick the best GPU and any other number is the Vulkan device list's own. The list follows **Device**. To use more than one GPU, add one backend per GPU. |
+| **Device** (`Device`) | `auto` | Which hardware runs the model. Without an allowed list, **Auto** checks CUDA, Vulkan and the CPU in order. With a list, it starts from the first permitted GPU. **CUDA** is the fast path for NVIDIA RTX 30-series cards and newer. **Vulkan** runs AMD, Intel and older NVIDIA cards (RTX 20-series, GTX 16-series). **CPU** needs no GPU but is slow. Restricted GPU choices reflect your configured list. The engine checks availability when a request runs. |
+| **GPU** (`GPUDeviceId`) | `0` | With **Device** and **Placement** both on Auto, leave GPU at 0 for automatic selection. To pin CUDA GPU 0, choose CUDA and 0. CUDA ordinals can differ from `nvidia-smi` order. Vulkan 0 lets the engine rank GPUs unless an allowed list selects one. Other numbers select a primary by ordinal. |
 | **VRAM Mode** (`VramMode`) | `Auto` | How hard the engine works to fit models into GPU memory. **Auto** reads the card's size, then measures free memory, and is right for almost everyone. **Performance** keeps the model loaded and never frees it on its own. **Balanced** and **Aggressive** free more between replies, for sharing the GPU with image generation. **Maximum** also turns on **Keep Weights Compressed** and frees the model after every reply. |
 
 #### Local engine memory
 
 | Setting | Default | Notes |
 |---|---|---|
-| **Placement** (`Placement`) | `auto` | Where a GGUF model goes when it is too big for this GPU. CUDA only. **Auto** puts the whole model on this GPU when it fits, else splits its layers across every GPU, else (for a mixture-of-experts model) keeps the most-used experts on this GPU and runs the rest on the CPU. **GPU only** refuses a model that does not fit instead. **Split across GPUs** always splits. **Offload experts to CPU** always offloads, which runs a large mixture-of-experts model on a small card, more slowly. The model list shows where the engine put each loaded model. |
+| **Placement** (`Placement`) | `auto` | **Auto** lets the engine pick a supported way to run this model. On CUDA you can require **GPU only**, **Split across GPUs** or **Offload experts**. Offload keeps some experts outside VRAM. When CPU compute is disabled, supported GPU kernels can still load those weights on demand. The engine refuses a forced placement it cannot run. The model list shows the actual placement after loading. |
 | **CPU Streaming Budget (MiB)** (`StreamingTextMiB`) | `0` | Enables local Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoint folders on a CPU backend. A positive value sets the per-load RAM budget. The engine also checks available memory. |
 | **Keep Weights Compressed** (`LowVramQuant`) | `false` | Keeps quantized GGUF weights compressed on the GPU instead of caching a wider copy: less VRAM, slower replies. CUDA, and Vulkan for MOSS-VL. **VRAM Mode** Maximum turns it on too. |
 | **Weight Precision** (`WeightPrecision`) | `native` | For a MOSS-VL checkpoint folder only: re-quantizes the weights a release leaves in BF16 as the model loads, so it fits a smaller card. **Q8_0** suits the NF4 release and **Q4_K** the FP8 one (see **MOSS-VL-Realtime** below). A GGUF ignores it, and it applies on the next load: unload the model to change it. |
 | **Unload After Each Reply** (`AlwaysFreeMemory`) | `false` | Unloads the model after every reply, so the next reply loads it again. Unlike **VRAM Mode** Maximum, it changes nothing else. |
-| **Free RAM Floor (GB)** (`EvictBelowGb`) | `0` | Before each reply, unloads the loaded model first when free system RAM is below this many GB. `0` turns it off. Set it too high and every reply reloads the model. |
+| **Free RAM Floor (GB)** (`EvictBelowGb`) | `0` | Before a chat reply, ask the engine to release other idle text models if free system RAM is below this many GiB. The selected model and busy slots are preserved, so the floor is a target. Decision requests use a separate cache and skip this check. `0` turns it off. |
 | **Reuse Chat Memory** (`ReuseConversationPrefix`) | `true` | Keeps each conversation's processed prompt between turns, so long chats start answering sooner (see below). Not used while **Unload After Each Reply** is on, or with **VRAM Mode** Aggressive or Maximum. |
+
+Hover over a loaded model in the model list to see its placement. When available, the tooltip shows each copy’s KV cache precision and how many tokens its cache can hold after the last run. Before a run, a known precision is labeled **Planned**.
 
 **Conversation prefix reuse** (`ReuseConversationPrefix`). Each conversation (a chat thread, a voice session) keeps its KV cache on the device between turns, so from turn 2 on the engine only processes the tokens added since, and time to first token stops growing with the history. Replies are equivalent: byte-identical on CPU; on a GPU the reused cache can round slightly differently. The engine bounds what this holds, with settings in `~/.config/hartsyinference/settings.json`:
 
@@ -153,9 +155,40 @@ The local card has three sections: Basics, Memory and Advanced. A backend you al
 
 Free Memory (including Swarm's idle VRAM clear), switching models or editing the backend releases them all.
 
-**Streamed text checkpoints.** Set the local device to CPU. Place each checkpoint in its own directory under a configured LLM root with its config, tokenizer and chat template. Use either one consolidated safetensors file or the original index and all of its shards. Keep old shards and indexes out of a consolidated directory. Set the CPU streaming budget to a positive value, save the backend and refresh the picker. Leave it at zero to keep these models hidden. Other backends keep their own settings.
+#### Devices and offload
 
-Use short text prompts without attachments or tools. The current CPU routes have windows of 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Ling and GLM treat a reply limit of 4,096 (Swarm's default) as 64 tokens. Set a smaller limit for a quick check. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. The picker checks the file layout without loading weights. The engine checks release compatibility and available RAM when you load it.
+These settings apply to the local backend, including explicit compare lanes. Leaving a permission on lets the engine choose that route when supported. It never forces a particular split or offload.
+
+| Setting | Default | Effect |
+|---|---|---|
+| **Allowed GPUs** (`AllowedGpus`) | blank | Restrict the engine to an ordered list such as `cuda:1,cuda:0` or `vulkan:2`. Include any pinned primary. Under **Device Auto**, GPU 0 means automatic selection. Other ordinals use the first matching entry, so GPU 2 in `vulkan:2,cuda:2` selects Vulkan. CPU permissions are separate. |
+| **Allow Multiple GPUs** (`AllowMultiGpu`) | on | Turn off to keep each request on at most one GPU. |
+| **Allow CPU Offload** (`AllowCpuOffload`) | on | Permit GPU inference to keep some weights in host RAM. |
+| **Allow CPU Compute** (`AllowCpuCompute`) | on | Permit CPU execution, including CPU experts and manual CPU lanes. |
+| **Allow CPU Fallback** (`AllowCpuFallback`) | on | Permit Auto to run solely on CPU when a supported GPU route cannot fit. Explicit CPU lanes still use Allow CPU Compute. |
+| **Allow Storage Offload** (`AllowStorageOffload`) | on | Permit repeated reads of cold weights during inference. Opening a checkpoint normally is still allowed when off. |
+| **Allow Expert Prefetch** (`AllowExpertPrefetch`) | on | Let Auto preload experts into supported GPU caches. Turn off to skip speculative uploads. The engine can still reuse cached experts and transfer weights needed for the current request. |
+
+#### Memory limits
+
+Leave these fields blank for Auto. Enter bytes or sizes such as `512MiB` or `4GiB`. The engine can reject a hard limit on a model whose peak it cannot check.
+
+| Setting | Effect |
+|---|---|
+| **VRAM Reserve** (`VramReserve`) | Leave space on each GPU, for example for image generation. |
+| **RAM Reserve** (`RamReserve`) | Leave system RAM free for other programs. |
+| **VRAM Limit** (`VramLimit`) | Cap the planner's budget per GPU. |
+| **RAM Limit** (`RamLimit`) | Cap the planner's host budget. |
+| **Expert Cache VRAM** (`ExpertCacheVram`) | Limit GPU copies of routed experts. |
+| **Expert Cache RAM** (`ExpertCacheRam`) | Limit RAM copies of routed experts. |
+
+For a supported mixture-of-experts model on an SSD, try Auto with CPU offload, CPU compute and storage offload allowed. Set **Expert Cache VRAM** to `2GiB` and **Expert Cache RAM** to `8GiB` to bound those caches. The model file stays in place. Frequent disk reads can make generation slow. These cache limits do not cap other weights or the context cache.
+
+#### Streamed text checkpoints
+
+Set **Device** to **CPU** and **Placement** to **Auto**. Keep **Allow CPU Compute** and **Allow Storage Offload** on. Leave **Expert Cache RAM** blank because these loaders stream one expert at a time. Place each checkpoint in its own directory under a configured LLM root with its config, tokenizer and chat template. Use either one consolidated safetensors file or the original index and all its shards. Keep old shards and indexes out of a consolidated directory. Set **CPU Streaming Budget (MiB)** to a positive value, save the backend and refresh the picker. Leave it at zero to keep these models hidden. Other backends keep their own settings.
+
+Use short text prompts without attachments or tools. The current CPU routes have windows of 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Ling and GLM default to 64 reply tokens when no limit is supplied. Set a smaller limit for a quick check. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. The picker checks the file layout without loading weights. The engine checks release compatibility and available RAM when you load it.
 
 #### Local engine advanced
 
@@ -266,7 +299,11 @@ Both split bars are draggable and remember their width; double-click resets them
 
 ### Compare two models
 
-Click the compare icon next to the model picker, choose a second model, and send once. Both lanes stream in parallel over one socket; each reply is persisted as a sibling of your message, tagged with the device it ran on. **Keep this one** promotes a lane to the thread's main path.
+Click the compare icon next to the model picker, choose a second model, and send once. Both lanes stream over one socket. Each reply is saved as a sibling of your message with the device choice for that lane. **Keep this one** promotes a lane to the thread's main path.
+
+With **Device** and **Placement** on Auto and GPU 0 selected, a new local lane starts on **Auto**. The engine chooses where the request runs. Use the column dropdown to select a permitted GPU for the next message or return to Auto. With **Allow Multiple GPUs** off, you can still run one lane on GPU 0 and another on GPU 1. The setting prevents a single request from splitting across both cards.
+
+If a saved backend or device is unavailable, Compare keeps your message unsent. Refresh the model list or select another option in the column dropdown, then send again. Requests with an explicit `backendId`, including `0`, require that backend to offer the model. Omit `backendId` to allow automatic routing.
 
 ![Side-by-side model comparison](Assets/screenshots/compare-mode.png)
 

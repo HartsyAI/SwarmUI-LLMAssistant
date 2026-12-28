@@ -5,6 +5,7 @@ using Hartsy.Extensions.LLMAssistant.Services;
 using Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 using HartsyInference.Engine.Requests;
 using Newtonsoft.Json.Linq;
+using SwarmUI.Accounts;
 using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
@@ -473,7 +474,13 @@ public sealed class EffectiveModelTests
         public string Id => id;
         public string DisplayName => id;
         public string DefaultModelId => defaultModel;
-        public Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default) => Task.FromResult(models.Select(m => new LLMModelInfo { Id = m }).ToList());
+        public int AdvertisedBackend { get; init; }
+        public Func<Session, Task<List<LLMModelInfo>>> UserModels { get; init; }
+        public bool ModelsVaryByUser => UserModels is not null;
+        public Task<List<LLMModelInfo>> ListModelsFor(Session session, CancellationToken ct = default)
+            => UserModels?.Invoke(session) ?? ListModels(ct);
+        public Task<List<LLMModelInfo>> ListModels(CancellationToken ct = default) => Task.FromResult(models.Select(m =>
+            new LLMModelInfo { Id = m, BackendId = AdvertisedBackend }).ToList());
         public Task<string> Generate(ExtendedLLMInput input, CancellationToken ct = default) => Task.FromResult("");
         public Task GenerateLive(ExtendedLLMInput input, string batchId, Func<JObject, Task> onChunk, CancellationToken ct) => Task.CompletedTask;
         public int? CountTokens(string text) => null;
@@ -492,6 +499,111 @@ public sealed class EffectiveModelTests
     }
 
     [Fact]
+    public async Task ExplicitBackendMustOwnTheModelEvenWhenAnotherProviderCanServeIt()
+    {
+        Provider first = new("pin-first", null, "shared", "only-first") { AdvertisedBackend = 0 };
+        Provider second = new("pin-second", null, "shared") { AdvertisedBackend = 7 };
+        await WithRegistry([first, second], async () =>
+        {
+            Assert.Same(first, await LLMDispatcher.GetProvider(new() { Model = "shared", BackendId = 0 }));
+            Assert.Same(second, await LLMDispatcher.GetProvider(new() { Model = "shared", BackendId = 7 }));
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+                LLMDispatcher.GetProvider(new() { Model = "only-first", BackendId = 7 }));
+            return true;
+        });
+        await WithRegistry([second], async () =>
+        {
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("shared", 0));
+            var error = await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+                LLMDispatcher.GetProvider(new() { Model = "shared", BackendId = 0 }));
+            Assert.Contains("#0", error.Message);
+            Assert.Same(second, await LLMDispatcher.GetProvider(new() { Model = "unlisted" }));
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task EmptyModelAndEmptyAdvertisedListCannotBypassAnExplicitBackend()
+    {
+        Provider remote = new("empty-pin", null);
+        await WithRegistry([remote], async () =>
+        {
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+                LLMDispatcher.GetProvider(new() { BackendId = 0 }));
+            Assert.Same(remote, await LLMDispatcher.GetProvider(new()));
+            return true;
+        });
+    }
+
+    private static Session Viewer(string id)
+    {
+        User user = (User)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(User));
+        user.Data = new User.DatabaseEntry { ID = id };
+        return new Session { User = user };
+    }
+
+    [Fact]
+    public async Task PickerRefreshReplacesARejectedPinForOnlyTheUserWhoRefreshed()
+    {
+        Session alice = Viewer("alice"), bob = Viewer("bob");
+        int calls = 0;
+        bool restored = false;
+        Provider remote = new("refresh-pin", null)
+        {
+            UserModels = session =>
+            {
+                calls++;
+                if (!restored) throw new InvalidOperationException("Temporarily offline");
+                return Task.FromResult<List<LLMModelInfo>>([new() { Id = "back", BackendId = 7 }]);
+            }
+        };
+        await WithRegistry([remote], async () =>
+        {
+            Task<ILLMProvider> Pin(Session viewer) => LLMDispatcher.GetProvider(new() { Model = "back", BackendId = 7, RequestSession = viewer });
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() => Pin(alice));
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() => Pin(bob));
+            restored = true;
+            JObject picker = await ModelEndpoints.LLMAssistantGetModels(alice, localLimit: 10);
+            Assert.Equal("back", Assert.Single((JArray)picker["models"])["id"].ToString());
+            Assert.Same(remote, await Pin(Viewer("alice")));
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() => Pin(bob));
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("back", 7));
+            Assert.Equal(3, calls);
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task PickerRefreshWinsAgainstAnEarlierLookupAndCannotLeakToAReplacementProvider()
+    {
+        Session viewer = Viewer("waiting");
+        TaskCompletionSource<List<LLMModelInfo>> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        Provider remote = new("pending-refresh", null)
+        {
+            UserModels = _ => ++calls == 1 ? pending.Task
+                : Task.FromResult<List<LLMModelInfo>>([new() { Id = "restored", BackendId = 0 }])
+        };
+        await WithRegistry([remote], async () =>
+        {
+            Task<ILLMProvider> lookup = LLMModelLookup.GetOwningProviderAsync("restored", 0, viewer);
+            Assert.False(lookup.IsCompleted);
+            await ModelEndpoints.LLMAssistantGetModels(viewer);
+            pending.SetResult([]);
+            Assert.Same(remote, await lookup);
+            Assert.Same(remote, await LLMModelLookup.GetOwningProviderAsync("restored", 0, viewer));
+            Assert.Equal(2, calls);
+            return true;
+        });
+        Provider replacement = new(remote.Id, null) { UserModels = _ => Task.FromResult<List<LLMModelInfo>>([]) };
+        await WithRegistry([replacement], async () =>
+        {
+            Assert.Null(await LLMModelLookup.GetOwningProviderAsync("restored", 0, viewer));
+            return true;
+        });
+    }
+
+    [Fact]
     public async Task PendingLocalOwnershipDoesNotOverrideAnAdvertisedRemoteModel()
     {
         ScanningProvider local = new();
@@ -502,7 +614,10 @@ public sealed class EffectiveModelTests
             Assert.Same(local, await LLMDispatcher.GetProvider(new() { Model = "late.gguf", BackendId = local.BackendId }));
             Assert.Same(remote, await LLMDispatcher.GetProvider(new() { Model = "remote" }));
             Assert.Null(await LLMModelLookup.GetOwningProviderAsync("other", 8));
+            Assert.Same(local, await LLMDispatcher.GetProvider(new() { Model = "remote", BackendId = local.BackendId }));
             local.Scanning = false;
+            await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+                LLMDispatcher.GetProvider(new() { Model = "remote", BackendId = local.BackendId }));
             Assert.Null(await LLMModelLookup.GetOwningProviderAsync("missing.gguf"));
             return true;
         });
