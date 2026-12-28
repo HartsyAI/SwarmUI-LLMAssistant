@@ -353,11 +353,13 @@ test('an admin can allow a folder on the host, and only that folder', async ({ l
     expect(hello.content).toBe('from the host\n');
     expect(secret.success).toBe(false);
 
-    // Stop allowing it: the chat's tools say so instead of falling back to something else.
+    // Stop allowing it: the workspace check stops the turn before any model or tool call.
     expect((await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: 'project' })).success).toBe(true);
+    let before = await mockRequests();
     await send(llm, 'host work');
-    await expect(lastAssistant(llm)).toContainText('Done.');
-    expect((await toolResults())[0].error).toContain('not available');
+    await expect(llm.getByRole('status').filter({ hasText: 'workspace or project is unavailable' })).toBeVisible();
+    await expect(llm.locator('#llma-input')).toHaveValue('host work');
+    expect(await mockRequests()).toEqual(before);
     fs.rmSync(path.join(path.dirname(extraRoot), `llma-secret-${process.pid}.txt`), { force: true });
 });
 
