@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using HartsyInference.Engine;
+using HartsyInference.Engine.Requests;
 using HartsyInference.LLM.GlmLoop;
 using HartsyInference.LLM.Hy4Flash;
 using HartsyInference.LLM.Ling33Flash;
@@ -11,6 +13,37 @@ namespace Hartsy.Extensions.LLMAssistant.Backends;
 /// <summary>Expose the host text routes only on a CPU backend with an explicit per-load budget.</summary>
 internal static class StreamingText
 {
+    // Swarm sends the general 4,096-token default even on the short-context CPU routes.
+    internal static TextRequest FitDefaultReply(TextRequest request, int context)
+        => request.MaxTokens == ExtendedLLMInput.DefaultMaxTokens && context <= request.MaxTokens
+            ? request with { MaxTokens = Math.Min(64, Math.Max(1, context / 2)) }
+            : request;
+
+    internal static string Rejection(ExtendedLLMInput input, string device)
+    {
+        if (device != "cpu")
+        {
+            return "Select the CPU device for a streamed text checkpoint.";
+        }
+        if (input.Tools is { Count: > 0 } || !string.IsNullOrEmpty(input.ForceToolId))
+        {
+            return "Turn off tools for streamed text checkpoints.";
+        }
+        if (input.Messages?.FindLast(m => m.Role == LLMRoles.User)?.Media is { Count: > 0 })
+        {
+            return "Remove image and video attachments for streamed text checkpoints.";
+        }
+        return null;
+    }
+
+    internal static void MarkTextOnly(LLMModelInfo info)
+    {
+        info.SupportsTools = false;
+        info.Metadata["vision"] = "false";
+        info.Metadata["video"] = "false";
+        info.Metadata["devices"] = "cpu";
+    }
+
     internal static bool Configure(EngineOptions options, string device, int budgetMiB)
     {
         long? bytes = device == "cpu" && budgetMiB > 0 ? (long)budgetMiB << 20 : null;

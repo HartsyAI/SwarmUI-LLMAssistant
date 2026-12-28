@@ -615,13 +615,17 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         {
             throw new SwarmReadableErrorException($"LLM model '{input.Model}' was not found. Check the configured LLM folders and the CPU streaming budget for large text checkpoints.");
         }
-        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && deviceKey != "cpu")
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && StreamingText.Rejection(input, deviceKey) is string reason)
         {
-            throw new SwarmReadableErrorException("Select the CPU device for a streamed text checkpoint.");
+            throw new SwarmReadableErrorException(reason);
         }
         await MaybeEvictForLowMemory();
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
+        {
+            request = StreamingText.FitDefaultReply(request, streamed.ContextLength);
+        }
         LLMRequestLog.Local(AbstractBackendData?.ID, spec.Requested, request);
         return (spec, request, deviceKey);
     }
@@ -1283,6 +1287,10 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
             };
             models.Add(info);
+            if (checkpoint is { Family: not MossVlConfig.ModelType })
+            {
+                StreamingText.MarkTextOnly(info);
+            }
             // A null predicate is the name-only fallback. Skip file access even for resident models.
             if (details is null || (!details(entry) && !info.IsLoaded))
             {
@@ -1302,7 +1310,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                     info.SupportsTools = facts.TemplateTakesTools;
                 }
                 ct.ThrowIfCancellationRequested();
-                AddPlacementAndCapabilities(info, path, placed);
+                AddPlacementAndCapabilities(info, path, placed, checkpoint is { Family: not MossVlConfig.ModelType });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1314,12 +1322,16 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 
     /// <summary>Adds the engine's placement (when it holds the model) and the input capabilities (<see cref="CapabilityMetadata"/>) to
     /// <paramref name="info"/>, for the model at <paramref name="path"/> (a GGUF or a checkpoint folder).</summary>
-    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, Dictionary<string, LoadedModelPlacement> placed)
+    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, Dictionary<string, LoadedModelPlacement> placed, bool textOnly)
     {
         if (placed.TryGetValue(FullPath(path), out LoadedModelPlacement placement))
         {
             info.Metadata["placement"] = PlacementLabel(placement.Placement);
             info.Metadata["placement_reason"] = placement.Placement.Reason;
+        }
+        if (textOnly)
+        {
+            return;
         }
         foreach (KeyValuePair<string, string> entry in CapabilityMetadata(TextService.InputCapabilities(path)))
         {

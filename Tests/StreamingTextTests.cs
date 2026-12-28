@@ -1,11 +1,45 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using HartsyInference.Engine;
+using HartsyInference.Engine.Requests;
 using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 public sealed class StreamingTextTests
 {
+    [Theory]
+    [InlineData(512, 4096, 64)]
+    [InlineData(2048, 4096, 64)]
+    [InlineData(16384, 4096, 4096)]
+    [InlineData(512, 1, 1)]
+    [InlineData(2048, 256, 256)]
+    public void ShortContextsFitTheGeneralDefaultAndKeepOtherLimits(int context, int requested, int expected)
+    {
+        TextRequest request = new() { Messages = [], MaxTokens = requested };
+        Assert.Equal(expected, StreamingText.FitDefaultReply(request, context).MaxTokens);
+        Assert.Equal(requested, request.MaxTokens);
+    }
+
+    [Fact]
+    public void StreamedTextRejectsUnsupportedInputsBeforeEvictionOrMediaDecode()
+    {
+        ExtendedLLMInput input = new();
+        Assert.Null(StreamingText.Rejection(input, "cpu"));
+        Assert.NotNull(StreamingText.Rejection(input, "cuda:0"));
+        input.ForceToolId = "forced";
+        Assert.NotNull(StreamingText.Rejection(input, "cpu"));
+        input.ForceToolId = null;
+        input.Messages.Add(new() { Role = LLMRoles.User, Media = [new()] });
+        Assert.NotNull(StreamingText.Rejection(input, "cpu"));
+        LLMModelInfo info = new();
+        StreamingText.MarkTextOnly(info);
+        Assert.False(info.SupportsTools);
+        Assert.Equal("false", info.Metadata["vision"]);
+        Assert.Equal("false", info.Metadata["video"]);
+        Assert.Equal("cpu", info.Metadata["devices"]);
+    }
+
     [Theory]
     [InlineData("cpu", 16384, true)]
     [InlineData("cuda", 8192, false)]

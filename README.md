@@ -155,7 +155,7 @@ Free Memory (including Swarm's idle VRAM clear), switching models or editing the
 
 **Streamed text checkpoints.** Set the local device to CPU. Place the complete original checkpoint folder under a configured LLM root, including the tokenizer, templates, shard index and every shard. Set the CPU streaming budget to a positive value, save the backend and refresh the picker. Leave it at zero to keep these models hidden. Other backends keep their own settings.
 
-Use short text prompts without attachments or tools. The current CPU routes accept up to 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. Listing a folder checks its index. The engine checks release compatibility and available RAM when you load it.
+Use short text prompts without attachments or tools. The current CPU routes have windows of 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Ling and GLM treat a reply limit of 4,096 (Swarm's default) as 64 tokens. Set a smaller limit for a quick check. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. Listing a folder checks its index. The engine checks release compatibility and available RAM when you load it.
 
 #### Local engine advanced
 
