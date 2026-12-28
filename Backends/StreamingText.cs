@@ -61,11 +61,17 @@ internal static class StreamingText
     internal static bool IsSupported(HfCheckpointInfo info)
     {
         if (info.ModelType is not (Hy4FlashConfig.ModelType or Ling33FlashTextModel.ModelType or GlmLoopTextModel.ModelType)
-            || info.IndexPath is null || info.TokenizerPath is null)
+            || info.TokenizerPath is null)
         {
             return false;
         }
-        return HfCheckpointDirectory.WeightFiles(info.Root).Count > 0;
+        IReadOnlyList<string> weights = HfCheckpointDirectory.WeightFiles(info.Root);
+        if (info.IndexPath is not null)
+        {
+            // A stale index alongside a new packed file must never select the old shards silently.
+            return weights.Count > 0 && Directory.EnumerateFiles(info.Root, "*.safetensors").Count() == weights.Count;
+        }
+        return weights.Count == 1 && ShardSetDiscovery.Resolve(weights[0]).Count == 1;
     }
 
     internal static (string Precision, int Context) Describe(HfCheckpointInfo info, int declared)
