@@ -138,6 +138,7 @@ The local card has three sections: Basics, Memory and Advanced. A backend you al
 | Setting | Default | Notes |
 |---|---|---|
 | **Placement** (`Placement`) | `auto` | Where a GGUF model goes when it is too big for this GPU. CUDA only. **Auto** puts the whole model on this GPU when it fits, else splits its layers across every GPU, else (for a mixture-of-experts model) keeps the most-used experts on this GPU and runs the rest on the CPU. **GPU only** refuses a model that does not fit instead. **Split across GPUs** always splits. **Offload experts to CPU** always offloads, which runs a large mixture-of-experts model on a small card, more slowly. The model list shows where the engine put each loaded model. |
+| **CPU Streaming Budget (MiB)** (`StreamingTextMiB`) | `0` | Enables local Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoint folders on a CPU backend. A positive value sets the per-load RAM budget. The engine also checks available memory. |
 | **Keep Weights Compressed** (`LowVramQuant`) | `false` | Keeps quantized GGUF weights compressed on the GPU instead of caching a wider copy: less VRAM, slower replies. CUDA, and Vulkan for MOSS-VL. **VRAM Mode** Maximum turns it on too. |
 | **Weight Precision** (`WeightPrecision`) | `native` | For a MOSS-VL checkpoint folder only: re-quantizes the weights a release leaves in BF16 as the model loads, so it fits a smaller card. **Q8_0** suits the NF4 release and **Q4_K** the FP8 one (see **MOSS-VL-Realtime** below). A GGUF ignores it, and it applies on the next load: unload the model to change it. |
 | **Unload After Each Reply** (`AlwaysFreeMemory`) | `false` | Unloads the model after every reply, so the next reply loads it again. Unlike **VRAM Mode** Maximum, it changes nothing else. |
@@ -151,6 +152,10 @@ The local card has three sections: Basics, Memory and Advanced. A backend you al
 - **LRU.** Each GPU keeps at most `vram.prefixCacheMaxEntries` (default 4) conversations within that same byte budget, least recently used first.
 
 Free Memory (including Swarm's idle VRAM clear), switching models or editing the backend releases them all.
+
+**Streamed text checkpoints.** Set the local device to CPU. Place the complete original checkpoint folder under a configured LLM root, including the tokenizer, templates, shard index and every shard. Set the CPU streaming budget to a positive value, save the backend and refresh the picker. Leave it at zero to keep these models hidden. Other backends keep their own settings.
+
+Use short text prompts without attachments or tools. The current CPU routes accept up to 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. Listing a folder checks its index. The engine checks release compatibility and available RAM when you load it.
 
 #### Local engine advanced
 

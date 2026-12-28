@@ -52,7 +52,11 @@ public static class CoreBridge
         LocalModels = null;
     }
 
-    private static void RefreshModels() => HartsyLocalLLMProvider.Catalog.Open(ModelFolders("llm"), refresh: true);
+    private static void RefreshModels()
+    {
+        HartsyLocalLLMProvider.StreamingCatalog.Invalidate();
+        HartsyLocalLLMProvider.Catalog.Open(ModelFolders("llm"), refresh: true);
+    }
 
     /// <summary>Mirror file names up to Swarm's browser limit. The paged picker searches the full index.</summary>
     private static void PublishModels(string[] roots, LocalModelCatalog.Index index)

@@ -45,6 +45,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
+        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoints. Use a CPU backend. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
+        public int StreamingTextMiB = 0;
+
         [ConfigComment("How hard the engine works to fit models into GPU memory. Auto is right for almost everyone.\nPerformance keeps the model loaded. Balanced, Aggressive and Maximum free more memory between replies, to share the GPU with image generation.")]
         [ManualSettingsOptions(Impl = null, Vals = ["Auto", "Performance", "Balanced", "Aggressive", "Maximum"],
             ManualNames = ["Auto (recommended)", "Performance (stay loaded)", "Balanced", "Aggressive", "Maximum (free after every reply)"])]
@@ -382,6 +385,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             // A Device saved before the dropdown existed can name CUDA on a card the engine's kernels do not run on.
             Logs.Warning($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} is set to CUDA, but CUDA failed the engine's check on this machine, so replies may fail. Set its Device to Auto in Server > Backends.");
         }
+        ActiveCatalog = StreamingText.Configure(options, DeviceKind, Settings.StreamingTextMiB) ? StreamingCatalog : Catalog;
         Engine = new InferenceEngine(DeviceKind, options);
         Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} on '{DeviceKind}'.");
         OpenCatalog();
@@ -483,11 +487,13 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 
     /// <summary>All local devices share SwarmUI's model roots and one directory scan.</summary>
     internal static readonly LocalModelCatalog Catalog = new(message => Logs.Warning(message));
+    internal static readonly LocalModelCatalog StreamingCatalog = new(message => Logs.Warning(message), LocalModelDiscovery.ScanWithStreaming);
+    private LocalModelCatalog ActiveCatalog = Catalog;
 
     private static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
 
-    private static (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
-        => Catalog.Open(ModelFolders(), refresh);
+    private (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
+        => ActiveCatalog.Open(ModelFolders(), refresh);
 
     /// <summary>Finds a Clef release directory (the one holding <c>joint_head.safetensors</c>) named <paramref name="model"/>
     /// under any of <paramref name="folders"/>, searching one level deep; null when there is none.</summary>
@@ -580,6 +586,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             throw new SwarmReadableErrorException($"Downloading '{entry.Id}' ({variant}) failed: {ex.Message}");
         }
         Catalog.Invalidate();
+        StreamingCatalog.Invalidate();
         return ModelDownloader.VariantFolder(entry, variant) ?? ModelDownloader.PrimaryLocalPath(entry);
     }
 
@@ -602,10 +609,15 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     private async Task<(ModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
     {
         string deviceKey = NormalizeDeviceKey(input.Device);
-        string path = string.IsNullOrEmpty(input.Model) ? null : (await Catalog.FindEntryAsync(ModelFolders(), input.Model, ct))?.FullPath;
+        LocalModelDiscovery.Entry entry = string.IsNullOrEmpty(input.Model) ? null : await ActiveCatalog.FindEntryAsync(ModelFolders(), input.Model, ct);
+        string path = entry?.FullPath;
         if (path is null)
         {
-            throw new SwarmReadableErrorException($"LLM model '{input.Model}' not found in the LLM model folder(s). Drop a .gguf file, or a MOSS-VL checkpoint folder, into Models/llm.");
+            throw new SwarmReadableErrorException($"LLM model '{input.Model}' was not found. Check the configured LLM folders and the CPU streaming budget for large text checkpoints.");
+        }
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && deviceKey != "cpu")
+        {
+            throw new SwarmReadableErrorException("Select the CPU device for a streamed text checkpoint.");
         }
         await MaybeEvictForLowMemory();
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
@@ -1265,7 +1277,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 BackendId = AbstractBackendData?.ID ?? -1,
                 SizeBytes = checkpoint?.SizeBytes ?? -1,
                 ContextLength = checkpoint?.ContextLength ?? -1,
-                Family = checkpoint is null ? null : MossVlConfig.ModelType,
+                Family = checkpoint?.Family,
                 Quantization = checkpoint?.Quantization,
                 IsLoaded = placed.ContainsKey(FullPath(path)),
                 Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }

@@ -1,0 +1,64 @@
+using Hartsy.Extensions.LLMAssistant.Backends;
+using HartsyInference.Engine;
+using Xunit;
+
+namespace Hartsy.Extensions.LLMAssistant.Tests;
+
+public sealed class StreamingTextTests
+{
+    [Theory]
+    [InlineData("cpu", 16384, true)]
+    [InlineData("cuda", 8192, false)]
+    [InlineData("vulkan", 8192, false)]
+    [InlineData("cpu", -1, false)]
+    [InlineData("cpu", 0, false)]
+    public void OnlyPositiveCpuBudgetsEnableStreaming(string device, int budget, bool enabled)
+    {
+        EngineOptions options = new();
+        Assert.Equal(enabled, StreamingText.Configure(options, device, budget));
+        long? expected = enabled ? (long)budget << 20 : null;
+        Assert.Equal(expected, options.Hy4FlashStreamingBudgetBytes);
+        Assert.Equal(expected, options.Ling33FlashStreamingBudgetBytes);
+        Assert.Equal(expected, options.Glm54StreamingBudgetBytes);
+    }
+
+    [Theory]
+    [InlineData("hy_v4_flash", "BF16", 16384)]
+    [InlineData("hy_v4_flash", "INT4", 16384)]
+    [InlineData("bailing_moe_v3_vl", "FP8", 2048)]
+    [InlineData("glm_loop", "MXFP8", 512)]
+    public void OnlyEnabledCatalogSeesIndexedTextFolders(string family, string precision, int limit)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string dir = root.CreateSubdirectory("release").FullName;
+            string quant = precision == "INT4" ? """
+                ,"quantization_config":{"quant_method":"compressed-tensors","config_groups":{"experts":{"weights":{"num_bits":4}}}}
+                """ : "";
+            File.WriteAllText(Path.Combine(dir, "config.json"), $$$"""
+                {"model_type":"{{{family}}}","max_position_embeddings":131072{{{quant}}} }
+                """);
+            File.WriteAllText(Path.Combine(dir, "tokenizer.json"), "{}");
+            File.WriteAllText(Path.Combine(dir, "model.safetensors.index.json"), """
+                {"weight_map":{"embed.weight":"a.safetensors","other.weight":"b.safetensors"}}
+                """);
+            File.WriteAllBytes(Path.Combine(dir, "a.safetensors"), new byte[10]);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllBytes(Path.Combine(dir, "b.safetensors"), new byte[12]);
+            Assert.Empty(LocalModelDiscovery.Scan([root.FullName]));
+            LocalModelDiscovery.Entry entry = Assert.Single(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            Assert.Equal("release", entry.Id);
+            Assert.Equal(family, entry.Checkpoint.Family);
+            Assert.Equal(limit, entry.Checkpoint.ContextLength);
+            Assert.Equal(precision, entry.Checkpoint.Quantization);
+            Assert.Equal(22L, entry.Checkpoint.SizeBytes);
+            File.WriteAllBytes(Path.Combine(dir, "single.gguf"), new byte[5]);
+            Assert.Null(Assert.Single(LocalModelDiscovery.ScanWithStreaming([root.FullName])).Checkpoint);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+}
