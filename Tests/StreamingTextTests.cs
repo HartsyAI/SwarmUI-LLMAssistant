@@ -5,12 +5,44 @@ using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
+using SwarmUI.Backends;
 using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 public sealed class StreamingTextTests
 {
+    [Fact]
+    public void LocalGenerationClaimsDeferMemoryCleanupAndUpdateReleaseTime()
+    {
+        HartsyLocalLLMProvider provider = new() { Status = BackendStatus.RUNNING };
+        BackendHandler.BackendData data = new() { AbstractBackend = provider };
+        int unloaded = 0;
+        bool Unload()
+        {
+            unloaded++;
+            return true;
+        }
+
+        using (var first = new HartsyLocalLLMProvider.GenerationClaim(data))
+        {
+            using (var second = new HartsyLocalLLMProvider.GenerationClaim(data))
+            {
+                Assert.Equal(2, data.Usages);
+                Assert.True(data.CheckIsInUseAtAll);
+                Assert.False(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+            }
+            Assert.Equal(1, data.Usages);
+            Assert.False(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+            data.TimeLastRelease = -1;
+        }
+
+        Assert.Equal(0, data.Usages);
+        Assert.True(data.TimeLastRelease >= 0);
+        Assert.True(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+        Assert.Equal(1, unloaded);
+    }
+
     private const string NativeMistralParams = """
         {
           "dim": 32, "hidden_dim": 64, "vocab_size": 256,

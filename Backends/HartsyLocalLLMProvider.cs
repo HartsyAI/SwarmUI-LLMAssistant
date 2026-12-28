@@ -702,6 +702,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     public override async IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, [EnumeratorCancellation] CancellationToken ct)
     {
+        using GenerationClaim claim = new(AbstractBackendData);
         (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await foreach (TextChunk chunk in Engine.Text.StreamAsync(spec, request, ct).WithCancellation(ct))
         {
@@ -717,6 +718,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     public override async Task GenerateLive(ExtendedLLMInput input, string batchId, Func<JObject, Task> onChunk, CancellationToken ct)
     {
+        using GenerationClaim claim = new(AbstractBackendData);
         (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await ForwardEngineStreamAsync(Engine.Text.StreamAsync(spec, request, ct), onChunk, input.Model, deviceKey);
     }
@@ -1506,7 +1508,46 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     }
 
     /// <inheritdoc/>
-    public override Task<bool> FreeMemory(bool systemRam) => Task.FromResult(Engine?.Text.Unload() ?? false);
+    public override Task<bool> FreeMemory(bool systemRam)
+        => Task.FromResult(FreeIdleMemory(AbstractBackendData, () => Engine?.Text.Unload() ?? false));
+
+    internal static bool FreeIdleMemory(BackendHandler.BackendData data, Func<bool> unload)
+    {
+        if (data is null) return unload();
+        lock (data.AccessLock)
+        {
+            return !data.CheckIsInUseAtAll && unload();
+        }
+    }
+
+    /// <summary>Rich LLM requests bypass the image scheduler. Count them in Swarm's shared backend idle detection.</summary>
+    internal sealed class GenerationClaim : IDisposable
+    {
+        private BackendHandler.BackendData _data;
+
+        public GenerationClaim(BackendHandler.BackendData data)
+        {
+            _data = data;
+            if (data is null) return;
+            lock (data.AccessLock)
+            {
+                data.Claim();
+                MemCleaner.TickIsGenerating();
+            }
+        }
+
+        public void Dispose()
+        {
+            BackendHandler.BackendData data = Interlocked.Exchange(ref _data, null);
+            if (data is null) return;
+            lock (data.AccessLock)
+            {
+                MemCleaner.TickIsGenerating();
+                data.UpdateLastReleaseTime();
+                Interlocked.Decrement(ref data.Usages);
+            }
+        }
+    }
 
     /// <summary>Let the engine measure available RAM and release only idle slots for other models.</summary>
     internal static int MaybeEvictForLowMemory(ITextService text, int evictBelowGb, ModelSpec spec, TextRequest request,
