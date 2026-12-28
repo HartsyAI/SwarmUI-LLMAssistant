@@ -12,6 +12,42 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public sealed class StreamingTextTests
 {
     [Theory]
+    [InlineData("hy_v4_flash", "hy4-flash-int4.safetensors")]
+    [InlineData("glm_loop", "glm-5-4-mxfp8.safetensors")]
+    [InlineData("bailing_moe_v3_vl", "model.safetensors")]
+    public void SingleFileNeedsTokenizerAndNoStaleIndexOrOtherWeights(string family, string name)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string dir = root.CreateSubdirectory("release").FullName;
+            File.WriteAllText(Path.Combine(dir, "config.json"), $$"""{"model_type":"{{family}}"}""");
+            string shard = Path.Combine(dir, "model-00001-of-00002.safetensors");
+            File.WriteAllBytes(shard, new byte[12]);
+            File.WriteAllText(Path.Combine(dir, "tokenizer.json"), "{}");
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.Move(shard, Path.Combine(dir, name));
+            Assert.Empty(LocalModelDiscovery.Scan([root.FullName]));
+            var row = Assert.Single(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            Assert.Equal(family, row.Checkpoint.Family);
+            Assert.Equal(12L, row.Checkpoint.SizeBytes);
+            File.Delete(Path.Combine(dir, "tokenizer.json"));
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllText(Path.Combine(dir, "tokenizer.json"), "{}");
+            File.WriteAllBytes(Path.Combine(dir, "extra.safetensors"), new byte[10]);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllText(Path.Combine(dir, "model.safetensors.index.json"), """
+                {"weight_map":{"embed":"extra.safetensors"}}
+                """);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task MixedDevicesPageTheSameRowsAndRefreshEachIndexOnce(bool cpuFirst)
