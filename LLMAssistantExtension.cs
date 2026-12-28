@@ -256,6 +256,7 @@ public class LLMAssistantExtension : Extension
         T2IEngine.PostBatchEvent -= Services.Schedules.TaskEvents.AfterBatch;
         McpServerManager.Instance.DisposeAll();
         Backends.HartsyLocalLLMProvider.Catalog.Stop();
+        Backends.HartsyLocalLLMProvider.StreamingCatalog.Stop();
         CoreBridge.Shutdown();
     }
 }

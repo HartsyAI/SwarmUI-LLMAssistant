@@ -107,7 +107,7 @@ public static class TurnSetupService
         double tokensPerChar = TokenCalibrationService.RatioFor(session.User, model);
         int toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
-        int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        int replyTokens = ChatEndpoints.ReplyTokens(modelInfo, resolvedParams, maxTokens);
         bool wouldCompact = false;
         if (dryRun)
         {
@@ -186,7 +186,7 @@ public static class TurnSetupService
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;
         input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
-        ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
+        ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget, messageLimitOmitted);
     }
