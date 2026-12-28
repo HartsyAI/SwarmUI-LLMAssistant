@@ -22,7 +22,7 @@ class LLMBackendCards {
             'llmassistant-hartsy-local': {
                 sections: [
                     { key: 'basics', title: 'Basics', guide: 'local-engine-basics', fields: ['Device', 'GPUDeviceId', 'VramMode'] },
-                    { key: 'memory', title: 'Memory', guide: 'local-engine-memory', fields: ['Placement', 'LowVramQuant', 'WeightPrecision', 'AlwaysFreeMemory', 'EvictBelowGb', 'ReuseConversationPrefix'] },
+                    { key: 'memory', title: 'Memory', guide: 'local-engine-memory', fields: ['Placement', 'LowVramQuant', 'WeightPrecision', 'StreamingTextMiB', 'AlwaysFreeMemory', 'EvictBelowGb', 'ReuseConversationPrefix'] },
                     { key: 'routes', title: 'Devices and offload', guide: 'devices-and-offload', fields: ['AllowedGpus', 'AllowMultiGpu', 'AllowCpuOffload', 'AllowCpuCompute', 'AllowCpuFallback', 'AllowStorageOffload', 'AllowExpertPrefetch'] },
                     { key: 'limits', title: 'Memory limits', guide: 'memory-limits', fields: ['VramReserve', 'RamReserve', 'VramLimit', 'RamLimit', 'ExpertCacheVram', 'ExpertCacheRam'] },
                     { key: 'advanced', title: 'Advanced', guide: 'local-engine-advanced', fields: ['SamplingSource', 'ReasoningEffort', 'ChatTitles', 'RepetitionPenalty', 'TopK', 'MinP', 'GraphDecode', 'SpeculativeDecode', 'RecurrentLoops', 'VideoFps', 'VideoMaxFrames'] }
@@ -46,6 +46,7 @@ class LLMBackendCards {
                     ExpertCacheVram: { label: 'Expert Cache VRAM', default: '' },
                     ExpertCacheRam: { label: 'Expert Cache RAM', default: '' },
                     LowVramQuant: { label: 'Keep Weights Compressed', default: 'false' },
+                    StreamingTextMiB: { label: 'CPU Streaming Budget (MiB)', default: '0' },
                     WeightPrecision: { label: 'Weight Precision (MOSS-VL folders)', default: 'native' },
                     AlwaysFreeMemory: { label: 'Unload After Each Reply', default: 'false' },
                     EvictBelowGb: { label: 'Free RAM Floor (GB)', default: '0', min: 0, max: 1024, step: 1 },
@@ -530,6 +531,7 @@ class LLMBackendCards {
         let vramMode = this.valueOf(cardBody, 'VramMode');
         let alwaysFree = cardBody.querySelector('[data-name="AlwaysFreeMemory"]')?.checked == true;
         this.setInactive(cardBody, 'GPUDeviceId', kind == 'cpu', 'Not used on CPU.');
+        this.setInactive(cardBody, 'StreamingTextMiB', kind != '' && kind != 'cpu', 'Applies to CPU backends only.');
         this.setInactive(cardBody, 'GraphDecode', kind != '' && kind != 'cuda', 'Only used with CUDA (NVIDIA).');
         // A forced placement remains binding after switching Device. Keep the control editable.
         let placement = this.valueOf(cardBody, 'Placement').toLowerCase();

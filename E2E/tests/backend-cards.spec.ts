@@ -6,6 +6,7 @@ test('local card preserves conflicting pins and keeps forced placement editable'
         <div class="auto-input"><select data-name="Device"><option>auto</option><option>cuda</option><option>cpu</option></select></div>
         <div class="auto-input"><select data-name="GPUDeviceId"><option>0</option><option>1</option></select></div>
         <div class="auto-input"><input data-name="AllowedGpus"></div>
+        <div class="auto-input"><input type="number" data-name="StreamingTextMiB" value="12288"></div>
         <div class="auto-input"><select data-name="Placement"><option>auto</option><option>split</option><option>offload</option></select></div>
         <div class="auto-input"><input type="checkbox" data-name="AllowMultiGpu" checked></div>
         <div class="auto-input"><input type="checkbox" data-name="AllowCpuCompute" checked></div>
@@ -30,6 +31,8 @@ test('local card preserves conflicting pins and keeps forced placement editable'
     const device = page.locator('[data-name="Device"]');
     const gpu = page.locator('[data-name="GPUDeviceId"]');
     const placement = page.locator('[data-name="Placement"]');
+    const streaming = page.locator('.llma-card-section-memory [data-name="StreamingTextMiB"]');
+    await expect(streaming.locator('..')).toHaveClass(/llma-card-inactive/);
     const warning = page.locator('.llma-device-warning');
     await expect(gpu.locator('option:checked')).toHaveText('CUDA 1');
     const multiGpu = page.locator('[data-name="AllowMultiGpu"]');
@@ -73,6 +76,9 @@ test('local card preserves conflicting pins and keeps forced placement editable'
     await expect(warning).toContainText('no cuda device');
     await expect(gpu).not.toContainText('CUDA 1');
     await device.selectOption('cpu');
+    await expect(streaming.locator('..')).not.toHaveClass(/llma-card-inactive/);
+    await expect(streaming).toHaveValue('12288');
+    await expect(allowed).toHaveValue('vulkan:2');
     await expect(placement).toHaveValue('split');
     await expect(warning).toContainText('Placement to Auto');
     await expect(placement.locator('..')).not.toHaveClass(/llma-card-inactive/);

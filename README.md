@@ -138,6 +138,7 @@ The local card groups settings under **Basics**, **Memory**, **Devices and offlo
 | Setting | Default | Notes |
 |---|---|---|
 | **Placement** (`Placement`) | `auto` | **Auto** lets the engine pick a supported way to run this model. On CUDA you can require **GPU only**, **Split across GPUs** or **Offload experts**. Offload keeps some experts outside VRAM. When CPU compute is disabled, supported GPU kernels can still load those weights on demand. The engine refuses a forced placement it cannot run. The model list shows the actual placement after loading. |
+| **CPU Streaming Budget (MiB)** (`StreamingTextMiB`) | `0` | Enables local Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoint folders on a CPU backend. A positive value sets the per-load RAM budget. The engine also checks available memory. |
 | **Keep Weights Compressed** (`LowVramQuant`) | `false` | Keeps quantized GGUF weights compressed on the GPU instead of caching a wider copy: less VRAM, slower replies. CUDA, and Vulkan for MOSS-VL. **VRAM Mode** Maximum turns it on too. |
 | **Weight Precision** (`WeightPrecision`) | `native` | For a MOSS-VL checkpoint folder only: re-quantizes the weights a release leaves in BF16 as the model loads, so it fits a smaller card. **Q8_0** suits the NF4 release and **Q4_K** the FP8 one (see **MOSS-VL-Realtime** below). A GGUF ignores it, and it applies on the next load: unload the model to change it. |
 | **Unload After Each Reply** (`AlwaysFreeMemory`) | `false` | Unloads the model after every reply, so the next reply loads it again. Unlike **VRAM Mode** Maximum, it changes nothing else. |
@@ -182,6 +183,12 @@ Leave these fields blank for Auto. Enter bytes or sizes such as `512MiB` or `4Gi
 | **Expert Cache RAM** (`ExpertCacheRam`) | Limit RAM copies of routed experts. |
 
 For a supported mixture-of-experts model on an SSD, try Auto with CPU offload, CPU compute and storage offload allowed. Set **Expert Cache VRAM** to `2GiB` and **Expert Cache RAM** to `8GiB` to bound those caches. The model file stays in place. Frequent disk reads can make generation slow. These cache limits do not cap other weights or the context cache.
+
+#### Streamed text checkpoints
+
+Set **Device** to **CPU** and **Placement** to **Auto**. Keep **Allow CPU Compute** and **Allow Storage Offload** on. Leave **Expert Cache RAM** blank because these loaders stream one expert at a time. Place the complete original checkpoint folder under a configured LLM root, including the tokenizer, templates, shard index and every shard. Set **CPU Streaming Budget (MiB)** to a positive value, save the backend and refresh the picker. Leave it at zero to keep these models hidden. Other backends keep their own settings.
+
+Use short text prompts without attachments or tools. The current CPU routes have windows of 16,384 tokens for Hy4.1 Flash, 2,048 for Ling-3.3-Flash and 512 for GLM-5.4, including the reply. Ling and GLM default to 64 reply tokens when no limit is supplied. Set a smaller limit for a quick check. Model files can occupy hundreds of gigabytes. CPU streaming reads weights repeatedly, so a single token can take minutes on disk. Listing a folder checks its index. The engine checks release compatibility and available RAM when you load it.
 
 #### Local engine advanced
 

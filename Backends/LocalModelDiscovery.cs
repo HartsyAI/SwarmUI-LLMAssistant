@@ -8,7 +8,7 @@ using SwarmUI.Utils;
 namespace Hartsy.Extensions.LLMAssistant.Backends;
 
 /// <summary>Finds the local models the engine can run besides single GGUF files: Hugging Face checkpoint <em>folders</em> of a
-/// model the engine loads from a folder (today MOSS-VL-Realtime in BF16, NF4 or FP8). Pure file logic over the folders it is given,
+/// model the engine loads from a folder. Streaming CPU text families require a separate opt-in. Pure file logic over the folders it is given,
 /// so it is unit-testable without a SwarmUI host.</summary>
 internal static class LocalModelDiscovery
 {
@@ -23,7 +23,9 @@ internal static class LocalModelDiscovery
     /// <param name="SizeBytes">The total size of its safetensors files.</param>
     /// <param name="Quantization">A label for the weights: BF16, NF4, FP8 or the config's own quantization method.</param>
     /// <param name="ContextLength">The text model's maximum positions, or -1 when the config does not say.</param>
-    internal sealed record CheckpointModel(string Id, string Name, string FullPath, long SizeBytes, string Quantization, int ContextLength);
+    /// <param name="Family">The checkpoint's model_type, used for display and routing.</param>
+    internal sealed record CheckpointModel(string Id, string Name, string FullPath, long SizeBytes, string Quantization, int ContextLength,
+        string Family = MossVlConfig.ModelType);
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> WarnedAmbiguousFolders = new(StringComparer.OrdinalIgnoreCase);
 
@@ -43,6 +45,12 @@ internal static class LocalModelDiscovery
     /// <summary>Walk each target once. Keep the user's logical path for model ids, but descend from the resolved
     /// directory so a junction to an ancestor cannot grow the path forever. Never buffer a directory's files.</summary>
     internal static IEnumerable<Entry> Scan(IEnumerable<string> folders, CancellationToken ct = default, Action<string> skipped = null)
+        => ScanFolders(folders, ct, skipped, streaming: false);
+
+    internal static IEnumerable<Entry> ScanWithStreaming(IEnumerable<string> folders, CancellationToken ct = default, Action<string> skipped = null)
+        => ScanFolders(folders, ct, skipped, streaming: true);
+
+    private static IEnumerable<Entry> ScanFolders(IEnumerable<string> folders, CancellationToken ct, Action<string> skipped, bool streaming)
     {
         HashSet<string> visited = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (string root in folders)
@@ -121,7 +129,7 @@ internal static class LocalModelDiscovery
                     try
                     {
                         HfCheckpointInfo info = HfCheckpointDirectory.TryProbe(path);
-                        if (info?.ModelType == MossVlConfig.ModelType)
+                        if (info is not null && (info.ModelType == MossVlConfig.ModelType || (streaming && StreamingText.IsSupported(info))))
                         {
                             if (!gguf)
                             {
@@ -166,7 +174,11 @@ internal static class LocalModelDiscovery
             }
         }
         (string quantization, int context) = ReadConfig(info.ConfigPath);
-        return new CheckpointModel(id, Path.GetFileName(full), full, size, quantization, context);
+        if (info.ModelType != MossVlConfig.ModelType)
+        {
+            (quantization, context) = StreamingText.Describe(info, context);
+        }
+        return new CheckpointModel(id, Path.GetFileName(full), full, size, quantization, context, info.ModelType);
     }
 
     /// <summary>The weights label and context length from a checkpoint's <c>config.json</c>; ("BF16", -1) when it says neither.</summary>

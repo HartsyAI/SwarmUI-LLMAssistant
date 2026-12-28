@@ -32,32 +32,42 @@ public static class ModelEndpoints
             .Where(p => p is HartsyLocalLLMProvider ? !paged : !localOnly).Select(p => ListWithTimeout(p, session)));
         // Share one wait budget across local devices. This token never cancels the catalog scan.
         using CancellationTokenSource deadline = new(ListTimeout);
-        IEnumerable<HartsyLocalLLMProvider> localPages = paged ? providers.OfType<HartsyLocalLLMProvider>() : [];
-        foreach (HartsyLocalLLMProvider local in localPages)
+        List<HartsyLocalLLMProvider> localPages = paged ? [.. providers.OfType<HartsyLocalLLMProvider>()] : [];
+        if (localPages.Count > 0)
         {
             try
             {
-                (List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped, bool DetailsTimedOut) page = await local.ModelPageAsync(
-                    search, localOffset, Math.Min(localLimit, 250), selected, compare,
-                    refresh && session.User.HasPermission(Permissions.ControlModelRefresh), deadline.Token);
-                if (page.DetailsTimedOut)
-                {
-                    warnings.Add($"{local.DisplayName} timed out reading model details. Showing names only.");
-                }
-                Append(page.Models);
+                var page = await HartsyLocalLLMProvider.PickerPageAsync(localPages.Select(local => local.ActiveCatalog),
+                    HartsyLocalLLMProvider.StreamingCatalog, HartsyLocalLLMProvider.ModelFolders(), search, localOffset,
+                    Math.Min(localLimit, 250), selected, compare, refresh && session.User.HasPermission(Permissions.ControlModelRefresh));
                 next = page.Next;
-                scanning |= page.Scanning;
+                scanning = page.Scanning;
                 if (page.Skipped > 0)
                 {
                     warnings.Add(page.Skipped == 1
                         ? "Skipped 1 inaccessible model location. See the server log."
                         : $"Skipped {page.Skipped} inaccessible model locations. See the server log.");
                 }
-                refresh = false;
+                foreach (HartsyLocalLLMProvider local in localPages)
+                {
+                    try
+                    {
+                        var result = await local.ModelPageAsync(page.Rows, search, localOffset, selected, compare, deadline.Token);
+                        if (result.DetailsTimedOut)
+                        {
+                            warnings.Add($"{local.DisplayName} timed out reading model details. Showing names only.");
+                        }
+                        Append(result.Models);
+                    }
+                    catch (Exception ex)
+                    {
+                        warnings.Add($"{local.DisplayName}: {ex.Message}");
+                    }
+                }
             }
             catch (Exception ex)
             {
-                warnings.Add($"{local.DisplayName}: {ex.Message}");
+                warnings.Add($"Local models: {ex.Message}");
             }
         }
         foreach ((ILLMProvider provider, List<LLMModelInfo> providerModels, string error) in await listings)

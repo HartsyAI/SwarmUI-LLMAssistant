@@ -1522,7 +1522,7 @@ public static class ChatEndpoints
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
                 ModelContextProfile laneProfile = ContextProfileService.Resolve(L.Model, settings, thread);
-                int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+                int replyTokens = ReplyTokens(modelInfo, resolvedParams, maxTokens);
                 laneProfile = ContextProfileService.WithReplyReservation(laneProfile, L.Model, settings, thread, replyTokens);
                 int laneWindow = ContextWindowService.Resolve(modelInfo, settings, thread);
                 double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
@@ -1546,7 +1546,7 @@ public static class ChatEndpoints
                 input.Device = L.Device;
                 input.EnableThinking = enableThinking;
                 input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
-                ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ReadTopP(rawInput));
+                ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ReadTopP(rawInput));
                 AttachTools(input, enabledTools, session, assistantId, forceToolId);
                 if (cts.IsCancellationRequested)
                 {
@@ -2079,6 +2079,15 @@ public static class ChatEndpoints
         return obj?[key] is JValue { Type: JTokenType.Integer, Value: long value } && value is > 0 and <= int.MaxValue ? (int)value : 0;
     }
 
+    /// <summary>Use one reply allowance for compaction, history fitting and generation in each chat lane.</summary>
+    internal static int ReplyTokens(LLMModelInfo model, JObject parameters, int maxTokens)
+    {
+        int requested = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        return model is not null && model.DefaultReplyTokens != ExtendedLLMInput.DefaultMaxTokens
+            && (requested <= 0 || (maxTokens < 0 && requested == ExtendedLLMInput.DefaultMaxTokens))
+            ? model.DefaultReplyTokens : requested;
+    }
+
     /// <summary>Applies per-request parameter overrides on top of resolved parameters.
     /// <paramref name="seed"/> <c>-1</c> means "random, let the backend pick"; any non-negative
     /// value pins the seed (only providers that honor <c>ExtendedLLMInput.Seed</c> will use it).
@@ -2089,6 +2098,7 @@ public static class ChatEndpoints
     {
         input.Temperature = temperature >= 0 ? temperature : parameters?["temperature"]?.Value<double>() ?? ExtendedLLMInput.DefaultTemperature;
         input.MaxTokens = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        input.UseDefaultReplyLimit = maxTokens < 0 && input.MaxTokens == ExtendedLLMInput.DefaultMaxTokens;
         input.TopP = topP ?? parameters?["topP"]?.Value<double>() ?? ExtendedLLMInput.DefaultTopP;
         int resolvedLoops = loops > 0 ? loops : ReadPositiveInt(parameters, "loops");
         input.Loops = resolvedLoops > 0 ? resolvedLoops : null;

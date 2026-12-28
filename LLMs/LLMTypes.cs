@@ -74,6 +74,8 @@ public class LLMModelInfo
     public long SizeBytes = -1;
     /// <summary>Max context length in tokens, or -1 if unknown.</summary>
     public int ContextLength = -1;
+    /// <summary>Reply allowance when the general default cannot fit this model's context.</summary>
+    internal int DefaultReplyTokens = ExtendedLLMInput.DefaultMaxTokens;
     /// <summary>Model family (eg <c>"qwen2"</c>), or null if unknown.</summary>
     public string Family;
     /// <summary>Quantization scheme (eg <c>"Q4_K_M"</c>), or null if unknown.</summary>

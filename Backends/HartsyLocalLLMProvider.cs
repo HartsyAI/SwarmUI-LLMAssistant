@@ -46,6 +46,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
+        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoints. Use a CPU backend. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
+        public int StreamingTextMiB = 0;
+
         [ConfigComment("How hard the engine works to fit models into GPU memory. Auto is right for almost everyone.\nPerformance keeps the model loaded. Balanced, Aggressive and Maximum free more memory between replies, to share the GPU with image generation.")]
         [ManualSettingsOptions(Impl = null, Vals = ["Auto", "Performance", "Balanced", "Aggressive", "Maximum"],
             ManualNames = ["Auto (recommended)", "Performance (stay loaded)", "Balanced", "Aggressive", "Maximum (free after every reply)"])]
@@ -420,6 +423,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             // A Device saved before the dropdown existed can name CUDA on a card the engine's kernels do not run on.
             Logs.Warning($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} is set to CUDA, but CUDA failed the engine's check on this machine, so replies may fail. Set its Device to Auto in Server > Backends.");
         }
+        ActiveCatalog = StreamingText.Configure(options, BackendFactory.Kind(initial), Settings.StreamingTextMiB) ? StreamingCatalog : Catalog;
         Engine = new InferenceEngine(LocalMemory.EngineSelector(Settings, BackendFactory.Kind(initial)), options);
         Primary = Engine.BackendSelector == "auto" ? initial : Engine.BackendSelector;
         Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} with primary '{Primary}'.");
@@ -542,13 +546,15 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return _cudaDeviceCount;
     }
 
-    /// <summary>All local devices share SwarmUI's model roots and one directory scan.</summary>
+    /// <summary>Devices with the same opt-in share one directory scan of SwarmUI's model roots.</summary>
     internal static readonly LocalModelCatalog Catalog = new(message => Logs.Warning(message));
+    internal static readonly LocalModelCatalog StreamingCatalog = new(message => Logs.Warning(message), LocalModelDiscovery.ScanWithStreaming);
+    internal LocalModelCatalog ActiveCatalog { get; private set; } = Catalog;
 
-    private static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
+    internal static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
 
-    private static (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
-        => Catalog.Open(ModelFolders(), refresh);
+    private (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
+        => ActiveCatalog.Open(ModelFolders(), refresh);
 
     /// <summary>Finds a Clef release directory (the one holding <c>joint_head.safetensors</c>) named <paramref name="model"/>
     /// under any of <paramref name="folders"/>, searching one level deep; null when there is none.</summary>
@@ -641,6 +647,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             throw new SwarmReadableErrorException($"Downloading '{entry.Id}' ({variant}) failed: {ex.Message}");
         }
         Catalog.Invalidate();
+        StreamingCatalog.Invalidate();
         return ModelDownloader.VariantFolder(entry, variant) ?? ModelDownloader.PrimaryLocalPath(entry);
     }
 
@@ -659,13 +666,27 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     {
         string primary = PrimaryDeviceKey();
         string deviceKey = LocalMemory.RequestDevice(Settings, primary, input.Device);
-        string path = string.IsNullOrEmpty(input.Model) ? null : (await Catalog.FindEntryAsync(ModelFolders(), input.Model, ct))?.FullPath;
+        LocalModelDiscovery.Entry entry = string.IsNullOrEmpty(input.Model) ? null : await ActiveCatalog.FindEntryAsync(ModelFolders(), input.Model, ct);
+        string path = entry?.FullPath;
         if (path is null)
         {
-            throw new SwarmReadableErrorException($"LLM model '{input.Model}' not found in the LLM model folder(s). Drop a .gguf file, or a MOSS-VL checkpoint folder, into Models/llm.");
+            throw new SwarmReadableErrorException($"LLM model '{input.Model}' was not found. Check the configured LLM folders and the CPU streaming budget for large text checkpoints.");
+        }
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && StreamingText.Rejection(input, deviceKey ?? primary) is string reason)
+        {
+            throw new SwarmReadableErrorException(reason);
         }
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
+        {
+            request = StreamingText.FitDefaultReply(request, streamed.ContextLength, input.UseDefaultReplyLimit || input.MaxTokens <= 0);
+            if (Settings.EvictBelowGb > 0)
+            {
+                // Ask the engine to validate the exact CPU route and context before releasing unrelated slots.
+                await Engine.MemoryEstimation.EstimateAsync(spec, new(1, 1) { Text = request }, ct);
+            }
+        }
         int released = MaybeEvictForLowMemory(Engine.Text, Settings.EvictBelowGb, spec, request, primary, Memory, ct);
         if (released > 0)
         {
@@ -1271,20 +1292,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         }
     }
 
-    /// <summary>Both model pickers page through filenames. Only the selected models need header and capability probes.</summary>
-    internal async Task<(List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped, bool DetailsTimedOut)> ModelPageAsync(
-        string search, int offset, int limit, string selected, string compare, bool refresh, CancellationToken deadline)
+    /// <summary>Use the widest active index as the single picker cursor. The ordinary index is a subset.
+    /// Keep all devices for one model on the same page, even for sparse searches and off-page selections.</summary>
+    internal static async Task<(List<LocalModelDiscovery.Entry> Rows, int Next, bool Scanning, int Skipped)> PickerPageAsync(
+        IEnumerable<LocalModelCatalog> catalogs, LocalModelCatalog streaming, string[] roots,
+        string search, int offset, int limit, string selected, string compare, bool refresh)
     {
-        (LocalModelCatalog.Index index, Task scan) = OpenCatalog(refresh);
+        LocalModelCatalog[] active = [.. catalogs.Distinct()];
+        LocalModelCatalog widest = active.Contains(streaming) ? streaming : active[0];
+        Task scan = Task.WhenAll(active.Select(c => c.Open(roots, refresh).Completion));
         if (!scan.IsCompleted)
         {
             await Task.WhenAny(scan, Task.Delay(150));
         }
         bool scanning = !scan.IsCompleted;
-        if (!scanning)
-        {
-            index = OpenCatalog().Models;
-        }
+        LocalModelCatalog.Index index = widest.Open(roots).Models;
         (List<LocalModelDiscovery.Entry> rows, int next) = index.Page(search, offset, limit);
         foreach (string id in new[] { selected, compare })
         {
@@ -1293,10 +1315,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 rows.Add(entry);
             }
         }
+        return (rows, next, scanning, index.Skipped);
+    }
+
+    internal static List<LocalModelDiscovery.Entry> VisibleRows(List<LocalModelDiscovery.Entry> page, bool streaming)
+        => streaming ? page : page.FindAll(e => e.Checkpoint is null or { Family: MossVlConfig.ModelType });
+
+    /// <summary>Only the selected models need header and capability probes.</summary>
+    internal async Task<(List<LLMModelInfo> Models, bool DetailsTimedOut)> ModelPageAsync(
+        List<LocalModelDiscovery.Entry> page, string search, int offset, string selected, string compare, CancellationToken deadline)
+    {
+        List<LocalModelDiscovery.Entry> rows = VisibleRows(page, ActiveCatalog == StreamingCatalog);
         bool Details(LocalModelDiscovery.Entry e) => e.Id.Equals(selected, StringComparison.OrdinalIgnoreCase) || e.Id.Equals(compare, StringComparison.OrdinalIgnoreCase)
             || (string.IsNullOrEmpty(selected) && offset == 0 && string.IsNullOrEmpty(search) && e == rows[0]);
         List<LLMModelInfo> models = await ReadPageDetailsAsync(() => DescribeModels(rows, Details, deadline), deadline);
-        return (models ?? DescribeModels(rows, null, CancellationToken.None), next, scanning, index.Skipped, models is null);
+        return (models ?? DescribeModels(rows, null, CancellationToken.None), models is null);
     }
 
     private List<LLMModelInfo> DescribeModels(List<LocalModelDiscovery.Entry> entries, Func<LocalModelDiscovery.Entry, bool> details, CancellationToken ct)
@@ -1325,12 +1358,16 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 BackendId = AbstractBackendData?.ID ?? -1,
                 SizeBytes = checkpoint?.SizeBytes ?? -1,
                 ContextLength = checkpoint?.ContextLength ?? -1,
-                Family = checkpoint is null ? null : MossVlConfig.ModelType,
+                Family = checkpoint?.Family,
                 Quantization = checkpoint?.Quantization,
                 IsLoaded = placed.Contains(FullPath(path)),
                 Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
             };
             models.Add(info);
+            if (checkpoint is { Family: not MossVlConfig.ModelType })
+            {
+                StreamingText.MarkTextOnly(info);
+            }
             // A null predicate is the name-only fallback. Skip file access even for resident models.
             if (details is null || (!details(entry) && !info.IsLoaded))
             {
@@ -1350,7 +1387,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                     info.SupportsTools = facts.TemplateTakesTools;
                 }
                 ct.ThrowIfCancellationRequested();
-                AddPlacementAndCapabilities(info, path, placed);
+                AddPlacementAndCapabilities(info, path, placed, checkpoint is { Family: not MossVlConfig.ModelType });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1362,9 +1399,13 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 
     /// <summary>Adds the engine's placement (when it holds the model) and the input capabilities (<see cref="CapabilityMetadata"/>) to
     /// <paramref name="info"/>, for the model at <paramref name="path"/> (a GGUF or a checkpoint folder).</summary>
-    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, ILookup<string, TextPlacement> placed)
+    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, ILookup<string, TextPlacement> placed, bool textOnly)
     {
         AddPlacementMetadata(info, placed[FullPath(path)].ToArray());
+        if (textOnly)
+        {
+            return;
+        }
         foreach (KeyValuePair<string, string> entry in CapabilityMetadata(TextService.InputCapabilities(path)))
         {
             info.Metadata[entry.Key] = entry.Value;
