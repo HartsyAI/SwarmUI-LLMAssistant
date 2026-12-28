@@ -55,15 +55,20 @@
         return out;
     }
 
-    /** Resolve the (backend, device) a lane will run on for the NEXT send: honor the per-lane override
-     *  (set via the column-header dropdown) when it still matches an option for this model, else default
-     *  to the model's first option. Returns { backendId, device }. */
+    /** An explicit backend and device stay paired even if a refresh drops one of them.
+     *  Older device-only replies keep their original best-effort lookup. */
+    function llmaPreferredLaneOption(opts, lane) {
+        const pref = LLMAState.laneBackends?.[lane];
+        if (!pref || typeof pref !== 'object') { return null; }
+        if (!Number.isInteger(pref.backendId) || pref.backendId < 0) { return opts.find(o => o.device === pref.device); }
+        return opts.find(o => o.backendId === pref.backendId && (!pref.device || o.device === pref.device))
+            || { ...pref, unavailable: true };
+    }
+
+    /** Default only an unpinned lane to the first option for this model. */
     function llmaLaneDeviceInfo(lane, modelId) {
         const opts = llmaModelDeviceOptions(modelId);
-        const pref = LLMAState.laneBackends ? LLMAState.laneBackends[lane] : null;
-        let chosen = (pref && typeof pref === 'object')
-            ? opts.find(o => (pref.backendId == null || o.backendId === pref.backendId) && o.device === pref.device)
-            : null;
+        let chosen = llmaPreferredLaneOption(opts, lane);
         if (!chosen) { chosen = opts[0] || { backendId: -1, device: llmaGetModelDevice(modelId) || 'cloud' }; }
         return chosen;
     }
@@ -77,22 +82,23 @@
         let full = dev && dev != 'cloud' ? `${name} · ${llmaDeviceLabel(dev)}` : name;
         const nameEl = `<span class="llma-compare-model" title="${llmaEscapeHtml(full)}">${llmaEscapeHtml(name)}</span>`;
         const opts = llmaModelDeviceOptions(model);
+        const sel = llmaPreferredLaneOption(opts, lane) || opts.find(o => o.device === dev) || opts[0];
         // A single option (or lane index unknown) → read-only badge; nothing to switch between.
-        if (opts.length < 2 || typeof lane !== 'number') {
+        if ((opts.length < 2 && !sel?.unavailable) || typeof lane !== 'number') {
             return `${nameEl}<span class="llma-compare-device" title="${llmaEscapeHtml(translate('Runs on'))} ${llmaEscapeHtml(dev)}">${llmaEscapeHtml(llmaDeviceLabel(dev))}</span>`;
         }
-        // Preselect: the lane's saved override if valid, else the device this column used.
-        const pref = LLMAState.laneBackends ? LLMAState.laneBackends[lane] : null;
-        const sel = (pref && typeof pref === 'object' && opts.some(o => o.backendId === pref.backendId && o.device === pref.device))
-            ? pref
-            : (opts.find(o => o.device === dev) || opts[0]);
+        // Show even a single alternative, but require a deliberate change before sending.
+        const missing = `${llmaDeviceLabel(sel.device)} · ${translate('Backend')} #${sel.backendId} (${translate('unavailable')})`;
+        const unavailable = sel.unavailable ? `<option disabled selected value="">${llmaEscapeHtml(missing)}</option>` : '';
         const optHtml = opts.map(o => {
             const val = `${o.backendId}|${o.device}`;
             const isSel = o.backendId === sel.backendId && o.device === sel.device;
-            return `<option value="${llmaEscapeHtml(val)}"${isSel ? ' selected' : ''}>${llmaEscapeHtml(llmaDeviceLabel(o.device))}</option>`;
+            const duplicate = opts.some(other => other.device === o.device && other.backendId !== o.backendId);
+            const label = llmaDeviceLabel(o.device) + (duplicate ? ` · ${translate('Backend')} #${o.backendId}` : '');
+            return `<option value="${llmaEscapeHtml(val)}"${isSel ? ' selected' : ''}>${llmaEscapeHtml(label)}</option>`;
         }).join('');
         return `${nameEl}` +
-            `<select class="llma-compare-device-sel" data-lane="${lane}" title="${llmaEscapeHtml(translate('Run this lane on a specific GPU / device (applies to the next message). Put the two lanes on different devices to generate at the same time.'))}">${optHtml}</select>`;
+            `<select class="llma-compare-device-sel" data-lane="${lane}" data-model="${llmaEscapeHtml(model)}" title="${llmaEscapeHtml(translate('Run this lane on a specific GPU / device (applies to the next message). Put the two lanes on different devices to generate at the same time.'))}">${unavailable}${optHtml}</select>`;
     }
 
     /** Bind the column-header device selectors once (delegated on the message list). Changing one pins that
@@ -113,6 +119,7 @@
             LLMAState.laneBackends = LLMAState.laneBackends || {};
             LLMAState.laneBackends[lane] = { backendId, device };
             llmaSetSessionState({ laneBackends: LLMAState.laneBackends });
+            sel.closest('.llma-compare-reselect')?.remove();
             llmaMaybeWarnSameDevice();
         });
     }
@@ -122,7 +129,7 @@
     function llmaMaybeWarnSameDevice() {
         const a = llmaLaneDeviceInfo(0, LLMAState.currentModel);
         const b = llmaLaneDeviceInfo(1, LLMAState.compareModelB);
-        if (a && b && a.device === b.device && a.device !== 'cloud' && a.backendId === b.backendId) {
+        if (a && b && !a.unavailable && !b.unavailable && a.device === b.device && a.device !== 'cloud' && a.device !== 'auto' && a.backendId === b.backendId) {
             if (typeof llmaShowToast === 'function') {
                 llmaShowToast(`${translate('Both lanes are on')} ${llmaDeviceLabel(a.device)}: ${translate("they'll run one after another. Put one on a different device (e.g. cpu) to generate at the same time.")}`, 'info');
             }
@@ -159,15 +166,12 @@
             let row = LLMAState.availableModels.find(m => m.id == id);
             return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged);
         });
-        // Restore each lane's device by resolving it against the current model options (backend id isn't
-        // persisted in meta, so we look it up from the device the reply actually ran on).
+        // Keep an explicit backend even while its model page is loading. Older replies only saved the device.
         LLMAState.laneBackends = LLMAState.laneBackends || {};
-        const resolve = (model, device) => {
-            const opts = llmaModelDeviceOptions(model);
-            return opts.find(o => o.device === device) || opts[0] || (restoring && device ? { device } : null);
-        };
-        if (laneA && laneA.meta) { const o = resolve(laneA.meta.model, laneA.meta.device); if (o) LLMAState.laneBackends[0] = { backendId: o.backendId, device: o.device }; }
-        if (laneB && laneB.meta) { const o = resolve(laneB.meta.model, laneB.meta.device); if (o) LLMAState.laneBackends[1] = { backendId: o.backendId, device: o.device }; }
+        for (const [lane, reply] of [laneA, laneB].entries()) {
+            const { backendId, device } = reply?.meta || {};
+            LLMAState.laneBackends[lane] = { backendId, device };
+        }
         // Reflect it in the UI (toggle active, lane-B pill visible, wide layout) without re-persisting.
         llmaToggleCompareMode(true, { silent: true, restoring });
         // Point lane A's pill at the restored model.
@@ -259,7 +263,18 @@
 
     /** Called after the model list (re)loads, so lane B stays populated and current. */
     function llmaCompareOnModelsLoaded() {
-        if (LLMAState.compareMode) llmaPopulateCompareSelect();
+        if (!LLMAState.compareMode) return;
+        document.querySelectorAll('#llma-messages .llma-compare-reselect').forEach(el => el.remove());
+        llmaPopulateCompareSelect();
+        // A local page can finish after the history rendered with only the first backend's options.
+        const nodes = new Map((LLMAState.allNodes || []).map(node => [node.id, node]));
+        for (const col of document.querySelectorAll('#llma-messages .llma-compare-col')) {
+            const node = nodes.get(col.dataset.msgId);
+            const head = col.querySelector('.llma-compare-head');
+            if (head && node?.meta?.model) {
+                head.innerHTML = llmaLaneHeadHtml(node.meta.model, node.meta.device, node.lane ?? 0);
+            }
+        }
     }
 
     // ---- Sending / streaming ----------------------------------------------------
@@ -269,10 +284,30 @@
     function llmaStreamCompare(payload, userMsgId, opts = {}) {
         const laneModels = [LLMAState.currentModel, LLMAState.compareModelB];
         // Resolve each lane's device/backend, honoring any per-lane override from the header dropdown.
-        const lanes = laneModels.map((model, i) => {
+        const lanes = [];
+        for (const [i, model] of laneModels.entries()) {
             const info = llmaLaneDeviceInfo(i, model);
-            return { model, device: info.device, backendId: info.backendId };
-        });
+            if (info.unavailable) {
+                const error = `${translate('Backend')} #${info.backendId} · ${llmaDeviceLabel(info.device)} ${translate('is unavailable for this model. Refresh the model list or choose a different backend and device before sending again.')}`;
+                if (opts.refused) { opts.refused(error); }
+                else { llmaShowToast(error, 'error'); }
+                // A saved preference can outlive the thread whose column header offered it.
+                const list = document.getElementById('llma-messages');
+                if (!list) { return; }
+                const choices = list.querySelectorAll(`.llma-compare-device-sel[data-lane="${i}"]`);
+                const current = Array.from(choices).reverse().find(el => el.dataset.model === model && el.querySelector('option:disabled:checked'));
+                if (current) { current.focus(); }
+                else {
+                    const head = document.createElement('div');
+                    head.className = 'llma-compare-head llma-compare-reselect';
+                    head.innerHTML = llmaLaneHeadHtml(model, info.device, i);
+                    list.appendChild(head);
+                    head.querySelector('select')?.focus();
+                }
+                return;
+            }
+            lanes.push({ model, device: info.device, backendId: info.backendId });
+        }
         // Per-lane client message ids + state nodes (siblings of the user message, shared groupId).
         lanes.forEach((L, i) => {
             L.lane = i;

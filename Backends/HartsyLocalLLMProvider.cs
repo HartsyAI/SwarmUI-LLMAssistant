@@ -17,6 +17,7 @@ using HartsyInference.Core.Memory.Vram;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Placement;
+using HartsyInference.Engine.Planning.Memory;
 using HartsyInference.Engine.Registry;
 using HartsyInference.Engine.Requests;
 using HartsyInference.LLM.Looped;
@@ -41,7 +42,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.DeviceOptions))]
         public string Device = "auto";
 
-        [ConfigComment("Which GPU runs the model. Not used on CPU.\nTo use more than one GPU, add one backend per GPU.")]
+        [ConfigComment("Primary GPU. Device Auto with GPU 0 lets the engine choose among permitted GPUs. Select CUDA and 0 to pin that primary.\nVulkan 0 ranks the available devices. Not used on CPU.")]
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
@@ -53,10 +54,49 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             ManualNames = ["Auto (recommended)", "Performance (stay loaded)", "Balanced", "Aggressive", "Maximum (free after every reply)"])]
         public string VramMode = "Auto";
 
-        [ConfigComment("Where a model goes when it is too big for this GPU. NVIDIA (CUDA) only.\nAuto tries this GPU, then splitting the model across your GPUs, then moving mixture-of-experts layers to the CPU.")]
+        [ConfigComment("Auto lets the engine choose a supported placement within your limits.\nFor a CUDA model, you can require a GPU fit, a layer split or expert offload instead.")]
         [ManualSettingsOptions(Impl = null, Vals = ["auto", "gpu", "split", "offload"],
-            ManualNames = ["Auto (recommended)", "GPU only", "Split across GPUs", "Offload experts to CPU"])]
+            ManualNames = ["Auto (recommended)", "GPU only", "Split across GPUs", "Offload experts"])]
         public string Placement = "auto";
+
+        [ConfigComment("Optional comma-separated GPU list, in preference order. For example, cuda:1,cuda:0 or vulkan:2.\nA pinned primary must be in this list. CPU permissions are separate.")]
+        public string AllowedGpus = "";
+
+        [ConfigComment("Allow the engine to share one model across multiple GPUs where supported. Turn off to use one GPU per request.")]
+        public bool AllowMultiGpu = true;
+
+        [ConfigComment("Allow GPU models to keep some weights in system RAM. This does not force offloading.")]
+        public bool AllowCpuOffload = true;
+
+        [ConfigComment("Allow CPU execution, including CPU experts and explicit CPU requests. Turn off to deny these paths.")]
+        public bool AllowCpuCompute = true;
+
+        [ConfigComment("Allow Device Auto to choose CPU-only inference when GPU placement fails. Explicit CPU requests use Allow CPU Compute.")]
+        public bool AllowCpuFallback = true;
+
+        [ConfigComment("Allow supported models to read cold weights from disk during inference. This can slow generation.\nTurning this off still permits normal checkpoint reads.")]
+        public bool AllowStorageOffload = true;
+
+        [ConfigComment("Let the engine fill supported GPU expert caches ahead of demand. Turn off to skip speculative uploads while keeping existing cache hits and required transfers.")]
+        public bool AllowExpertPrefetch = true;
+
+        [ConfigComment("Minimum free VRAM to leave on each GPU, for example 2GiB. Blank uses the engine default.")]
+        public string VramReserve = "";
+
+        [ConfigComment("Minimum free system RAM to leave, for example 4GiB. Blank uses the engine default.")]
+        public string RamReserve = "";
+
+        [ConfigComment("Limit the engine's budget per GPU, for example 10GiB. Blank leaves it automatic.")]
+        public string VramLimit = "";
+
+        [ConfigComment("Limit the engine's system RAM budget, for example 24GiB. Blank leaves it automatic.")]
+        public string RamLimit = "";
+
+        [ConfigComment("Limit GPU copies of routed experts on supported models, for example 2GiB. Blank leaves it automatic.")]
+        public string ExpertCacheVram = "";
+
+        [ConfigComment("Limit RAM copies of routed experts on supported models, for example 8GiB. Blank leaves it automatic.")]
+        public string ExpertCacheRam = "";
 
         [ConfigComment("Keeps quantized GGUF weights compressed on the GPU: less VRAM, slower replies. NVIDIA (CUDA), and Vulkan for MOSS-VL.\nVRAM Mode Maximum turns this on too.")]
         public bool LowVramQuant = false;
@@ -84,7 +124,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [ConfigComment("Unloads the model after every reply to free its memory. The next reply loads it again, which is slower.\nVRAM Mode Maximum does this too.")]
         public bool AlwaysFreeMemory = false;
 
-        [ConfigComment("Before each reply, unloads the current model first if free system RAM is below this many GB. 0 turns it off.\nSet it too high and every reply reloads the model.")]
+        [ConfigComment("Before a chat reply, ask the engine to release other idle models if free system RAM is below this many GiB. 0 turns it off.\nThe selected model stays loaded.")]
         public int EvictBelowGb = 0;
 
         [ConfigComment("Faster replies on NVIDIA (CUDA) for common model types. Normal chats need Top K between 1 and 64.\nIf a reply fails with a graph error, turn this off. Vulkan does this by itself.")]
@@ -137,8 +177,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <summary>The engine instance backing this backend's requests. One per backend instance, disposed on shutdown.</summary>
     private InferenceEngine Engine;
 
-    /// <summary>The kind this backend runs on ("cuda", "vulkan" or "cpu"), resolved from Device at Init. Null before the first Init.</summary>
-    private string DeviceKind;
+    /// <summary>The engine's initial device and restrictions, also used to offer explicit compare lanes.</summary>
+    private string Primary;
+    private MemoryPolicy Memory;
 
     /// <inheritdoc/>
     public override string ProviderKind => "hartsy-local";
@@ -367,7 +408,8 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     protected override Task OnProviderInit()
     {
-        EngineOptions options = new() { VramPolicy = ParseVramMode(Settings.VramMode) };
+        Memory = LocalMemory.Policy(Settings);
+        EngineOptions options = new() { VramPolicy = ParseVramMode(Settings.VramMode), Memory = Memory };
         // Installs the engine's tool-call stream filter: it only ever does anything for a request that sets
         // TextRequest.Tools (ToolCallParsing.CreateFilter returns null otherwise), so this is safe to install
         // unconditionally; every existing request without Tools set keeps its exact current code path.
@@ -375,19 +417,16 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         ToolCallParsing.Install(options);
         // The policy reaches the text slots because TextService applies the engine's policy to the backends it
         // builds per device key; without that it would only govern this shell engine's own unused backend.
-        DeviceKind = LocalDeviceChoices.ResolveKind(Settings.Device, Settings.GPUDeviceId);
-        if (LocalDeviceChoices.RequestedKind(Settings.Device) == "auto")
-        {
-            Logs.Info($"[LLMAssistant] Local LLM backend: Device Auto runs on '{DeviceKind}'.");
-        }
-        else if (DeviceKind == "cuda" && !LocalDeviceChoices.Offers("cuda"))
+        string initial = LocalMemory.InitialDevice(Settings, Memory, LocalDeviceChoices.ResolveKind);
+        if (Memory?.Devices is null && LocalDeviceChoices.RequestedKind(Settings.Device) == "cuda" && !LocalDeviceChoices.Offers("cuda"))
         {
             // A Device saved before the dropdown existed can name CUDA on a card the engine's kernels do not run on.
             Logs.Warning($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} is set to CUDA, but CUDA failed the engine's check on this machine, so replies may fail. Set its Device to Auto in Server > Backends.");
         }
-        ActiveCatalog = StreamingText.Configure(options, DeviceKind, Settings.StreamingTextMiB) ? StreamingCatalog : Catalog;
-        Engine = new InferenceEngine(DeviceKind, options);
-        Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} on '{DeviceKind}'.");
+        ActiveCatalog = StreamingText.Configure(options, BackendFactory.Kind(initial), Settings.StreamingTextMiB) ? StreamingCatalog : Catalog;
+        Engine = new InferenceEngine(LocalMemory.EngineSelector(Settings, BackendFactory.Kind(initial)), options);
+        Primary = Engine.BackendSelector == "auto" ? initial : Engine.BackendSelector;
+        Logs.Info($"[LLMAssistant] Local LLM backend {AbstractBackendData?.ID} runs HartsyInference.Engine {EngineVersion} with primary '{Primary}'.");
         OpenCatalog();
         Status = BackendStatus.RUNNING; // Lazy: load on first request.
         return Task.CompletedTask;
@@ -427,37 +466,71 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 
     /// <summary>This backend's device key: "cpu", "cuda:{ordinal}", or "vulkan" (the engine picks) / "vulkan:{index}".</summary>
     private string PrimaryDeviceKey()
-        => LocalDeviceChoices.DeviceKeyFor(DeviceKind ?? LocalDeviceChoices.ResolveKind(Settings.Device, Settings.GPUDeviceId), Settings.GPUDeviceId);
+        => Primary ?? LocalMemory.InitialDevice(Settings, LocalMemory.Policy(Settings), LocalDeviceChoices.ResolveKind);
 
-    /// <summary>The devices this backend can run a model on. A GPU backend can also fall back to the CPU,
-    /// so it offers both, letting compare mode place one lane on the GPU and one on the CPU to run at once.</summary>
-    private List<string> SupportedDevices()
+    /// <summary>For an ordered CUDA allowlist, the engine can find a different GPU while keeping
+    /// GPU-only or offload placement fixed. A default compare lane must leave that choice open.</summary>
+    private static bool OffersAutomaticLane(string primary, MemoryPolicy memory, string placement, bool unpinned)
     {
-        string primary = PrimaryDeviceKey();
-        List<string> devs = [primary];
-        if (primary != "cpu")
+        if (!unpinned || memory?.PrimaryDevice is not null)
         {
-            // Every GPU as one layer split, starting with this backend's own, so compare mode can pick a split explicitly.
-            if (SplitDeviceKey(primary, CudaDeviceCount()) is string split)
+            return false;
+        }
+        return placement is null or "auto"
+            || placement is "gpu" or "offload" && primary.StartsWith("cuda:", StringComparison.Ordinal)
+                && memory is { AllowFallback: not false, SplitMode: null, SplitRatios: null, Devices: { } allowed }
+                && allowed.Count(key => key.StartsWith("cuda:", StringComparison.Ordinal)) > 1;
+    }
+
+    /// <summary>Compare sends the first option when a lane has no saved choice. Keep an unpinned
+    /// backend on Auto in that case. Separate lanes may use different permitted GPUs even when
+    /// splitting a single model is disabled.</summary>
+    internal static List<string> SupportedDevices(string primary, int gpuCount, MemoryPolicy memory, string placement,
+        bool unpinned = false)
+    {
+        bool automatic = OffersAutomaticLane(primary, memory, placement, unpinned);
+        List<string> devs = automatic ? ["auto", primary] : [primary];
+        if (automatic && primary != "cpu")
+        {
+            IEnumerable<string> devices = memory?.Devices ?? Enumerable.Range(0, gpuCount).Select(i => $"cuda:{i}");
+            foreach (string key in devices)
+            {
+                // CUDA's device count is available without opening a backend. Only list a raw
+                // Vulkan index if the administrator explicitly offered it.
+                if (key != primary && (placement is (null or "auto") && key.StartsWith("vulkan:", StringComparison.Ordinal)
+                    || key.StartsWith("cuda:", StringComparison.Ordinal) && BackendFactory.ParseOrdinal(key) < gpuCount))
+                {
+                    devs.Add(key);
+                }
+            }
+        }
+        if (primary.StartsWith("cuda:", StringComparison.Ordinal) && memory?.MultiGpu != "off" && placement is not ("gpu" or "offload"))
+        {
+            if (SplitDeviceKey(primary, gpuCount, memory?.Devices) is string split)
             {
                 devs.Add(split);
             }
+        }
+        if (primary != "cpu" && memory?.CpuCompute != "off" && placement is null or "auto")
+        {
             devs.Add("cpu");
         }
         return devs;
     }
 
-    /// <summary>The layer-split key over <paramref name="gpuCount"/> GPUs with <paramref name="primary"/> first
+    /// <summary>The layer-split key over permitted visible GPUs with <paramref name="primary"/> first
     /// ("cuda:0+cuda:1"), or null with fewer than two.</summary>
-    internal static string SplitDeviceKey(string primary, int gpuCount)
+    internal static string SplitDeviceKey(string primary, int gpuCount, IReadOnlyList<string> allowed = null)
     {
         if (gpuCount < 2 || !primary.StartsWith("cuda:", StringComparison.Ordinal)
             || !int.TryParse(primary.AsSpan(5), out int first))
         {
             return null;
         }
-        IEnumerable<int> rest = Enumerable.Range(0, gpuCount).Where(o => o != first);
-        return string.Join('+', new[] { first }.Concat(rest).Select(o => $"cuda:{o}"));
+        IEnumerable<string> visible = Enumerable.Range(0, gpuCount).Select(o => $"cuda:{o}");
+        string[] stages = [.. (allowed?.Intersect(visible) ?? visible).Where(key => key != primary)];
+        return stages.Length == 0 || first < 0 || first >= gpuCount || allowed is not null && !allowed.Contains(primary)
+            ? null : string.Join('+', stages.Prepend(primary));
     }
 
     private static int _cudaDeviceCount = -1;
@@ -471,18 +544,6 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             catch (Exception ex) { Logs.Debug($"[HartsyLocalLLMProvider] CUDA device count unavailable: {ex.Message}"); _cudaDeviceCount = 0; }
         }
         return _cudaDeviceCount;
-    }
-
-    /// <summary>Normalizes a requested device string to a slot key. Blank or bare "cuda" → this backend's
-    /// configured device; otherwise the lowercased key ("cpu", "cuda:1", …) as-is.</summary>
-    private string NormalizeDeviceKey(string device)
-    {
-        if (string.IsNullOrWhiteSpace(device))
-        {
-            return PrimaryDeviceKey();
-        }
-        string key = device.Trim().ToLowerInvariant();
-        return key == "cuda" ? PrimaryDeviceKey() : key;
     }
 
     /// <summary>Devices with the same opt-in share one directory scan of SwarmUI's model roots.</summary>
@@ -596,38 +657,43 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     {
         string model = JObject.Parse(requestJson)["model"]?.ToString();
         string dir = ResolveDecisionRelease(model, ModelFolders()) ?? await EnsureDecisionReleaseAsync(model, ct);
-        await MaybeEvictForLowMemory();
         ModelSpec spec = new() { Requested = model, Modality = Modality.Decision, LocalPath = dir };
         return await Engine.Decisions.DecideAsync(spec, requestJson, ct);
     }
 
-    /// <summary>Resolves the GGUF path, applies the low-memory eviction check, and builds the
-    /// <see cref="ModelSpec"/>/<see cref="TextRequest"/> pair every entry point into the engine needs
-    /// (<see cref="GenerateLive"/> and <see cref="StreamAsync"/>). Throws
-    /// <see cref="SwarmReadableErrorException"/> when the model id doesn't resolve, same as before this was
-    /// pulled out.</summary>
+    /// <summary>Resolve and prepare the chat request before asking the engine to release idle models.</summary>
     private async Task<(ModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
     {
-        string deviceKey = NormalizeDeviceKey(input.Device);
+        string primary = PrimaryDeviceKey();
+        string deviceKey = LocalMemory.RequestDevice(Settings, primary, input.Device);
         LocalModelDiscovery.Entry entry = string.IsNullOrEmpty(input.Model) ? null : await ActiveCatalog.FindEntryAsync(ModelFolders(), input.Model, ct);
         string path = entry?.FullPath;
         if (path is null)
         {
             throw new SwarmReadableErrorException($"LLM model '{input.Model}' was not found. Check the configured LLM folders and the CPU streaming budget for large text checkpoints.");
         }
-        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && StreamingText.Rejection(input, deviceKey) is string reason)
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && StreamingText.Rejection(input, deviceKey ?? primary) is string reason)
         {
             throw new SwarmReadableErrorException(reason);
         }
-        await MaybeEvictForLowMemory();
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
         if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
         {
-            request = StreamingText.FitDefaultReply(request, streamed.ContextLength);
+            request = StreamingText.FitDefaultReply(request, streamed.ContextLength, input.UseDefaultReplyLimit || input.MaxTokens <= 0);
+            if (Settings.EvictBelowGb > 0)
+            {
+                // Ask the engine to validate the exact CPU route and context before releasing unrelated slots.
+                await Engine.MemoryEstimation.EstimateAsync(spec, new(1, 1) { Text = request }, ct);
+            }
+        }
+        int released = MaybeEvictForLowMemory(Engine.Text, Settings.EvictBelowGb, spec, request, primary, Memory, ct);
+        if (released > 0)
+        {
+            Logs.Info($"[LLMAssistant] Released {released} idle local model(s) under the free RAM floor.");
         }
         LLMRequestLog.Local(AbstractBackendData?.ID, spec.Requested, request);
-        return (spec, request, deviceKey);
+        return (spec, request, deviceKey ?? "auto");
     }
 
     /// <inheritdoc/>
@@ -829,7 +895,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             })];
         }
         // The user comes from the server-side session, never from the request body.
-        TextRequest request = BuildRequestCore(input, messages, tools, deviceKey, Settings, input.RequestSession?.User?.UserID);
+        TextRequest request = BuildRequestCore(input, messages, tools, deviceKey, Settings, input.RequestSession?.User?.UserID, PrimaryDeviceKey());
         // A forced tool names one of the offered tools, which this request no longer carries.
         return dropTools ? request with { ForceToolId = null } : request;
     }
@@ -858,16 +924,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <see cref="HartsyLocalLLMProviderSettings.AlwaysFreeMemory"/> is on, which unloads the slot (and
     /// the engine's prefix store with it) after every request, so a key could only make each request allocate more
     /// KV than it needs; or when <see cref="HartsyLocalLLMProviderSettings.VramMode"/> is Aggressive or Maximum
-    /// (<see cref="VramModeHoldsLeastBetweenRequests"/>), which the user picked to hold the least VRAM between
+    /// (<see cref="VramTier"/>), which the user picked to hold the least VRAM between
     /// requests: a retained entry is live memory that a same-process pipeline's OOM recovery or a pool trim
     /// cannot reclaim, unlike a finished request's KV.
     /// <see cref="TextRequest.CacheWeightCasts"/>/<see cref="TextRequest.PreloadRedundantWeightSplits"/> stay at
     /// the backend default: nothing here measured a reason to move them.</para></summary>
     internal static TextRequest BuildRequestCore(ExtendedLLMInput input, List<TextMessage> messages,
-        List<ToolDefinition> tools, string deviceKey, HartsyLocalLLMProviderSettings settings, string userId = null)
+        List<ToolDefinition> tools, string deviceKey, HartsyLocalLLMProviderSettings settings, string userId = null, string primaryDevice = null)
     {
-        string prefixCacheKey = settings.ReuseConversationPrefix && !settings.AlwaysFreeMemory
-            && !VramModeHoldsLeastBetweenRequests(settings.VramMode)
+        VramTier? tier = Enum.TryParse(settings.VramMode?.Trim(), ignoreCase: true, out VramTier parsed) ? parsed : null;
+        string backend = BackendFactory.Kind(deviceKey ?? primaryDevice);
+        // An explicit false prevents the engine from reloading an idle CPU model with smaller projections.
+        // Reserve that choice for Performance. Maximum and the separate unload switch both release after each reply.
+        bool? unload = settings.AlwaysFreeMemory || tier == VramTier.Maximum ? true
+            : tier == VramTier.Performance ? false : null;
+        string prefixCacheKey = settings.ReuseConversationPrefix && unload != true && tier != VramTier.Aggressive
             ? PrefixCacheKeyFor(userId, input.ConversationId, input.Model)
             : null;
         bool greedy = input.Temperature <= 0;
@@ -905,15 +976,17 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             // The engine refuses a name that is not one of the offered tools; the tool loop clears it after round one.
             ForceToolId = input.ForceToolId,
             // Vulkan decides graph decode itself; forcing it there fails Gemma-2/3 instead of decoding eagerly.
-            GraphDecode = settings.GraphDecode && BackendFactory.Kind(deviceKey) != "vulkan" ? true : null,
+            GraphDecode = settings.GraphDecode && backend != "vulkan" ? true : null,
             SpeculativeDecode = settings.SpeculativeDecode ? true : null,
-            LowVramQuant = settings.LowVramQuant ? "true" : null,
+            // Packed execution is separate from the checkpoint precision chosen below.
+            LowVramQuant = settings.LowVramQuant || (tier == VramTier.Maximum && backend != "cpu")
+                ? "true" : null,
             WeightPrecision = WeightPrecisionFor(settings.WeightPrecision),
             // A video's sampling: null leaves the model's own defaults (1 fps, 256 frames) in force.
             VideoFps = settings.VideoFps > 0 ? settings.VideoFps : null,
             VideoMaxFrames = settings.VideoMaxFrames > 0 ? settings.VideoMaxFrames : null,
             Placement = PlacementFor(settings.Placement),
-            AlwaysFreeMemory = settings.AlwaysFreeMemory,
+            AlwaysFreeMemory = unload,
             PrefixCacheKey = prefixCacheKey
         };
     }
@@ -1010,14 +1083,6 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         string value = placement?.Trim().ToLowerInvariant();
         return value is "auto" or "gpu" or "split" or "offload" ? value : null;
     }
-
-    /// <summary>Whether the VRAM Mode setting is Aggressive or Maximum, the two tiers a user picks to hold the least
-    /// VRAM between requests, so <see cref="BuildRequestCore"/> keeps no conversation's KV cache between turns under
-    /// either. Parsed exactly as <see cref="ParseVramMode"/> parses it, so a blank or unrecognized value (Auto
-    /// there) keeps reuse available.</summary>
-    internal static bool VramModeHoldsLeastBetweenRequests(string vramMode)
-        => !string.IsNullOrWhiteSpace(vramMode) && Enum.TryParse(vramMode.Trim(), ignoreCase: true, out VramTier tier)
-            && tier is VramTier.Aggressive or VramTier.Maximum;
 
     /// <summary>The engine prefix-cache key for one user's conversation on one model, or null unless all three are
     /// present, so a request with no conversation (or no user) never touches the engine's store. The user id comes
@@ -1271,15 +1336,15 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     {
         List<LLMModelInfo> models = new(entries.Count);
         string deviceLabel = PrimaryDeviceKey();
-        string devices = string.Join(",", SupportedDevices());
-        Dictionary<string, LoadedModelPlacement> placed = new(StringComparer.Ordinal);
-        if (details is not null)
-        {
-            foreach (LoadedModelPlacement loaded in Engine?.Text.LoadedPlacements ?? [])
-            {
-                placed[FullPath(loaded.ModelPath)] = loaded;
-            }
-        }
+        string placement = PlacementFor(Settings.Placement);
+        bool unpinned = LocalMemory.Unpinned(Settings);
+        bool cuda = deviceLabel.StartsWith("cuda:", StringComparison.Ordinal);
+        bool split = cuda && Memory?.MultiGpu != "off" && placement is not ("gpu" or "offload");
+        bool individual = OffersAutomaticLane(deviceLabel, Memory, placement, unpinned);
+        bool otherCuda = Memory?.Devices?.Any(key => key != deviceLabel && key.StartsWith("cuda:", StringComparison.Ordinal)) ?? cuda;
+        int gpuCount = otherCuda && (split || individual) ? CudaDeviceCount() : 0;
+        string devices = string.Join(",", SupportedDevices(deviceLabel, gpuCount, Memory, placement, unpinned));
+        ILookup<string, TextPlacement> placed = IndexPlacements(details is null ? [] : Engine?.Text.LoadedPlacements ?? []);
         foreach (LocalModelDiscovery.Entry entry in entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -1295,7 +1360,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 ContextLength = checkpoint?.ContextLength ?? -1,
                 Family = checkpoint?.Family,
                 Quantization = checkpoint?.Quantization,
-                IsLoaded = placed.ContainsKey(FullPath(path)),
+                IsLoaded = placed.Contains(FullPath(path)),
                 Metadata = { ["device"] = deviceLabel, ["devices"] = devices, ["engine"] = EngineVersion }
             };
             models.Add(info);
@@ -1334,13 +1399,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
 
     /// <summary>Adds the engine's placement (when it holds the model) and the input capabilities (<see cref="CapabilityMetadata"/>) to
     /// <paramref name="info"/>, for the model at <paramref name="path"/> (a GGUF or a checkpoint folder).</summary>
-    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, Dictionary<string, LoadedModelPlacement> placed, bool textOnly)
+    private static void AddPlacementAndCapabilities(LLMModelInfo info, string path, ILookup<string, TextPlacement> placed, bool textOnly)
     {
-        if (placed.TryGetValue(FullPath(path), out LoadedModelPlacement placement))
-        {
-            info.Metadata["placement"] = PlacementLabel(placement.Placement);
-            info.Metadata["placement_reason"] = placement.Placement.Reason;
-        }
+        AddPlacementMetadata(info, placed[FullPath(path)].ToArray());
         if (textOnly)
         {
             return;
@@ -1380,13 +1441,60 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return metadata;
     }
 
-    /// <summary>A short label for where a model was placed, for the model list and the chat header.</summary>
-    internal static string PlacementLabel(TextPlacement placement) => placement.Mode switch
+    /// <summary>Compare can keep independent copies of one model. Keep their order stable across catalog refreshes.</summary>
+    internal static ILookup<string, TextPlacement> IndexPlacements(IEnumerable<LoadedModelPlacement> loaded) =>
+        loaded.OrderBy(slot => slot.DeviceKey, StringComparer.Ordinal)
+            .ToLookup(slot => FullPath(slot.ModelPath), slot => slot.Placement, StringComparer.Ordinal);
+
+    /// <summary>Expose the user-facing placement and retry reasons without serializing file paths or the full memory plan.</summary>
+    internal static void AddPlacementMetadata(LLMModelInfo info, params TextPlacement[] placements)
     {
-        TextPlacementMode.Split => $"Split {string.Join(" + ", placement.Devices)}",
-        TextPlacementMode.Offload => $"Offload on {placement.DeviceKey}",
-        _ => $"GPU {placement.DeviceKey}",
-    };
+        if (placements.Length == 0) return;
+        string Explain(TextPlacement plan)
+        {
+            string reason = plan.Reason;
+            if (!string.IsNullOrWhiteSpace(plan.UploadRetryReason))
+            {
+                reason = $"{plan.UploadRetryReason} {reason}".TrimEnd();
+            }
+            string type = plan.CurrentKvCacheType?.Trim();
+            string cache = string.IsNullOrEmpty(type) ? "KV cache" : $"{type} KV cache";
+            if (plan.CurrentKvCapacityTokens is int capacity && capacity > 0)
+            {
+                reason = FormattableString.Invariant($"{reason} {cache} holds up to {capacity:N0} tokens.").TrimStart();
+            }
+            else if (!string.IsNullOrEmpty(type))
+            {
+                reason = $"{reason} {cache}.".TrimStart();
+            }
+            else if (!string.IsNullOrWhiteSpace(plan.KvCacheType))
+            {
+                reason = $"{reason} Planned {plan.KvCacheType} KV cache.".TrimStart();
+            }
+            if (placements.Length == 1) return reason;
+            string shared = plan.SharesHostMemory ? " (shares system RAM)" : "";
+            return $"{PlacementLabel(plan)}{shared} — {reason}";
+        }
+        info.Metadata["placement"] = string.Join(" / ", placements.Select(PlacementLabel));
+        info.Metadata["placement_reason"] = string.Join("\n", placements.Select(Explain));
+        if (placements.Any(plan => plan.SharesHostMemory)) info.Metadata["shares_host_memory"] = "true";
+        if (placements.Any(plan => plan.DeviceBudgetEstimated)) info.Metadata["device_budget_estimated"] = "true";
+    }
+
+    /// <summary>A short label for where a model was placed, for the model list and the chat header.</summary>
+    internal static string PlacementLabel(TextPlacement placement)
+    {
+        string label = placement.Mode switch
+        {
+            TextPlacementMode.Cpu => "CPU",
+            TextPlacementMode.Split => $"Split {string.Join(" + ", placement.Devices)}",
+            TextPlacementMode.Offload => $"Offload on {placement.DeviceKey}",
+            _ => $"GPU {placement.DeviceKey}",
+        };
+        if (placement.CpuExperts) label += " + CPU experts";
+        if (placement.StorageBacked) label += " + disk reads";
+        return label;
+    }
 
     private static string FullPath(string path)
     {
@@ -1397,27 +1505,19 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <inheritdoc/>
     public override Task<bool> FreeMemory(bool systemRam) => Task.FromResult(Engine?.Text.Unload() ?? false);
 
-    /// <summary>Unloads the resident model before a new load if free host RAM is below <see cref="HartsyLocalLLMProviderSettings.EvictBelowGb"/>.
-    /// The engine has no host-RAM-aware eviction of its own for text models (unlike AudioLab's audio models), so this
-    /// extension enforces it directly using the same host memory reader SwarmUI's own admin status page uses
-    /// (<see cref="SystemStatusMonitor.HardwareInfo"/>). A no-op while the setting is left at its default (0).</summary>
-    private async Task MaybeEvictForLowMemory()
+    /// <summary>Let the engine measure available RAM and release only idle slots for other models.</summary>
+    internal static int MaybeEvictForLowMemory(ITextService text, int evictBelowGb, ModelSpec spec, TextRequest request,
+        string primary, MemoryPolicy memory, CancellationToken ct)
     {
-        int evictBelowGb = Settings.EvictBelowGb;
-        if (evictBelowGb <= 0)
+        if (evictBelowGb <= 0 || spec.Modality != Modality.Text || string.IsNullOrWhiteSpace(spec.LocalPath))
         {
-            return;
+            return 0;
         }
-        ulong? availableBytes = SystemStatusMonitor.HardwareInfo?.MemoryStatus?.AvailablePhysical;
-        if (availableBytes is null)
+        ct.ThrowIfCancellationRequested();
+        if (!LocalMemory.CanRequestIdleRelease(request, primary, memory))
         {
-            return;
+            return 0;
         }
-        ulong thresholdBytes = (ulong)evictBelowGb * 1024 * 1024 * 1024;
-        if (availableBytes.Value < thresholdBytes)
-        {
-            Logs.Info($"[LLMAssistant] Free host RAM ({availableBytes.Value / 1024 / 1024 / 1024}GB) is below EvictBelowGb ({evictBelowGb}GB), unloading the resident local LLM before loading a new one.");
-            await FreeMemory(true);
-        }
+        return text.ReleaseIdleModels((long)evictBelowGb << 30, spec.LocalPath, ct);
     }
 }

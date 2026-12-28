@@ -38,6 +38,9 @@ public class ExtendedLLMInput
     /// <summary>Max response tokens.</summary>
     public int MaxTokens = DefaultMaxTokens;
 
+    /// <summary>Only inherited limits can use a checkpoint's shorter default. A caller can explicitly request 4096.</summary>
+    internal bool UseDefaultReplyLimit;
+
     /// <summary>Nucleus sampling cutoff.</summary>
     public double TopP = DefaultTopP;
 

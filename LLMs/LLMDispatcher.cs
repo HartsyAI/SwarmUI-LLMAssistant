@@ -5,12 +5,11 @@ namespace Hartsy.Extensions.LLMAssistant.LLMs;
 
 /// <summary>Routes LLM requests to a registered <see cref="ILLMProvider"/>.
 /// <para>A request that names no model is given the default one first (<see cref="LLMModelLookup.ResolveEffectiveModelIdAsync"/>, the same a chat turn gets), because a local backend cannot answer without a
-/// name. The dispatcher then asks each provider's <see cref="ILLMProvider.ListModels"/> which one owns the model, and falls back to the first registered provider. Providers are supplied by the removable
+/// name. Only an unpinned request can fall back to the first registered provider. Providers are supplied by the removable
 /// <c>Backends/</c> pack; with none registered, every call reports "no LLM backend running".</para></summary>
 public static class LLMDispatcher
 {
-    /// <summary>Gets the best provider for the given input, first naming the default model on an input that names none: the provider that advertises the model, otherwise the first registered
-    /// provider.</summary>
+    /// <summary>Resolve the model and provider, respecting explicit backend IDs including zero.</summary>
     public static async Task<ILLMProvider> GetProvider(ExtendedLLMInput input = null)
     {
         List<ILLMProvider> providers = LLMProviderRegistry.All.ToList();
@@ -24,11 +23,15 @@ public static class LLMDispatcher
             input.Model = await LLMModelLookup.ResolveEffectiveModelIdAsync(input.Model, input.RequestSession);
         }
         int backendId = input?.BackendId ?? -1;
-        if ((providers.Count == 1 && backendId < 0) || string.IsNullOrEmpty(input?.Model))
+        if (backendId < 0 && (providers.Count == 1 || string.IsNullOrEmpty(input?.Model)))
         {
             return providers[0];
         }
         ILLMProvider owner = await LLMModelLookup.GetOwningProviderAsync(input.Model, backendId, input.RequestSession);
+        if (backendId >= 0 && owner is null)
+        {
+            throw new SwarmReadableErrorException($"Backend #{backendId} is unavailable or does not offer the selected model. Refresh the model list and choose an available backend and model.");
+        }
         return owner ?? providers[0];
     }
 

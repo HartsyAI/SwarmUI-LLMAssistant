@@ -59,7 +59,7 @@ public sealed class StreamingTextTests
 
     [Theory]
     [InlineData(512, -1, 4096, 64)]
-    [InlineData(2048, 4096, 128, 64)]
+    [InlineData(2048, -1, 4096, 64)]
     [InlineData(512, 0, 32, 64)]
     [InlineData(512, 12, 4096, 12)]
     [InlineData(2048, -1, 128, 128)]
@@ -88,8 +88,24 @@ public sealed class StreamingTextTests
     public void ShortContextsFitTheGeneralDefaultAndKeepOtherLimits(int context, int requested, int expected)
     {
         TextRequest request = new() { Messages = [], MaxTokens = requested };
-        Assert.Equal(expected, StreamingText.FitDefaultReply(request, context).MaxTokens);
+        Assert.Equal(expected, StreamingText.FitDefaultReply(request, context, useDefault: true).MaxTokens);
         Assert.Equal(requested, request.MaxTokens);
+    }
+
+    [Fact]
+    public void Explicit4096IsNotShortenedByEitherPlanningOrGeneration()
+    {
+        LLMModelInfo model = new() { Id = "local", ContextLength = 512 };
+        StreamingText.MarkTextOnly(model);
+        JObject parameters = new() { ["maxTokens"] = 4096 };
+        int limit = ChatEndpoints.ReplyTokens(model, parameters, 4096);
+        Assert.Equal(4096, limit);
+        ExtendedLLMInput input = new();
+        ChatEndpoints.ApplyParameters(input, parameters, 0, limit);
+        TextRequest request = new() { Messages = [], MaxTokens = input.MaxTokens };
+        Assert.Equal(4096, StreamingText.FitDefaultReply(request, model.ContextLength, input.UseDefaultReplyLimit).MaxTokens);
+        ChatEndpoints.ApplyParameters(input, parameters, 0, -1);
+        Assert.Equal(64, StreamingText.FitDefaultReply(request, model.ContextLength, input.UseDefaultReplyLimit).MaxTokens);
     }
 
     [Fact]

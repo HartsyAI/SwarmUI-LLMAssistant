@@ -17,8 +17,8 @@ internal static class StreamingText
     private static int DefaultReply(int context) => context is > 0 and <= ExtendedLLMInput.DefaultMaxTokens
         ? Math.Min(64, Math.Max(1, context / 2)) : ExtendedLLMInput.DefaultMaxTokens;
 
-    internal static TextRequest FitDefaultReply(TextRequest request, int context)
-        => request.MaxTokens == ExtendedLLMInput.DefaultMaxTokens
+    internal static TextRequest FitDefaultReply(TextRequest request, int context, bool useDefault)
+        => useDefault && request.MaxTokens == ExtendedLLMInput.DefaultMaxTokens
             ? request with { MaxTokens = DefaultReply(context) }
             : request;
 

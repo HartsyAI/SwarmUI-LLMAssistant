@@ -23,6 +23,8 @@ class LLMBackendCards {
                 sections: [
                     { key: 'basics', title: 'Basics', guide: 'local-engine-basics', fields: ['Device', 'GPUDeviceId', 'VramMode'] },
                     { key: 'memory', title: 'Memory', guide: 'local-engine-memory', fields: ['Placement', 'LowVramQuant', 'WeightPrecision', 'StreamingTextMiB', 'AlwaysFreeMemory', 'EvictBelowGb', 'ReuseConversationPrefix'] },
+                    { key: 'routes', title: 'Devices and offload', guide: 'devices-and-offload', fields: ['AllowedGpus', 'AllowMultiGpu', 'AllowCpuOffload', 'AllowCpuCompute', 'AllowCpuFallback', 'AllowStorageOffload', 'AllowExpertPrefetch'] },
+                    { key: 'limits', title: 'Memory limits', guide: 'memory-limits', fields: ['VramReserve', 'RamReserve', 'VramLimit', 'RamLimit', 'ExpertCacheVram', 'ExpertCacheRam'] },
                     { key: 'advanced', title: 'Advanced', guide: 'local-engine-advanced', fields: ['SamplingSource', 'ReasoningEffort', 'ChatTitles', 'RepetitionPenalty', 'TopK', 'MinP', 'GraphDecode', 'SpeculativeDecode', 'RecurrentLoops', 'VideoFps', 'VideoMaxFrames'] }
                 ],
                 fields: {
@@ -30,6 +32,19 @@ class LLMBackendCards {
                     GPUDeviceId: { label: 'GPU', default: '0' },
                     VramMode: { label: 'VRAM Mode', default: 'Auto' },
                     Placement: { label: 'Placement', default: 'auto' },
+                    AllowedGpus: { label: 'Allowed GPUs', default: '' },
+                    AllowMultiGpu: { label: 'Allow Multiple GPUs', default: 'true' },
+                    AllowCpuOffload: { label: 'Allow CPU Offload', default: 'true' },
+                    AllowCpuCompute: { label: 'Allow CPU Compute', default: 'true' },
+                    AllowCpuFallback: { label: 'Allow CPU Fallback', default: 'true' },
+                    AllowStorageOffload: { label: 'Allow Storage Offload', default: 'true' },
+                    AllowExpertPrefetch: { label: 'Allow Expert Prefetch', default: 'true' },
+                    VramReserve: { label: 'VRAM Reserve', default: '' },
+                    RamReserve: { label: 'RAM Reserve', default: '' },
+                    VramLimit: { label: 'VRAM Limit', default: '' },
+                    RamLimit: { label: 'RAM Limit', default: '' },
+                    ExpertCacheVram: { label: 'Expert Cache VRAM', default: '' },
+                    ExpertCacheRam: { label: 'Expert Cache RAM', default: '' },
                     LowVramQuant: { label: 'Keep Weights Compressed', default: 'false' },
                     StreamingTextMiB: { label: 'CPU Streaming Budget (MiB)', default: '0' },
                     WeightPrecision: { label: 'Weight Precision (MOSS-VL folders)', default: 'native' },
@@ -66,7 +81,7 @@ class LLMBackendCards {
                 }
             }
         };
-        /** LLMAssistantListGpus answers by Device value. Null marks a failed request, so it is not retried on every poll. */
+        /** LLMAssistantListGpus answers by Device and Allowed GPUs. Null marks a failed request. */
         this.gpuLists = {};
         /** Device values with a GPU list request in flight. */
         this.gpuPending = {};
@@ -185,9 +200,9 @@ class LLMBackendCards {
         if (!name || !cardBody) {
             return;
         }
-        if (name == 'Device' && cardBody.dataset.llmaType == this.localType) {
-            // A GPU number means a different device under another Device, so a value the new list lacks is not kept.
-            cardBody.dataset.llmaGpuReset = 'true';
+        if (['Device', 'AllowedGpus', 'GPUDeviceId'].includes(name) && cardBody.dataset.llmaType == this.localType) {
+            // Keep explicit pins when editing a restricted list, including conflicts the user must resolve.
+            cardBody.dataset.llmaGpuReset = name == 'Device' && !this.valueOf(cardBody, 'AllowedGpus').trim();
             this.applyGpuList(cardBody);
         }
         this.applyRules(cardBody);
@@ -343,58 +358,66 @@ class LLMBackendCards {
         return link;
     }
 
-    /** Lists the GPU choices for the local card's Device, from a cached LLMAssistantListGpus answer. */
+    /** Apply only the answer matching the card's current settings, including after a late response. */
     applyGpuList(cardBody) {
         let device = cardBody.querySelector('[data-name="Device"]');
         let gpu = cardBody.querySelector('[data-name="GPUDeviceId"]');
         if (!device || !gpu || gpu.tagName != 'SELECT') {
             return;
         }
-        if (!(device.value in this.gpuLists)) {
-            this.requestGpuList(device.value);
+        let allowed = this.valueOf(cardBody, 'AllowedGpus').trim();
+        let key = JSON.stringify([device.value, allowed]);
+        if (!(key in this.gpuLists)) {
+            this.requestGpuList(key, device.value, allowed);
+        }
+        let list = this.gpuLists[key];
+        if (!list && !allowed && !gpu.dataset.llmaSig) {
+            // The initial unrestricted card already has the server's choices.
             return;
         }
-        let list = this.gpuLists[device.value];
-        if (!list) {
-            // The request failed, so the list core rendered stays.
-            return;
-        }
+        let values = list?.values || [];
+        let names = list?.names || [];
         let reset = cardBody.dataset.llmaGpuReset == 'true';
-        delete cardBody.dataset.llmaGpuReset;
-        let signature = JSON.stringify([list.values, list.names]);
+        if (list) {
+            delete cardBody.dataset.llmaGpuReset;
+        }
+        // A retained out-of-list pin disappears as soon as the user chooses a legal value.
+        let signature = JSON.stringify([values, names, values.includes(gpu.value) ? null : gpu.value]);
         if (gpu.dataset.llmaSig != signature) {
             let current = gpu.value;
-            this.fillSelect(gpu, list.values, list.names);
+            this.fillSelect(gpu, values, names);
             gpu.dataset.llmaSig = signature;
-            if (reset && !list.values.includes(current)) {
-                gpu.value = list.values[0];
+            if (reset && values.length && !values.includes(current)) {
+                gpu.value = values[0];
             }
             else {
                 this.selectOrAdd(gpu, current);
             }
         }
-        if (cardBody.dataset.llmaKind != list.kind) {
-            cardBody.dataset.llmaKind = list.kind;
-            this.applyRules(cardBody);
-        }
+        let index = values.indexOf(gpu.value);
+        cardBody.dataset.llmaKind = list?.kinds?.[index] || list?.kind || (device.value == 'auto' ? '' : device.value);
+        cardBody.dataset.llmaSplitRestricted = list?.allows_cuda_split === false;
+        cardBody.dataset.llmaGpuIssue = list?.reason || (list === null ? 'Could not check the GPU list.'
+            : list?.kinds && index < 0 ? 'Selected GPU is outside Allowed GPUs. Choose a permitted GPU or edit the list.' : '');
+        this.applyRules(cardBody);
     }
 
-    /** Fetches the GPU choices for one Device value once, then updates every organized local card. */
-    requestGpuList(deviceValue) {
-        if (this.gpuPending[deviceValue]) {
+    /** Fetches the choices once per Device and Allowed GPUs combination. */
+    requestGpuList(key, deviceValue, allowed) {
+        if (this.gpuPending[key]) {
             return;
         }
-        this.gpuPending[deviceValue] = true;
-        genericRequest('LLMAssistantListGpus', { 'device': deviceValue }, data => {
-            this.gpuPending[deviceValue] = false;
-            this.gpuLists[deviceValue] = data;
+        this.gpuPending[key] = true;
+        let update = data => {
+            this.gpuPending[key] = false;
+            this.gpuLists[key] = data;
             for (let cardBody of document.querySelectorAll(`.llma-card-organized[data-llma-type="${this.localType}"]`)) {
                 this.applyGpuList(cardBody);
             }
-        }, 0, e => {
-            this.gpuPending[deviceValue] = false;
-            this.gpuLists[deviceValue] = null;
-            console.warn(`[LLMAssistant] Could not list GPUs for Device '${deviceValue}', so the card keeps its own list: ${e}`);
+        };
+        genericRequest('LLMAssistantListGpus', { device: deviceValue, allowed_gpus: allowed }, update, 0, e => {
+            update(null);
+            console.warn(`[LLMAssistant] Could not list GPUs for Device '${deviceValue}': ${e}`);
         });
     }
 
@@ -509,14 +532,51 @@ class LLMBackendCards {
         let alwaysFree = cardBody.querySelector('[data-name="AlwaysFreeMemory"]')?.checked == true;
         this.setInactive(cardBody, 'GPUDeviceId', kind == 'cpu', 'Not used on CPU.');
         this.setInactive(cardBody, 'StreamingTextMiB', kind != '' && kind != 'cpu', 'Applies to CPU backends only.');
-        for (let name of ['Placement', 'GraphDecode']) {
-            this.setInactive(cardBody, name, kind != '' && kind != 'cuda', 'Only used with CUDA (NVIDIA).');
+        this.setInactive(cardBody, 'GraphDecode', kind != '' && kind != 'cuda', 'Only used with CUDA (NVIDIA).');
+        // A forced placement remains binding after switching Device. Keep the control editable.
+        let placement = this.valueOf(cardBody, 'Placement').toLowerCase();
+        let issue = cardBody.dataset.llmaGpuIssue || this.placementIssue(cardBody, kind, placement);
+        let warning = cardBody.querySelector('.llma-device-warning');
+        if (issue) {
+            if (!warning) {
+                warning = createDiv(null, 'llma-device-warning alert alert-warning py-2');
+                cardBody.prepend(warning);
+            }
+            warning.textContent = translate(issue);
+        }
+        else {
+            warning?.remove();
         }
         // MOSS-VL keeps its weights packed on Vulkan too; every other model needs CUDA for it.
         this.setInactive(cardBody, 'LowVramQuant', kind == 'cpu', 'Needs a GPU: CUDA (NVIDIA), or Vulkan for MOSS-VL.');
         this.setInactive(cardBody, 'WeightPrecision', kind == 'cpu', 'Only used when a MOSS-VL checkpoint folder loads on a GPU.');
         this.setInactive(cardBody, 'ReuseConversationPrefix', alwaysFree || vramMode == 'Aggressive' || vramMode == 'Maximum',
             'Not used while Unload After Each Reply is on, or with VRAM Mode Aggressive or Maximum.');
+    }
+
+    /** Flag conflicts between explicit settings. The engine still decides which models fit. */
+    placementIssue(cardBody, kind, placement) {
+        if (kind == 'cpu' && ['gpu', 'split', 'offload'].includes(placement)
+            || kind == 'vulkan' && ['split', 'offload'].includes(placement)) {
+            return 'This device cannot use the selected placement. Set Placement to Auto or change Device.';
+        }
+        let disabled = name => cardBody.querySelector(`[data-name="${name}"]`)?.checked === false;
+        if (placement == 'split' && disabled('AllowMultiGpu')) {
+            return 'Split requires more than one GPU. Turn on Allow Multiple GPUs or set Placement to Auto.';
+        }
+        if (placement == 'split' && cardBody.dataset.llmaSplitRestricted == 'true') {
+            return 'Split requires at least two CUDA devices in Allowed GPUs. Edit the list or set Placement to Auto.';
+        }
+        if (placement == 'offload' && disabled('AllowCpuOffload')) {
+            return 'Offloaded experts need host memory. Turn on Allow CPU Offload or set Placement to Auto.';
+        }
+        if (kind == 'cpu' && disabled('AllowCpuCompute')) {
+            return 'Turn on Allow CPU Compute or select an available GPU.';
+        }
+        if (kind == 'cpu' && this.valueOf(cardBody, 'Device') == 'auto' && disabled('AllowCpuFallback')) {
+            return 'Auto found only the CPU. Turn on Allow CPU Fallback or select Device CPU explicitly.';
+        }
+        return '';
     }
 
     /** Greys out one field's row, explaining why in its hover text. The field stays editable, so a saved value can still change. */

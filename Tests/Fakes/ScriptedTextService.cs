@@ -38,5 +38,21 @@ internal sealed class ScriptedTextService : ITextService
 
     public int CountTokens(ModelSpec spec, string text) => (text?.Length ?? 0) / 4;
 
-    public bool Unload(string device = null) => false;
+    public List<(long MinimumBytes, string PreservedPath, CancellationToken Cancel)> IdleReleases { get; } = [];
+
+    public int IdleReleaseCount { get; init; }
+
+    public int ReleaseIdleModels(long minimumAvailableBytes, string preserveModelPath = null, CancellationToken cancel = default)
+    {
+        IdleReleases.Add((minimumAvailableBytes, preserveModelPath, cancel));
+        return IdleReleaseCount;
+    }
+
+    public int UnloadCalls { get; private set; }
+
+    public bool Unload(string device = null)
+    {
+        UnloadCalls++;
+        return false;
+    }
 }

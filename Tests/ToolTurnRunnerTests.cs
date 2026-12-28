@@ -45,6 +45,40 @@ public class ToolTurnRunnerTests
     };
 
     [Fact]
+    public async Task CompareReplyPersistsTheBackendAlongsideAuto()
+    {
+        List<JObject> saved = [];
+        ScriptedChatProvider provider = new([Text("First."), Stop(StopReason.Stop)], [Text("Second."), Stop(StopReason.Stop)]);
+        foreach (int lane in new[] { 0, 1 })
+        {
+            ToolTurnContext ctx = Context(provider, (_, _) => throw new InvalidOperationException(), saved);
+            ctx.Lane = lane;
+            ctx.DeviceLabel = "auto";
+            ExtendedLLMInput input = Input();
+            input.Device = "auto";
+            input.BackendId = lane == 0 ? 0 : 7;
+            await ToolTurnRunner.RunAsync(input, ctx, new RecordingChatSink());
+            Assert.Equal(input.BackendId, saved[lane]["meta"]!.Value<int?>("backendId"));
+            Assert.Equal("auto", saved[lane]["meta"]!.Value<string>("device"));
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, 7)]
+    [InlineData(1, -1)]
+    public async Task UnpinnedOrSingleReplyKeepsExistingMetadata(int lane, int backendId)
+    {
+        List<JObject> saved = [];
+        ScriptedChatProvider provider = new([Text("Reply."), Stop(StopReason.Stop)]);
+        ToolTurnContext ctx = Context(provider, (_, _) => throw new InvalidOperationException(), saved);
+        ctx.Lane = lane;
+        ExtendedLLMInput input = Input();
+        input.BackendId = backendId;
+        await ToolTurnRunner.RunAsync(input, ctx, new RecordingChatSink());
+        Assert.Null(Assert.Single(saved)["meta"]!["backendId"]);
+    }
+
+    [Fact]
     public async Task ASavedCallKeepsTheExactResultTextTheModelRead_AndALaterTurnReplaysIt()
     {
         ScriptedChatProvider provider = new(

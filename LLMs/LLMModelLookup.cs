@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Hartsy.Extensions.LLMAssistant.Services;
 using SwarmUI.Accounts;
 
@@ -9,8 +10,7 @@ namespace Hartsy.Extensions.LLMAssistant.LLMs;
 /// <see cref="LLMModelInfo"/>, and the dispatcher needs to know which provider owns a model — but the only
 /// source is each provider's <c>ListModels()</c>, which hits the network for remote providers. Calling that
 /// on every chat request is unacceptable on a hot path, so the per-provider roster is cached.</para>
-/// <para>Mirrors the <see cref="Services.UserPresetCache"/> pattern: per-key TTL, no invalidation API
-/// (model rosters change infrequently; the model dropdown endpoint lists uncached for freshness).</para></summary>
+/// <para>The picker lists uncached and publishes its results for the next send.</para></summary>
 public static class LLMModelLookup
 {
     /// <summary>How long a provider's cached model roster stays valid before it's re-listed.</summary>
@@ -21,18 +21,30 @@ public static class LLMModelLookup
     /// <summary>One cached provider roster: the models it advertised and when that expires.</summary>
     private record ProviderEntry(DateTime Expires, List<LLMModelInfo> Models);
 
-    /// <summary>Per-provider model roster cache, keyed by <see cref="ILLMProvider.Id"/>, plus <c>|</c> and the user id for a
-    /// provider whose models vary by user.</summary>
-    private static readonly ConcurrentDictionary<string, ProviderEntry> ProviderCache = new();
+    // A restarted provider may reuse an ID with different credentials or a different server.
+    private static readonly ConditionalWeakTable<ILLMProvider, ConcurrentDictionary<string, ProviderEntry>> ProviderCache = new();
+
+    private static string RosterKey(ILLMProvider provider, Session session) =>
+        provider.ModelsVaryByUser && session?.User is not null ? $"user:{session.User.UserID}" : "";
+
+    /// <summary>Publish a successful full listing, including a genuinely empty roster. Local
+    /// indexes already supply live ownership and can be much larger than the picker page.</summary>
+    internal static void RecordListing(ILLMProvider provider, Session session, List<LLMModelInfo> models)
+    {
+        if (provider is not IIndexedModelProvider && models is not null)
+        {
+            ProviderCache.GetOrCreateValue(provider)[RosterKey(provider, session)] = new(DateTime.UtcNow + TTL, models);
+        }
+    }
 
     /// <summary>Returns the provider's models as <paramref name="session"/>'s user sees them (with their own key, on a provider
     /// whose models vary by user), cached. Never throws — a provider that fails to list (eg an unreachable remote endpoint)
     /// yields an empty list, so it can't block the hot path.</summary>
     private static async Task<List<LLMModelInfo>> GetModelsCached(ILLMProvider provider, Session session)
     {
-        bool perUser = provider.ModelsVaryByUser && session?.User is not null;
-        string key = perUser ? $"{provider.Id}|{session.User.UserID}" : provider.Id;
-        if (ProviderCache.TryGetValue(key, out ProviderEntry entry) && entry.Expires > DateTime.UtcNow)
+        ConcurrentDictionary<string, ProviderEntry> cache = ProviderCache.GetOrCreateValue(provider);
+        string key = RosterKey(provider, session);
+        if (cache.TryGetValue(key, out ProviderEntry entry) && entry.Expires > DateTime.UtcNow)
         {
             return entry.Models;
         }
@@ -40,14 +52,17 @@ public static class LLMModelLookup
         using CancellationTokenSource cts = new(ListTimeout);
         try
         {
-            models = await (perUser ? provider.ListModelsFor(session, cts.Token) : provider.ListModels(cts.Token)) ?? [];
+            models = await (key.Length > 0 ? provider.ListModelsFor(session, cts.Token) : provider.ListModels(cts.Token)) ?? [];
         }
         catch
         {
             models = [];
         }
-        ProviderCache[key] = new ProviderEntry(DateTime.UtcNow + TTL, models);
-        return models;
+        // A picker refresh can finish during this lookup. Keep the fresh roster even if
+        // the older request comes back empty or times out.
+        ProviderEntry result = new(DateTime.UtcNow + TTL, models);
+        bool stored = entry is null ? cache.TryAdd(key, result) : cache.TryUpdate(key, result, entry);
+        return stored ? models : cache[key].Models;
     }
 
     /// <summary>Readiness needs only the total and whether a preference exists. Never materialize the local library here.</summary>
@@ -69,6 +84,7 @@ public static class LLMModelLookup
             try
             {
                 List<LLMModelInfo> models = refresh ? await provider.ListModelsFor(session, cts.Token) : await GetModelsCached(provider, session);
+                if (refresh) RecordListing(provider, session, models);
                 count += models.Count;
                 found |= models.Any(m => string.Equals(m.Id, preferred, StringComparison.OrdinalIgnoreCase));
             }
@@ -208,8 +224,8 @@ public static class LLMModelLookup
 
     /// <summary>Returns the provider that advertises the given model id on the given backend instance.
     /// When <paramref name="backendId"/> is &gt;= 0, only a provider advertising the model with that exact
-    /// backend id matches (used to route a compare lane to a chosen GPU/device); if none matches the
-    /// backend id, falls back to the first provider that owns the model at all. -1 = any backend. Models are listed as
+    /// backend id matches. A missing pin returns null, since another provider can have different
+    /// devices and memory permissions. -1 = any backend. Models are listed as
     /// <paramref name="session"/>'s user sees them (null: the server's own view).</summary>
     public static async Task<ILLMProvider> GetOwningProviderAsync(string modelId, int backendId, Session session = null)
     {
@@ -217,34 +233,34 @@ public static class LLMModelLookup
         {
             return null;
         }
-        ILLMProvider anyOwner = null, pendingLocal = null;
+        ILLMProvider pendingLocal = null;
         foreach (ILLMProvider provider in LLMProviderRegistry.All)
         {
             LLMModelInfo match;
             if (provider is IIndexedModelProvider indexed)
             {
+                if (backendId >= 0 && indexed.BackendId != backendId)
+                {
+                    continue;
+                }
                 // A partial index cannot rule out local ownership. Keep the cancellable wait in
                 // generation, and never send a pending local request to an arbitrary remote backend.
                 bool scanning = indexed.IsDiscovering;
                 match = indexed.Find(modelId, false);
                 if (match is null && scanning)
                 {
-                    if (backendId >= 0 && indexed.BackendId == backendId)
+                    if (backendId >= 0)
                     {
                         return provider;
                     }
-                    if (backendId < 0)
-                    {
-                        pendingLocal ??= provider;
-                    }
+                    pendingLocal ??= provider;
                 }
             }
             else
             {
                 List<LLMModelInfo> models = await GetModelsCached(provider, session);
-                bool Matches(LLMModelInfo m) => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase);
-                match = models.FirstOrDefault(m => Matches(m) && (backendId < 0 || m.BackendId == backendId))
-                    ?? models.FirstOrDefault(Matches);
+                match = models.FirstOrDefault(m => (backendId < 0 || m.BackendId == backendId)
+                    && string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
             }
             if (match is null)
             {
@@ -254,8 +270,7 @@ public static class LLMModelLookup
             {
                 return provider;
             }
-            anyOwner ??= provider;
         }
-        return anyOwner ?? pendingLocal;
+        return pendingLocal;
     }
 }
