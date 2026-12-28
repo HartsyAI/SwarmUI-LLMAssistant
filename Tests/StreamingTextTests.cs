@@ -1,5 +1,8 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
+using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
 using Xunit;
@@ -8,6 +11,28 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 public sealed class StreamingTextTests
 {
+    [Theory]
+    [InlineData(512, -1, 4096, 64)]
+    [InlineData(2048, 4096, 128, 64)]
+    [InlineData(512, 0, 32, 64)]
+    [InlineData(512, 12, 4096, 12)]
+    [InlineData(2048, -1, 128, 128)]
+    public void WorkingWindowReservesTheSameReplyThatChatSends(int window, int requested, int saved, int expected)
+    {
+        LLMModelInfo model = new() { Id = "local", ContextLength = window };
+        JObject parameters = new() { ["maxTokens"] = saved };
+        JObject thread = new() { [ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = window } };
+        Assert.Equal(4096, ChatEndpoints.ReplyTokens(model, null, -1));
+        StreamingText.MarkTextOnly(model);
+        int limit = ChatEndpoints.ReplyTokens(model, parameters, requested);
+        ModelContextProfile profile = ContextProfileService.WithReplyReservation(ModelContextProfile.Defaults, model.Id, null, thread, limit);
+        ExtendedLLMInput input = new();
+        ChatEndpoints.ApplyParameters(input, parameters, 0, limit);
+        Assert.Equal(expected, profile.ReserveOutputTokens);
+        Assert.Equal(expected, input.MaxTokens);
+        Assert.True(input.MaxTokens < window);
+    }
+
     [Theory]
     [InlineData(512, 4096, 64)]
     [InlineData(2048, 4096, 64)]

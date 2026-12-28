@@ -1522,7 +1522,7 @@ public static class ChatEndpoints
                 // This lane's own turn note: the mode its gate runs in, which a model without tool calling does not get Auto or Plan for (see ApprovalPolicy.ForModel).
                 string laneNote = CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, ApprovalPolicy.ForModel(approvalMode, enabledTools.Count > 0, modelInfo?.SupportsTools));
                 ModelContextProfile laneProfile = ContextProfileService.Resolve(L.Model, settings, thread);
-                int replyTokens = maxTokens >= 0 ? maxTokens : resolvedParams?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+                int replyTokens = ReplyTokens(modelInfo, resolvedParams, maxTokens);
                 laneProfile = ContextProfileService.WithReplyReservation(laneProfile, L.Model, settings, thread, replyTokens);
                 int laneWindow = ContextWindowService.Resolve(modelInfo, settings, thread);
                 double ratio = TokenCalibrationService.RatioFor(session.User, L.Model);
@@ -1546,7 +1546,7 @@ public static class ChatEndpoints
                 input.Device = L.Device;
                 input.EnableThinking = enableThinking;
                 input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
-                ApplyParameters(input, resolvedParams, temperature, maxTokens, seed, loops, ReadTopP(rawInput));
+                ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ReadTopP(rawInput));
                 AttachTools(input, enabledTools, session, assistantId, forceToolId);
                 if (cts.IsCancellationRequested)
                 {
@@ -2077,6 +2077,14 @@ public static class ChatEndpoints
     {
         // Newtonsoft stores every JSON integer that fits a long as a long (a bigger one is a BigInteger, which fails the pattern).
         return obj?[key] is JValue { Type: JTokenType.Integer, Value: long value } && value is > 0 and <= int.MaxValue ? (int)value : 0;
+    }
+
+    /// <summary>Use one reply allowance for compaction, history fitting and generation in each chat lane.</summary>
+    internal static int ReplyTokens(LLMModelInfo model, JObject parameters, int maxTokens)
+    {
+        int requested = maxTokens >= 0 ? maxTokens : parameters?["maxTokens"]?.Value<int>() ?? ExtendedLLMInput.DefaultMaxTokens;
+        return model is not null && model.DefaultReplyTokens != ExtendedLLMInput.DefaultMaxTokens
+            && (requested <= 0 || requested == ExtendedLLMInput.DefaultMaxTokens) ? model.DefaultReplyTokens : requested;
     }
 
     /// <summary>Applies per-request parameter overrides on top of resolved parameters.

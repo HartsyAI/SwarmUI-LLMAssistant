@@ -14,9 +14,12 @@ namespace Hartsy.Extensions.LLMAssistant.Backends;
 internal static class StreamingText
 {
     // Swarm sends the general 4,096-token default even on the short-context CPU routes.
+    private static int DefaultReply(int context) => context is > 0 and <= ExtendedLLMInput.DefaultMaxTokens
+        ? Math.Min(64, Math.Max(1, context / 2)) : ExtendedLLMInput.DefaultMaxTokens;
+
     internal static TextRequest FitDefaultReply(TextRequest request, int context)
-        => request.MaxTokens == ExtendedLLMInput.DefaultMaxTokens && context <= request.MaxTokens
-            ? request with { MaxTokens = Math.Min(64, Math.Max(1, context / 2)) }
+        => request.MaxTokens == ExtendedLLMInput.DefaultMaxTokens
+            ? request with { MaxTokens = DefaultReply(context) }
             : request;
 
     internal static string Rejection(ExtendedLLMInput input, string device)
@@ -38,6 +41,7 @@ internal static class StreamingText
 
     internal static void MarkTextOnly(LLMModelInfo info)
     {
+        info.DefaultReplyTokens = DefaultReply(info.ContextLength);
         info.SupportsTools = false;
         info.Metadata["vision"] = "false";
         info.Metadata["video"] = "false";
