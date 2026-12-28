@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, api } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, api } from './fixtures';
 import type { Page } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ const denyEnv = {
 const test = base.extend<{ llm: Page }>({
     llm: async ({ llm }, use) => {
         await clearHooks(llm);
+        await setMode(llm, 'auto');
         await use(llm);
         await clearHooks(llm);
     }

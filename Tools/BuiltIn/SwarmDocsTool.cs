@@ -10,6 +10,12 @@ namespace Hartsy.Extensions.LLMAssistant.Tools.BuiltIn;
 /// path).</summary>
 public class SwarmDocsTool : ToolHandler
 {
+    /// <summary>Only the tool definition is offered until the model requests a document.</summary>
+    internal const string Description = "For SwarmUI help, list local documentation or read one document by relative path.";
+
+    /// <summary>Existing installations may have saved the original built-in description. Preserve edits.</summary>
+    internal const string LegacyDescription = "Look up SwarmUI's official documentation. Sandboxed to the install's docs/ folder. Use action='list' first to discover available docs (returns all .md filenames), then action='read' with the relative path to fetch a specific document. Cite the doc you read so the user knows where the answer comes from. Use this whenever the user asks how to do something in SwarmUI — never guess from memory if a doc exists.";
+
     public override string HandlerId => ToolConstants.SwarmDocs;
 
     /// <inheritdoc/>

@@ -1,4 +1,4 @@
-import { test as base, expect, setScenarios, mockRequests, clearRequests, api, send, lastAssistant, reopen, turn, enableScheduleTools, resetScheduleTools, clearSchedules } from './fixtures';
+import { test as base, expect, setMode, setScenarios, mockRequests, clearRequests, api, send, lastAssistant, reopen, turn, enableScheduleTools, resetScheduleTools, clearSchedules } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Rewrite controls: which switch decides whether a generation's prompt is rewritten (per call, per chat, per assistant, the model's rule, the entry point, the main switch), the composer's popover and preview,
@@ -50,6 +50,7 @@ async function draw(page: Page, label: string, args: Record<string, unknown> = {
         { match: `idea-${label}`, rounds: [{ text: `A rewritten picture ${label}.` }] },
         turn(`draw ${label}`, [{ name: 'generate_image', arguments: { prompt: `idea-${label}`, model: MYSTERY, ...args } }], `Done ${label}.`),
     ]);
+    await setMode(page, 'auto');
     await send(page, `draw ${label}`);
     await expect(lastAssistant(page)).toContainText(`Done ${label}.`);
     return await rewrites();

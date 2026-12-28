@@ -35,7 +35,13 @@ public sealed class InstructionPreview
     public JObject Snapshot(ExtendedLLMInput input, string assistantId) => new()
     {
         ["assistantId"] = assistantId, ["model"] = input.Model, ["prompt"] = input.SystemPrompt,
-        ["source"] = Source, ["sections"] = Sections, ["tools"] = input.Tools?.Count ?? 0
+        ["source"] = Source, ["sections"] = Sections, ["tools"] = input.Tools?.Count ?? 0,
+        // Show the descriptions prepared for this turn. Never include handler settings or tool results.
+        ["toolDescriptions"] = new JArray((input.Tools ?? []).Select(tool => new JObject
+        {
+            ["id"] = tool.Value<string>("id"),
+            ["description"] = tool.Value<string>("description")
+        }))
     };
 
     /// <summary>Offsets into the actual assembled prompt (UTF-16 on both sides).</summary>

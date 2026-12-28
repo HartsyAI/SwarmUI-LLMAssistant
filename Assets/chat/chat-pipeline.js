@@ -462,7 +462,7 @@
         if (typeof seed === 'number' && seed >= 0) payload.seed = seed;
         if (options.media) payload.media = options.media;
         // How tool calls are approved in this chat; the server also saves it on the chat.
-        payload.approvalMode = LLMAState.approvalMode || 'auto';
+        payload.approvalMode = LLMAState.approvalMode || 'ask';
         return payload;
     }
 

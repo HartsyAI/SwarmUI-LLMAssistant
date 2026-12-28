@@ -418,13 +418,23 @@ The **Ask / Auto / Plan** control in the composer sets how this chat approves to
 
 | Mode | What happens |
 |---|---|
-| **Auto** (default) | Every tool runs without asking, as before. |
-| **Ask** | A tool that only reads or looks something up runs. Anything that changes something (writes a file, saves memory or a preset, generates an image, runs a command, sends a request) waits for you: the step opens and shows **Allow once**, **Allow for this chat** and **Deny**. The turn pauses until you answer. |
+| **Auto** | Tools run without the usual per-call approval. |
+| **Ask** (default) | Local reads run immediately. Web searches, HTTP requests, commands and changes such as saving memory or generating images wait for your approval. Choose **Allow once**, **Allow for this chat** or **Deny**. |
 | **Plan** | Only tools that read run. Anything that would change something is refused, and the model is told to describe what it would do instead. |
+
+New chats and chats without a saved mode start in **Ask**. An explicit choice stays with that chat. **External tools** on an assistant card or under the composer means its configured tools can contact another service or execute commands. Select the notice in chat to see which tools. This describes the tool list only. The model provider, integrations and tools on connected servers can have their own network access.
+
+Images in Markdown replies from other sites appear as links with the destination host. Opening a link contacts that site. Swarm image results still display inline.
+
+Enabling **SwarmUI Docs** sends the tool definition. The assistant can call it on its own to list filenames or read one document. Earlier results can remain in history after you turn off tools. Use a fresh chat to compare, and look for `swarm_docs` calls and tool results in the verbose request logs.
+
+Open **Instructions → Tool descriptions sent to the model** to see the descriptions offered in the last prepared request or the next preview. The list shows which tools the assistant could call. A call appears as a separate step in the conversation.
+
+If a long edit chain runs out of KV cache, **Compact chat** beside **Retry** asks the model to summarize earlier messages. It leaves the most recent turns intact and does not retry any image generation. You can also use `/compact`. Automatic shortening uses the configured context window, so low free GPU memory can still interrupt a shorter chat. If even the summary cannot run, unload idle image models or reduce Max Tokens.
 
 **Allow for this chat** covers that one tool until the chat is deleted or the server restarts. A denied call gives the model a refusal result it can act on, so it carries on without the tool. Stop, closing the tab or deleting the chat while a call waits ends the wait. You are asked only about tools you are allowed to use, and a tool you run yourself from the `/` picker is never asked about. Voice turns have nobody to ask, so they always run in Auto.
 
-Each tool declares what it can do, which is what the modes read: `file_read`, `file_list`, `memory_read`, `swarm_docs`, `web_search`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `http_request` sends a request; `shell_exec` runs a command. A tool that does not say counts as a change.
+Each tool declares what it can do, which is what the modes read: `file_read`, `file_list`, `memory_read`, `swarm_docs`, `caption_image`, `fuse_image_descriptions` and the image catalog tools (`list_image_models`, `list_loras`, `list_wildcards`, `list_presets`) only read; `generate_image`, `create_image_preset`, `batch_caption_folder`, `file_write` and `memory_write` change something; `web_search` and `http_request` send requests; `shell_exec` runs a command. A tool that does not say counts as a change.
 
 ### Hooks
 

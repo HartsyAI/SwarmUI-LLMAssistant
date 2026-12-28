@@ -13,7 +13,7 @@ public partial class WebSearchTool : ToolHandler
     public override string HandlerId => ToolConstants.WebSearch;
 
     /// <inheritdoc/>
-    public override ToolRisk Risk => ToolRisk.Read;
+    public override ToolRisk Risk => ToolRisk.Network;
 
     private static readonly HttpClient Http = new()
     {

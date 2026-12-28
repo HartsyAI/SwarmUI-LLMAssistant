@@ -1136,10 +1136,26 @@ mark.llma-find-mark.active {
 .llma-stop-btn:hover { background: color-mix(in srgb, var(--backend-errored) 25%, transparent); }
 .llma-input-footer {
     display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     justify-content: space-between;
     padding: 6px 4px 0;
     width: 100%;
     max-width: 760px;
+}
+.llma-tool-access {
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0;
+}
+.llma-tool-access:hover { text-decoration: underline; }
+.llma-tool-access.llma-external-tools, .llma-card-badge.llma-external-tools {
+    color: var(--text);
+    font-weight: 600;
+    opacity: 1;
 }
 .llma-input-hint {
     font-size: 10.5px;
@@ -1287,6 +1303,9 @@ mark.llma-find-mark.active {
     margin: 0;
 }
 .llma-instructions-text:empty { display: none; }
+.llma-inspect-tools { margin-bottom: 8px; }
+.llma-inspect-tools summary { cursor: pointer; }
+.llma-inspect-tools dl { max-height: 24dvh; overflow: auto; white-space: pre-wrap; }
 .llma-instructions-body, .llma-instr-section { overflow-wrap: anywhere; }
 .llma-asst-editor details > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .llma-asst-editor .llma-instr-test-wrap { display: flex; gap: 6px; flex-wrap: wrap; }

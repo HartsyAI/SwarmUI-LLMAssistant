@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, reopen } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, reopen } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // The automatic after-turn memory extractor: off by default, reads only the user's and the assistant's words, saves checked notes, shows a notice with Undo, honours the per-chat, per-assistant and
@@ -98,6 +98,7 @@ test('it updates a note the user contradicts instead of adding a second one, and
     await setScenarios([
         { match: 'remember where', rounds: [{ toolCalls: [{ name: 'memory_write', arguments: { category: 'fact', content: 'Lives in Paris' } }] }, { text: 'Noted.' }] }
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'remember where I live');
     await expect(lastAssistant(llm)).toContainText('Noted.', { timeout: 20_000 });
     expect(await notes(llm)).toHaveLength(1);
@@ -132,6 +133,7 @@ test('a tool result with an injected "remember" is never sent to the extractor a
             ]
         }
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'Please read my notes file, I run a small bakery and I like to keep records.');
     await expect(lastAssistant(llm)).toContainText('INJECTEDBLUE', { timeout: 30_000 });
     await expect.poll(async () => (await extractionRequests()).length, { timeout: 20_000 }).toBeGreaterThan(0);

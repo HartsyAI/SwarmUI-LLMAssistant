@@ -45,6 +45,10 @@ async function llmaLoadTools() {
         LLMAState.tools = Array.isArray(result?.tools) ? result.tools : [];
         if (typeof result?.canWriteShared === 'boolean') LLMAState.canWriteShared = result.canWriteShared;
         LLMAState.loadErrors.tools = error ? llmaShortError(error) || 'Failed to load tools' : null;
+        llmaUpdateToolAccess();
+        if (document.querySelector('#llma-assistant-grid .llma-asst-card')) {
+            llmaRenderWelcomeAssistants();
+        }
         llmaRenderToolList();
         return;
     }

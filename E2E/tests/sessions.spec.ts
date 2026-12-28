@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen, SESSION, switchOffBuiltInTools, restoreTools } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, enableSessionTools, resetSessionTools, reopen, SESSION, switchOffBuiltInTools, restoreTools } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Sessions: chats the assistant starts and directs. They run in the background with no socket, nest under their parent in the chat list, and report back.
@@ -66,6 +66,7 @@ test('the assistant starts sessions: they nest under their chat, run in the back
         { match: 'job-a-task', rounds: [{ text: 'Report A: all good.', delayMs: 800 }] },
         { match: 'job-b-task', rounds: [{ text: 'Report B: found 3 files.', delayMs: 800 }] },
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'run two jobs');
     await expect(lastAssistant(llm)).toContainText('Started both.');
     // The tool results in the chat are cards with the session and a button to open it.

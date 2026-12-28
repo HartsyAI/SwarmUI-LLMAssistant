@@ -186,6 +186,24 @@ class LLMAInstructions {
             this.status.textContent = this.description(data) + ' · ' + translate('Tools') + ' ' + data.tools;
             if (data.wouldCompact) this.status.textContent += ' · ' + translate('History may be shortened before sending.');
             this.text.textContent = data.prompt || '';
+            if (data.toolDescriptions?.length) {
+                let details = document.createElement('details');
+                details.className = 'llma-inspect-tools';
+                let summary = document.createElement('summary');
+                summary.textContent = translate('Tool descriptions sent to the model') + ' (' + data.toolDescriptions.length + ')';
+                let note = document.createElement('p');
+                note.textContent = translate('These descriptions are sent before a tool runs. SwarmUI Docs only lists or reads files when called. Earlier results may still be in chat history.');
+                let list = document.createElement('dl');
+                for (let tool of data.toolDescriptions) {
+                    let name = document.createElement('dt');
+                    name.textContent = tool.id;
+                    let description = document.createElement('dd');
+                    description.textContent = tool.description;
+                    list.append(name, description);
+                }
+                details.append(summary, note, list);
+                this.sections.append(details);
+            }
             this.copy.disabled = !data.prompt;
             this.editButton.disabled = false;
             for (let part of data.sections || []) {

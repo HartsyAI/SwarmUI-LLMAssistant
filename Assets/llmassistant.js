@@ -162,6 +162,7 @@ function llmaStartChatWithAssistant(assistantId, { persist = true, saveCurrent =
     llmaCodeMode.onNewChat();
     LLMAState.activeThreadAssistantId = null;
     LLMAState.activeThreadToolsEnabled = null;
+    llmaSetApprovalMode('ask', false);
     LLMAState.activeThreadAutoEnhance = null;
     llmaRewriteControls.onNewChat();
     if (typeof llmaCloseLingeringSocket === 'function') llmaCloseLingeringSocket();
@@ -1337,6 +1338,7 @@ function llmaRenderWelcomeAssistants() {
     for (const a of LLMAState.assistants) {
         const icon  = llmaCategoryIcon(a.icon || a.category || 'chat');
         const isActive = a.id === LLMAState.activeAssistantId;
+        let access = llmaToolAccess(a, a._effectiveToolsEnabled ?? (a.toolsEnabled !== false));
         html += `
             <div class="llma-asst-card${isActive ? ' active-card' : ''}" data-assistant-id="${llmaEscapeHtml(a.id)}"
                  tabindex="0" role="button">
@@ -1349,6 +1351,7 @@ function llmaRenderWelcomeAssistants() {
                     <div class="llma-card-name">${llmaEscapeHtml(a.name)}</div>
                     <div class="llma-card-desc">${llmaEscapeHtml(a.description || '')}</div>
                     <span class="llma-card-badge">${llmaEscapeHtml(a.icon || a.category || 'chat')}</span>
+                    <span class="llma-card-badge${access.external ? ' llma-external-tools' : ''}" title="${llmaEscapeHtml(access.title)}">${access.external ? '↗ ' : ''}${llmaEscapeHtml(access.label)}</span>
                 </div>
             </div>`;
     }

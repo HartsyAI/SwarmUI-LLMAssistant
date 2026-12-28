@@ -2032,7 +2032,7 @@ public static class ChatEndpoints
     /// <summary>A tri-state switch from a string API parameter: <c>true</c> or <c>false</c> in any case is the value; anything else, null
     /// included, is null ("not set"), since SwarmUI's reflected API parameters have no nullable bool.</summary>
     /// <summary>How tool calls are approved for a reply: the request's <c>approvalMode</c> when it names a known one, else the one saved on the
-    /// chat, else auto.</summary>
+    /// chat, else Ask.</summary>
     internal static string ResolveApprovalMode(JObject rawInput, JObject thread)
     {
         string asked = rawInput?["approvalMode"]?.ToString();
@@ -2046,7 +2046,7 @@ public static class ChatEndpoints
     /// <summary>Saves the mode a reply was asked to use on the chat when it differs from the one saved, so reloading the chat shows what it ran with.</summary>
     private static void SaveApprovalModeIfChanged(Session session, string threadId, JObject thread, string mode)
     {
-        string saved = ApprovalPolicy.Normalize(thread?["approvalMode"]?.ToString());
+        string saved = thread?["approvalMode"]?.ToString();
         if (thread is not null && saved != mode)
         {
             ThreadStorageService.SetApprovalMode(session.User, threadId, mode);

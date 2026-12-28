@@ -57,7 +57,7 @@ const LLMAState = {
     thinkingMode:      'auto',
     // How tool calls are approved in this chat: 'auto' (everything runs), 'ask' (anything that changes something asks first) or 'plan'
     // (read-only). Sent with every request; saved on the chat so it survives a reload. See llmaSetApprovalMode().
-    approvalMode:      'auto',
+    approvalMode:      'ask',
 };
 
 // -- Thinking toggle --
@@ -321,6 +321,37 @@ const LLMA_SANITIZE_CONFIG = {
     ],
 };
 
+/** Parse images in an inert template before sanitizing. Never let a reply fetch an image just by rendering.
+ * Generated image cards and user attachments are rendered separately from model Markdown. */
+function llmaSanitizeMarkdown(source) {
+    let html = window.marked.parse(source);
+    if (/<img\b/i.test(html)) {
+        let template = document.createElement('template');
+        template.innerHTML = html;
+        for (let image of template.content.querySelectorAll('img')) {
+            let src = image.getAttribute('src') || '';
+            let label = image.getAttribute('alt') || translate('Image');
+            let url = src && URL.canParse(src, document.baseURI) ? new URL(src, document.baseURI) : null;
+            if (url?.origin == location.origin && /^\/?(View|Output)\//i.test(src)) {
+                continue;
+            }
+            if (url && ['http:', 'https:'].includes(url.protocol)) {
+                let link = document.createElement('a');
+                link.href = url.href;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.textContent = label + ' · ' + translate('Open image on') + ' ' + url.host;
+                image.replaceWith(link);
+            }
+            else {
+                image.replaceWith(document.createTextNode(label));
+            }
+        }
+        html = template.innerHTML;
+    }
+    return window.DOMPurify.sanitize(html, LLMA_SANITIZE_CONFIG);
+}
+
 /**
  * Renders model markdown to sanitized HTML, with reasoning, LaTeX and Mermaid blocks pulled out first.
  * @param {string} text - The markdown to render.
@@ -368,8 +399,7 @@ function llmaRenderMarkdown(text, options) {
         return `%%LLMA_MERMAID_${mermaidBlocks.length - 1}%%`;
     });
 
-    const rawHtml = window.marked.parse(processed);
-    const clean   = window.DOMPurify.sanitize(rawHtml, LLMA_SANITIZE_CONFIG);
+    const clean = llmaSanitizeMarkdown(processed);
 
     // Restore LaTeX placeholders
     let result = clean;
@@ -418,7 +448,7 @@ function llmaRestoreReasoning(result, thinkBlocks, markdown) {
     // sanitize pass, so the <details>/<summary> shell survives without widening the allowlist for model output.
     for (let i = 0; i < thinkBlocks.length; i++) {
         let think = thinkBlocks[i];
-        let innerHtml = markdown ? window.DOMPurify.sanitize(window.marked.parse(think.text || ''), LLMA_SANITIZE_CONFIG)
+        let innerHtml = markdown ? llmaSanitizeMarkdown(think.text || '')
             : llmaEscapeHtml(think.text).replace(/\n/g, '<br>');
         let label = think.live ? translate('Thinking...') : translate('Reasoning');
         let preview = llmaEscapeHtml(llmaThinkPreview(think.text, think.live));
@@ -671,6 +701,11 @@ function llmaMemoryErrorKind(low) {
     return /vram|cuda|cublas|vulkan|\bgpu\b|video memory|device[ _]memory|outofdevicememory|\bno placement fits\b/.test(low) ? 'vram' : 'other';
 }
 
+/** Hartsy reports KV pressure even when the model's advertised context window has room. */
+function llmaKvCacheShortfall(error) {
+    return /\bkv cache\b.*\bdevice has\b.*\bfree\b/i.test(error || '');
+}
+
 // Maps a raw error (server string, WS transport event, or thrown exception) to a friendly
 // { title, hint, detail } triple. The goal: never show a bare opaque "WebSocket error" again,
 // recognized failures get a plain-language title plus an actionable hint, while unrecognized ones
@@ -692,6 +727,12 @@ function llmaHumanizeError(raw) {
             'The connection dropped before a reply came back. Make sure SwarmUI and at least one LLM backend are running (Server > Backends), then try again.');
     }
     // Before the checks that look for numbers such as 401 or 429, which a message full of memory sizes can hold.
+    if (llmaKvCacheShortfall(low)) {
+        let found = make('Not enough room for the chat’s KV cache',
+            'Free GPU memory by unloading idle image models, or lower Max Tokens. In a long chat, try /compact to summarize earlier messages before retrying.');
+        found.showDetail = true;
+        return found;
+    }
     let memory = llmaMemoryErrorKind(low);
     if (memory) {
         let found = memory == 'ram'

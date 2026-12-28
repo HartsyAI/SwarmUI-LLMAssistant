@@ -62,8 +62,40 @@ function llmaEffectiveToolsEnabled() {
     return asst?.toolsEnabled !== false;
 }
 
+/** Describe configured tools only. A model provider or other integration can independently be remote. */
+function llmaToolAccess(assistant, enabled, code = false) {
+    let ids = assistant?._effectiveToolIds || assistant?.enabledToolIds || [];
+    let tools = (LLMAState.tools || []).filter(t => ids.includes(t.id) && t.enabled !== false);
+    let names = tools.filter(t => t.externalAccess).map(t => t.name || t.id);
+    if (code) {
+        names.push(translate('Code tools'));
+    }
+    let unknown = !assistant || LLMAState.loadErrors?.tools || tools.some(t => t.externalAccess == null);
+    let label = !enabled ? translate('Tools off') : names.length ? translate('External tools')
+        : unknown ? translate('Tool access unknown') : translate('No external tools listed');
+    let note = translate('This describes tools only. The selected model provider and other integrations may still send data elsewhere.');
+    let detail = enabled && names.length ? translate('These tools may send data outside SwarmUI') + ' — ' + names.join(', ') + '. ' : '';
+    return { label, title: detail + note, external: enabled && names.length > 0 };
+}
+
+/** Keep the tool access notice in sync with the selected chat, including per-chat overrides. */
+function llmaUpdateToolAccess() {
+    let button = document.getElementById('llma-tool-access');
+    if (!button) {
+        return;
+    }
+    let assistant = (LLMAState.assistants || []).find(a => a.id == llmaChatAssistantId());
+    let code = typeof llmaCodeMode != 'undefined' && llmaCodeMode.isCode && LLMAState.activeThreadToolsEnabled !== false;
+    let access = llmaToolAccess(assistant, code || llmaEffectiveToolsEnabled(), code);
+    button.textContent = (access.external ? '↗ ' : '') + access.label;
+    button.classList.toggle('llma-external-tools', access.external);
+    button.title = access.title;
+    button.onclick = () => llmaShowToast(access.title, 'info');
+}
+
 // Reflects the current effective state onto the composer button (icon slash + title + aria-pressed).
 function llmaUpdateToolsToggleBtn() {
+    llmaUpdateToolAccess();
     const btn = document.getElementById('llma-tools-toggle-btn');
     if (!btn) return;
     const enabled = llmaEffectiveToolsEnabled();

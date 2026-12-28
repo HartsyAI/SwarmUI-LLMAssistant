@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, api, turn, enableScheduleTools, resetScheduleTools, clearSchedules, reopen } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, api, turn, enableScheduleTools, resetScheduleTools, clearSchedules, reopen } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Schedules: prompts that run later, on a timetable, as sessions under a chat of their own.
@@ -246,6 +246,7 @@ test('the model makes a schedule in a chat turn, and it is saved off', async ({ 
     await setScenarios([turn('plan a daily job', [{ name: 'schedule_create', arguments: { title: 'Daily check', prompt: 'look at the logs', cron: '0 8 * * *', timezone: 'Europe/Paris', approvalMode: 'auto', model: 'mock-model' } }], 'Saved, waiting for you to turn it on.')]);
     await reopen(llm);
     await llm.locator('.llma-thread-item').first().click();
+    await setMode(llm, 'auto');
     await send(llm, 'plan a daily job');
     await expect(lastAssistant(llm)).toContainText('waiting for you');
     let made = ((await api(llm, 'LLMAssistantGetSchedules')).schedules as any[]).find(s => s.title == 'Daily check');
@@ -353,6 +354,7 @@ test('a schedule made from a chat with a document keeps its runs from saving mem
     await llm.locator('#llma-attach-file').setInputFiles({ name: 'parent.txt', mimeType: 'text/plain', buffer: Buffer.from('words') });
     await expect(llm.locator('#llma-document-chips .llma-doc-chip')).toHaveCount(1, { timeout: 20_000 });
     await expect(llm.locator('.llma-doc-chip-reading')).toHaveCount(0, { timeout: 20_000 });
+    await setMode(llm, 'auto');
     await send(llm, 'MAKE-IT');
     await expect(lastAssistant(llm)).toContainText('made it');
     await expect(llm.locator('#llma-send-btn')).toBeVisible();
@@ -374,6 +376,7 @@ test('a schedule with no mark is held to its chat\'s documents once that chat ha
         turn('MAKE-IT', [{ name: 'schedule_create', arguments: { title: 'Before the file', prompt: 'RUN-TASK please remember this', everyMinutes: 60, approvalMode: 'auto', model: 'mock-model' } }], 'made it'),
         { regex: '.*', rounds: [{ text: 'read it' }] },
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'MAKE-IT');
     await expect(lastAssistant(llm)).toContainText('made it');
     await expect(llm.locator('#llma-send-btn')).toBeVisible();
@@ -404,6 +407,7 @@ test('a run that is skipped marks a schedule too, so deleting its chat before th
         turn('MAKE-IT', [{ name: 'schedule_create', arguments: { title: 'Skipped first', prompt: 'RUN-TASK please remember this', everyMinutes: 60, approvalMode: 'auto', model: 'no-such-model' } }], 'made it'),
         { regex: '.*', rounds: [{ text: 'read it' }] },
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'MAKE-IT');
     await expect(lastAssistant(llm)).toContainText('made it');
     await expect(llm.locator('#llma-send-btn')).toBeVisible();

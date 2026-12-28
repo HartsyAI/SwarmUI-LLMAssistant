@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, reopen } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, reopen } from './fixtures';
 import type { Page } from '@playwright/test';
 import * as fs from 'node:fs';
 
@@ -237,6 +237,7 @@ test('history lists what the extractor removed, and Undo from it brings the note
     await api(llm, 'LLMAssistantSetMemorySettings', on);
     await reopen(llm);
     await setScenarios([{ match: 'remember the old flat', rounds: [{ toolCalls: [{ name: 'memory_write', arguments: { category: 'fact', content: 'Lives in the old flat' } }] }, { text: 'Noted.' }] }]);
+    await setMode(llm, 'auto');
     await send(llm, 'remember the old flat');
     await expect(lastAssistant(llm)).toContainText('Noted.', { timeout: 20_000 });
     expect(await notes(llm)).toHaveLength(1);
@@ -278,6 +279,7 @@ test('pausing saving stops the extractor and the memory tool, and resuming bring
     expect(await notes(llm)).toHaveLength(0);
     await expect(llm.locator('.llma-memory-notice')).toHaveCount(0);
 
+    await setMode(llm, 'auto');
     await send(llm, 'remember my tea');
     await expect(lastAssistant(llm)).toContainText('Tried.', { timeout: 20_000 });
     expect(await notes(llm)).toHaveLength(0);
@@ -363,6 +365,7 @@ test('an admin can switch automatic saving off for everyone, and a user cannot t
 
     // The memory tool still works when the user asks.
     await setScenarios([{ match: 'remember my tea', rounds: [{ toolCalls: [{ name: 'memory_write', arguments: { category: 'preference', content: 'Green tea' } }] }, { text: 'Noted.' }] }]);
+    await setMode(llm, 'auto');
     await send(llm, 'remember my tea');
     await expect(lastAssistant(llm)).toContainText('Noted.', { timeout: 20_000 });
     expect(await notes(llm)).toHaveLength(1);

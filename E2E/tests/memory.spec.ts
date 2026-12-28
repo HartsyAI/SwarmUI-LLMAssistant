@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, embeddingRequests, clearEmbeddingRequests, failEmbeddings } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, clearMemory, embeddingRequests, clearEmbeddingRequests, failEmbeddings } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Memory notes: what the model saves with memory_write, how it reaches the next prompt (as marked data), memory_read, the old profile's shape, and the Memory tab.
@@ -13,6 +13,7 @@ const test = base.extend<{ llm: Page }>({
 /** Has the model call memory_write once with these arguments, then answer. */
 async function remember(page: Page, trigger: string, args: Record<string, string>) {
     await setScenarios([{ match: trigger, rounds: [{ toolCalls: [{ name: 'memory_write', arguments: args }] }, { text: 'Noted.' }] }]);
+    await setMode(page, 'auto');
     await send(page, trigger);
     await expect(lastAssistant(page)).toContainText('Noted.', { timeout: 20_000 });
 }

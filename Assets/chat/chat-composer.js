@@ -221,7 +221,7 @@
     /** Sets how this chat approves tool calls ('ask', 'auto' or 'plan'), updates the control, and saves it on the chat when asked to. */
     function llmaSetApprovalMode(mode, persist) {
         if (!['ask', 'auto', 'plan'].includes(mode)) {
-            mode = 'auto';
+            mode = 'ask';
         }
         LLMAState.approvalMode = mode;
         llmaUpdateApprovalControl();
@@ -255,6 +255,7 @@
     }
 
     function llmaUpdateToolApprovalAvailability() {
+        llmaUpdateToolAccess();
         const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
         // A chat that offers no tools runs Ask, Auto or Plan alike, so there is nothing to grey out.
         const noTools = model?.supports_tools === false && llmaToolsOfferedHere();
