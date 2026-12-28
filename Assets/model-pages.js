@@ -70,7 +70,7 @@ class LLMAModelPages {
                         if (!choices.has(model.id)) {
                             let placement = model.metadata?.placement;
                             let text = (model.name || model.id) + (placement ? ' · ' + llmaDeviceLabel(placement) : '');
-                            choices.set(model.id, { id: model.id, text, records: [] });
+                            choices.set(model.id, { id: model.id, text, title: llmaPlacementTitle(model), records: [] });
                         }
                         choices.get(model.id).records.push(model);
                     }

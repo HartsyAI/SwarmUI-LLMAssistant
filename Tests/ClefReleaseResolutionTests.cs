@@ -1,4 +1,7 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
+using HartsyInference.Engine;
+using HartsyInference.Engine.Dispatch;
 using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
@@ -27,6 +30,25 @@ public sealed class ClefReleaseResolutionTests : IDisposable
     [Fact]
     public void FindsTheReleaseInAClefSubfolder() =>
         Assert.Equal(Release("clef", "clef-flash"), HartsyLocalLLMProvider.ResolveDecisionRelease("clef-flash", [_root]));
+
+    [Fact]
+    public async Task DecisionRamLimitReturnsTheEngineRefusalBeforeOpeningWeights()
+    {
+        // The marker is deliberately unreadable. The CPU engine must decline the limit before loading it.
+        ModelSpec spec = new() { Requested = "clef-flash", Modality = Modality.Decision, LocalPath = Release("clef-flash") };
+        using InferenceEngine engine = new("cpu", new EngineOptions { Memory = LocalMemory.Policy(new() { RamLimit = "4GiB" }) });
+        var response = await ModelEndpoints.DecisionResponse(() => engine.Decisions.DecideAsync(spec, "{}"));
+        Assert.False(response["success"].ToObject<bool>());
+        Assert.Contains("Decision", response["error"].ToString());
+        Assert.Contains("RAM", response["error"].ToString());
+    }
+
+    [Fact]
+    public async Task DecisionCancellationStillPropagates()
+    {
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ModelEndpoints.DecisionResponse(() => Task.FromCanceled<string>(new CancellationToken(true))));
+    }
 
     [Fact]
     public void ReturnsNullWhenMissingOrBlank()
