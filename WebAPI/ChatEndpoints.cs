@@ -1018,7 +1018,7 @@ public static class ChatEndpoints
             }
             else
             {
-                await StreamReplyForThread(socket, session, threadId, rawInput);
+                await StreamReplyForThread(socket, session, threadId, rawInput, executionLease.Dispose);
             }
             return null;
         }
@@ -1070,7 +1070,7 @@ public static class ChatEndpoints
             }
             takenUp = true;
             OnboardingService.NoteMessage(session.User);
-            await StreamReplyForThread(socket, session, threadId, rawInput);
+            await StreamReplyForThread(socket, session, threadId, rawInput, executionLease.Dispose);
             return null;
         }
         catch (Exception ex)
@@ -1109,7 +1109,7 @@ public static class ChatEndpoints
             }
             takenUp = true;
             OnboardingService.NoteMessage(session.User);
-            await StreamReplyForThread(socket, session, threadId, rawInput);
+            await StreamReplyForThread(socket, session, threadId, rawInput, executionLease.Dispose);
             return null;
         }
         catch (Exception ex)
@@ -1122,7 +1122,7 @@ public static class ChatEndpoints
     /// from the thread's ACTIVE branch, and streams the reply. Callers must have already put the thread in
     /// the desired state (user turn appended for send, edited sibling branched for edit, active leaf moved
     /// for regenerate).</summary>
-    private static async Task StreamReplyForThread(WebSocket socket, Session session, string threadId, JObject rawInput)
+    private static async Task StreamReplyForThread(WebSocket socket, Session session, string threadId, JObject rawInput, Action releaseExecution)
     {
         string assistantMessageId = rawInput["assistantMessageId"]?.ToString();
         string model = rawInput["model"]?.ToString();
@@ -1192,6 +1192,9 @@ public static class ChatEndpoints
             memorySlot = MemoryExtractionRegistry.ReserveIfOpen(socket.State == WebSocketState.Open, session.User.UserID, threadId);
             try
             {
+                // The reply and its tools have finished. Let the next turn cancel this slot even during
+                // titling. The caller's using still releases the idempotent lease on every early exit.
+                releaseExecution();
                 await MaybeGenerateTitleAsync(socket, session, threadId, model);
                 // The reply is already delivered. The extractor runs after the title, on the reserved slot; the socket is awaited only so it stays open to carry the notice.
                 if (memorySlot is not null)
