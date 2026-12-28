@@ -485,12 +485,12 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         return key == "cuda" ? PrimaryDeviceKey() : key;
     }
 
-    /// <summary>All local devices share SwarmUI's model roots and one directory scan.</summary>
+    /// <summary>Devices with the same opt-in share one directory scan of SwarmUI's model roots.</summary>
     internal static readonly LocalModelCatalog Catalog = new(message => Logs.Warning(message));
     internal static readonly LocalModelCatalog StreamingCatalog = new(message => Logs.Warning(message), LocalModelDiscovery.ScanWithStreaming);
-    private LocalModelCatalog ActiveCatalog = Catalog;
+    internal LocalModelCatalog ActiveCatalog { get; private set; } = Catalog;
 
-    private static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
+    internal static string[] ModelFolders() => CoreBridge.ModelFolders("llm");
 
     private (LocalModelCatalog.Index Models, Task Completion) OpenCatalog(bool refresh = false)
         => ActiveCatalog.Open(ModelFolders(), refresh);
@@ -1227,20 +1227,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         }
     }
 
-    /// <summary>Both model pickers page through filenames. Only the selected models need header and capability probes.</summary>
-    internal async Task<(List<LLMModelInfo> Models, int Next, bool Scanning, int Skipped, bool DetailsTimedOut)> ModelPageAsync(
-        string search, int offset, int limit, string selected, string compare, bool refresh, CancellationToken deadline)
+    /// <summary>Use the widest active index as the single picker cursor. The ordinary index is a subset.
+    /// Keep all devices for one model on the same page, even for sparse searches and off-page selections.</summary>
+    internal static async Task<(List<LocalModelDiscovery.Entry> Rows, int Next, bool Scanning, int Skipped)> PickerPageAsync(
+        IEnumerable<LocalModelCatalog> catalogs, LocalModelCatalog streaming, string[] roots,
+        string search, int offset, int limit, string selected, string compare, bool refresh)
     {
-        (LocalModelCatalog.Index index, Task scan) = OpenCatalog(refresh);
+        LocalModelCatalog[] active = [.. catalogs.Distinct()];
+        LocalModelCatalog widest = active.Contains(streaming) ? streaming : active[0];
+        Task scan = Task.WhenAll(active.Select(c => c.Open(roots, refresh).Completion));
         if (!scan.IsCompleted)
         {
             await Task.WhenAny(scan, Task.Delay(150));
         }
         bool scanning = !scan.IsCompleted;
-        if (!scanning)
-        {
-            index = OpenCatalog().Models;
-        }
+        LocalModelCatalog.Index index = widest.Open(roots).Models;
         (List<LocalModelDiscovery.Entry> rows, int next) = index.Page(search, offset, limit);
         foreach (string id in new[] { selected, compare })
         {
@@ -1249,10 +1250,21 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                 rows.Add(entry);
             }
         }
+        return (rows, next, scanning, index.Skipped);
+    }
+
+    internal static List<LocalModelDiscovery.Entry> VisibleRows(List<LocalModelDiscovery.Entry> page, bool streaming)
+        => streaming ? page : page.FindAll(e => e.Checkpoint is null or { Family: MossVlConfig.ModelType });
+
+    /// <summary>Only the selected models need header and capability probes.</summary>
+    internal async Task<(List<LLMModelInfo> Models, bool DetailsTimedOut)> ModelPageAsync(
+        List<LocalModelDiscovery.Entry> page, string search, int offset, string selected, string compare, CancellationToken deadline)
+    {
+        List<LocalModelDiscovery.Entry> rows = VisibleRows(page, ActiveCatalog == StreamingCatalog);
         bool Details(LocalModelDiscovery.Entry e) => e.Id.Equals(selected, StringComparison.OrdinalIgnoreCase) || e.Id.Equals(compare, StringComparison.OrdinalIgnoreCase)
             || (string.IsNullOrEmpty(selected) && offset == 0 && string.IsNullOrEmpty(search) && e == rows[0]);
         List<LLMModelInfo> models = await ReadPageDetailsAsync(() => DescribeModels(rows, Details, deadline), deadline);
-        return (models ?? DescribeModels(rows, null, CancellationToken.None), next, scanning, index.Skipped, models is null);
+        return (models ?? DescribeModels(rows, null, CancellationToken.None), models is null);
     }
 
     private List<LLMModelInfo> DescribeModels(List<LocalModelDiscovery.Entry> entries, Func<LocalModelDiscovery.Entry, bool> details, CancellationToken ct)

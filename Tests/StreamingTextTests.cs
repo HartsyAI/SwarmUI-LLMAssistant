@@ -12,6 +12,52 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public sealed class StreamingTextTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MixedDevicesPageTheSameRowsAndRefreshEachIndexOnce(bool cpuFirst)
+    {
+        int streamedScans = 0, ordinaryScans = 0;
+        LocalModelDiscovery.Entry gguf = new("first.gguf", "first.gguf");
+        LocalModelDiscovery.Entry extra = new("first-GLM", "first-GLM",
+            new("first-GLM", "first-GLM", "first-GLM", 1, "MXFP8", 512, "glm_loop"));
+        LocalModelDiscovery.Entry other = new("unrelated.gguf", "unrelated.gguf");
+        LocalModelCatalog ordinary = new(_ => { }, (_, _, _) =>
+        {
+            ordinaryScans++;
+            return [gguf, other];
+        });
+        LocalModelCatalog streamed = new(_ => { }, (_, _, _) =>
+        {
+            streamedScans++;
+            return streamedScans == 1 ? [gguf, other] : [gguf, other, extra];
+        });
+        LocalModelCatalog[] devices = cpuFirst ? [streamed, ordinary, ordinary] : [ordinary, ordinary, streamed];
+        try
+        {
+            await Task.WhenAll(devices.Select(catalog => catalog.Open(["root"]).Completion));
+            await HartsyLocalLLMProvider.PickerPageAsync(devices, streamed, ["root"], "first", 0, 1, "", "", true);
+            await Task.WhenAll(devices.Select(catalog => catalog.Open(["root"]).Completion));
+            var first = await HartsyLocalLLMProvider.PickerPageAsync(devices, streamed, ["root"], "first", 0, 1, "", "", false);
+            Assert.Equal(gguf, Assert.Single(first.Rows));
+            Assert.Equal(2, first.Next);
+            var last = await HartsyLocalLLMProvider.PickerPageAsync(devices, streamed, ["root"], "first", first.Next, 1, "", "", false);
+            Assert.Equal(-1, last.Next);
+            Assert.Empty(HartsyLocalLLMProvider.VisibleRows(last.Rows, false));
+            Assert.Equal(extra, Assert.Single(HartsyLocalLLMProvider.VisibleRows(last.Rows, true)));
+            var plain = await HartsyLocalLLMProvider.PickerPageAsync([ordinary], streamed, ["root"], "first", 0, 1, extra.Id, "", false);
+            Assert.Equal(-1, plain.Next);
+            Assert.Equal(gguf, Assert.Single(plain.Rows));
+            Assert.Equal(2, ordinaryScans);
+            Assert.Equal(2, streamedScans);
+        }
+        finally
+        {
+            ordinary.Stop();
+            streamed.Stop();
+        }
+    }
+
+    [Theory]
     [InlineData(512, -1, 4096, 64)]
     [InlineData(2048, 4096, 128, 64)]
     [InlineData(512, 0, 32, 64)]
