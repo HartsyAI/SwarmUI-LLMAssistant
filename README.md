@@ -138,7 +138,7 @@ The local card groups settings under **Basics**, **Memory**, **Devices and offlo
 | Setting | Default | Notes |
 |---|---|---|
 | **Placement** (`Placement`) | `auto` | **Auto** lets the engine pick a supported way to run this model. On CUDA you can require **GPU only**, **Split across GPUs** or **Offload experts**. Offload keeps some experts outside VRAM. When CPU compute is disabled, supported GPU kernels can still load those weights on demand. The engine refuses a forced placement it cannot run. The model list shows the actual placement after loading. |
-| **CPU Streaming Budget (MiB)** (`StreamingTextMiB`) | `0` | Enables local Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoint folders on a CPU backend. A positive value sets the per-load RAM budget. The engine also checks available memory. |
+| **CPU Streaming Budget (MiB)** (`StreamingTextMiB`) | `0` | A positive value enables the CPU checkpoint picker and sets the per-load budget for Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4. Mistral 5 uses **RAM Limit**, **RAM Reserve** and the engine's live memory check. |
 | **Keep Weights Compressed** (`LowVramQuant`) | `false` | Keeps quantized GGUF weights compressed on the GPU instead of caching a wider copy: less VRAM, slower replies. CUDA, and Vulkan for MOSS-VL. **VRAM Mode** Maximum turns it on too. |
 | **Weight Precision** (`WeightPrecision`) | `native` | For a MOSS-VL checkpoint folder only: re-quantizes the weights a release leaves in BF16 as the model loads, so it fits a smaller card. **Q8_0** suits the NF4 release and **Q4_K** the FP8 one (see **MOSS-VL-Realtime** below). A GGUF ignores it, and it applies on the next load: unload the model to change it. |
 | **Unload After Each Reply** (`AlwaysFreeMemory`) | `false` | Unloads the model after every reply, so the next reply loads it again. Unlike **VRAM Mode** Maximum, it changes nothing else. |
@@ -146,6 +146,8 @@ The local card groups settings under **Basics**, **Memory**, **Devices and offlo
 | **Reuse Chat Memory** (`ReuseConversationPrefix`) | `true` | Keeps each conversation's processed prompt between turns, so long chats start answering sooner (see below). Not used while **Unload After Each Reply** is on, or with **VRAM Mode** Aggressive or Maximum. |
 
 Hover over a loaded model in the model list to see its placement. When available, the tooltip shows each copy’s KV cache precision and how many tokens its cache can hold after the last run. Before a run, a known precision is labeled **Planned**.
+
+**Mistral 5 Nano** requires HartsyInference alpha.568 or later. On a CPU backend, enable **CPU Streaming Budget**, **Allow CPU Compute** and **Allow Storage Offload**. Put the consolidated safetensors beside its `params.json` and `tekken.json` in a separate folder below `Models/llm`. An original native checkpoint folder can also be listed when all indexed weights are present. Use text with chat tools off. The engine checks Mistral's RAM before replacing its loaded model.
 
 **Conversation prefix reuse** (`ReuseConversationPrefix`). Each conversation (a chat thread, a voice session) keeps its KV cache on the device between turns, so from turn 2 on the engine only processes the tokens added since, and time to first token stops growing with the history. Replies are equivalent: byte-identical on CPU; on a GPU the reused cache can round slightly differently. The engine bounds what this holds, with settings in `~/.config/hartsyinference/settings.json`:
 

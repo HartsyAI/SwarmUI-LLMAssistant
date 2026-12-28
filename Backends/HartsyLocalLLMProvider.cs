@@ -46,7 +46,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
-        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 text checkpoints. Use a CPU backend. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
+        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 on a CPU backend. A positive value also enables native Mistral 5, which uses the backend RAM limit and reserve. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
         public int StreamingTextMiB = 0;
 
         [ConfigComment("How hard the engine works to fit models into GPU memory. Auto is right for almost everyone.\nPerformance keeps the model loaded. Balanced, Aggressive and Maximum free more memory between replies, to share the GPU with image generation.")]
@@ -678,16 +678,19 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         }
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
+        int evictBelowGb = Settings.EvictBelowGb;
         if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
         {
             request = StreamingText.FitDefaultReply(request, streamed.ContextLength, input.UseDefaultReplyLimit || input.MaxTokens <= 0);
-            if (Settings.EvictBelowGb > 0)
+            // Nano currently estimates and reserves memory inside LoadMistral5, before replacing its own slot.
+            if (streamed.Family == LocalModelDiscovery.Mistral5Family) evictBelowGb = 0;
+            if (evictBelowGb > 0)
             {
                 // Ask the engine to validate the exact CPU route and context before releasing unrelated slots.
                 await Engine.MemoryEstimation.EstimateAsync(spec, new(1, 1) { Text = request }, ct);
             }
         }
-        int released = MaybeEvictForLowMemory(Engine.Text, Settings.EvictBelowGb, spec, request, primary, Memory, ct);
+        int released = MaybeEvictForLowMemory(Engine.Text, evictBelowGb, spec, request, primary, Memory, ct);
         if (released > 0)
         {
             Logs.Info($"[LLMAssistant] Released {released} idle local model(s) under the free RAM floor.");
