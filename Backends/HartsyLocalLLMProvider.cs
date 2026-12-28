@@ -46,7 +46,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         [SettingsOptions(Impl = typeof(LocalDeviceChoices.GpuOptions))]
         public int GPUDeviceId = 0;
 
-        [ConfigComment("Host memory budget in MiB for streaming Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4 on a CPU backend. A positive value also enables native Mistral 5, which uses the backend RAM limit and reserve. Zero disables these folders. The engine checks available RAM before loading. Large checkpoints can take minutes per token.")]
+        [ConfigComment("Enables CPU checkpoints when positive. Sets the budget for Hy4.1 Flash, Ling-3.3-Flash and GLM-5.4. Native Mistral 5 uses RAM Limit and RAM Reserve.")]
         public int StreamingTextMiB = 0;
 
         [ConfigComment("How hard the engine works to fit models into GPU memory. Auto is right for almost everyone.\nPerformance keeps the model loaded. Balanced, Aggressive and Maximum free more memory between replies, to share the GPU with image generation.")]
