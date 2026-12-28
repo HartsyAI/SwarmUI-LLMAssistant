@@ -245,6 +245,42 @@ public sealed class StreamingTextTests
     }
 
     [Fact]
+    public void NativeImageCapableCheckpointAdmitsOnlyOneCurrentStillOnCpu()
+    {
+        LLMMediaAttachment still = new() { Data = "still.png", MediaType = "image/png" };
+        LLMMessage turn = new() { Role = LLMRoles.User, Media = [still] };
+        ExtendedLLMInput input = new() { Messages = [turn] };
+        bool supportsImages = true;
+        int probes = 0;
+        bool Probe()
+        {
+            probes++;
+            return supportsImages;
+        }
+
+        Assert.NotNull(StreamingText.Rejection(input, "cpu"));
+        Assert.NotNull(StreamingText.Rejection(input, "cuda:0", Probe));
+        input.ForceToolId = "some-tool";
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        input.ForceToolId = null;
+        turn.Media.Add(still);
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        turn.Media = [new LLMMediaAttachment { Data = "clip.mp4", MediaType = "video/mp4" }];
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(0, probes);
+
+        turn.Media = [still];
+        Assert.Null(StreamingText.Rejection(input, "cpu", Probe));
+        supportsImages = false;
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(2, probes);
+
+        input.Messages.Add(new LLMMessage { Role = LLMRoles.User, Content = "A later text turn" });
+        Assert.Null(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(2, probes);
+    }
+
+    [Fact]
     public void StreamedTextRejectsUnsupportedInputsBeforeEvictionOrMediaDecode()
     {
         ExtendedLLMInput input = new();

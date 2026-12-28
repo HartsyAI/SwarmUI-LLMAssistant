@@ -672,9 +672,15 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         {
             throw new SwarmReadableErrorException($"LLM model '{input.Model}' was not found. Check the configured LLM folders and the CPU streaming budget for large text checkpoints.");
         }
-        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } && StreamingText.Rejection(input, deviceKey ?? primary) is string reason)
+        if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } checkpoint)
         {
-            throw new SwarmReadableErrorException(reason);
+            Func<bool> supportsSingleImage = checkpoint.Family == LocalModelDiscovery.Mistral5Family
+                ? () => TextService.InputCapabilities(path).Images
+                : null;
+            if (StreamingText.Rejection(input, deviceKey ?? primary, supportsSingleImage) is string reason)
+            {
+                throw new SwarmReadableErrorException(reason);
+            }
         }
         ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
@@ -1392,7 +1398,8 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
                     info.SupportsTools = facts.TemplateTakesTools;
                 }
                 ct.ThrowIfCancellationRequested();
-                AddPlacementAndCapabilities(info, path, placed, checkpoint is { Family: not MossVlConfig.ModelType });
+                AddPlacementAndCapabilities(info, path, placed,
+                    checkpoint is { Family: not (MossVlConfig.ModelType or LocalModelDiscovery.Mistral5Family) });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1411,7 +1418,12 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         {
             return;
         }
-        foreach (KeyValuePair<string, string> entry in CapabilityMetadata(TextService.InputCapabilities(path)))
+        TextInputCapabilities capabilities = TextService.InputCapabilities(path);
+        if (info.Family == LocalModelDiscovery.Mistral5Family)
+        {
+            capabilities = new TextInputCapabilities(capabilities.Images, Video: false, RealtimeSession: false);
+        }
+        foreach (KeyValuePair<string, string> entry in CapabilityMetadata(capabilities))
         {
             info.Metadata[entry.Key] = entry.Value;
         }
