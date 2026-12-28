@@ -25,7 +25,7 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="HistoryOverflowMessages">How many of the oldest messages would not fit the window beside the reply's reserve and the fixed parts of the request.
 /// They are still sent: trimming them is a later step, with a notice (see <see cref="TurnSetupService.FitHistory"/>).</param>
 /// <param name="Budget">What the request's window is spent on, slice by slice (see <see cref="ContextBudget"/>), for the dry run's report and the context inspector. Null only when there is no request.</param>
-public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalModes.Auto, int HistoryOverflowMessages = 0, JObject Budget = null, int MessageLimitOmitted = 0);
+public sealed record PreparedTurn(ExtendedLLMInput Input, List<JObject> EnabledTools, string AssistantId, JObject Thread, bool WouldCompact = false, int ContextWindow = 0, LlmAddendum Addendum = null, string ToolsUnsupportedModel = null, string ApprovalMode = ApprovalPolicy.DefaultMode, int HistoryOverflowMessages = 0, JObject Budget = null, int MessageLimitOmitted = 0);
 
 /// <summary>Builds the request for one reply in a chat: the instructions, the tools, the history and the parameters. One builder for a reply on a chat socket and for a
 /// session working in the background, so the two never differ in what a model is told or offered (skills, code tools, project instructions, summaries).</summary>

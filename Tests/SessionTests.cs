@@ -84,10 +84,10 @@ public class SessionTests
     }
 
     [Fact]
-    public void An_unknown_mode_counts_as_auto_so_it_cannot_loosen_anything()
+    public void An_unknown_mode_counts_as_ask()
     {
         Assert.Equal("ask", ApprovalPolicy.Stricter("ask", "whatever"));
-        Assert.Equal("auto", ApprovalPolicy.Stricter("nonsense", null));
+        Assert.Equal("ask", ApprovalPolicy.Stricter("nonsense", null));
     }
 
     // ---- What a session may use ----

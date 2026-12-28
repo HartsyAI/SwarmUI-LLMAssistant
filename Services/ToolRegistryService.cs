@@ -42,7 +42,9 @@ public static class ToolRegistryService
     {
         if (tool is null) return null;
         JObject copy = (JObject)tool.DeepClone();
-        copy["workspaceScopeRequired"] = GetHandler(copy.Value<string>("handlerId")) is CodeToolBase and not CodeTodoTool;
+        ToolHandler handler = GetHandler(copy.Value<string>("handlerId"));
+        copy["workspaceScopeRequired"] = handler is CodeToolBase and not CodeTodoTool;
+        copy["externalAccess"] = handler is McpToolHandler || handler?.RiskFor(copy) is ToolRisk.Network or ToolRisk.Exec;
         return copy;
     }
 
@@ -136,6 +138,7 @@ public static class ToolRegistryService
             toolData["id"] = id;
         }
         JObject stripped = SettingsService.StripScope(toolData);
+        stripped.Remove("externalAccess");
         lock (SettingsService.SettingsLock)
         {
             if (scope == SettingsService.ScopeShared)
@@ -746,7 +749,7 @@ public static class ToolRegistryService
         {
             ["id"] = ToolConstants.SwarmDocs,
             ["name"] = "SwarmUI Docs",
-            ["description"] = "Look up SwarmUI's official documentation. Sandboxed to the install's docs/ folder. Use action='list' first to discover available docs (returns all .md filenames), then action='read' with the relative path to fetch a specific document. Cite the doc you read so the user knows where the answer comes from. Use this whenever the user asks how to do something in SwarmUI — never guess from memory if a doc exists.",
+            ["description"] = SwarmDocsTool.Description,
             ["parameters"] = new JObject
             {
                 ["type"] = "object",

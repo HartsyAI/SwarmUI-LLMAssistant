@@ -17,7 +17,7 @@ public class ApprovalModelTests
     [InlineData("plan", false, false, "plan")]
     // A missing or unknown mode is the default, then tightened as usual.
     [InlineData(null, true, false, "ask")]
-    [InlineData("bogus", true, true, "auto")]
+    [InlineData("bogus", true, true, "ask")]
     public void TheModeForAModelIsTightenedOnlyWhenItCannotCallTools(string requested, bool toolsOffered, bool? supportsTools, string expected)
     {
         Assert.Equal(expected, ApprovalPolicy.ForModel(requested, toolsOffered, supportsTools));

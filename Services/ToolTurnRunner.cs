@@ -53,8 +53,8 @@ public sealed class ToolTurnContext
     /// <summary>Model rounds allowed for one turn.</summary>
     public int MaxRounds = ToolLoop.DefaultMaxRounds;
 
-    /// <summary>How tool calls are approved this turn: <c>auto</c> (the default, everything runs), <c>ask</c> or <c>plan</c>. See <see cref="ApprovalPolicy"/>.</summary>
-    public string ApprovalMode = ApprovalModes.Auto;
+    /// <summary>How tool calls are approved this turn. See <see cref="ApprovalPolicy"/>.</summary>
+    public string ApprovalMode = ApprovalPolicy.DefaultMode;
 
     /// <summary>Provider lookup for the request (defaults to <see cref="LLMDispatcher.GetProvider"/>).</summary>
     public Func<ExtendedLLMInput, Task<ILLMProvider>> ResolveProvider;

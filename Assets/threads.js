@@ -1051,7 +1051,7 @@ async function llmaSwitchThread(threadId) {
         if (typeof llmaCloseLingeringSocket === 'function') llmaCloseLingeringSocket();
         LLMAState.activeThreadMemoryExtraction = thread.memoryExtraction === false ? false : null;
         if (typeof llmaUpdateMemoryToggleBtn === 'function') llmaUpdateMemoryToggleBtn();
-        if (typeof llmaSetApprovalMode === 'function') llmaSetApprovalMode(thread.approvalMode || 'auto', false);
+        if (typeof llmaSetApprovalMode === 'function') llmaSetApprovalMode(thread.approvalMode || 'ask', false);
         llmaCodeMode.onThreadLoaded(thread);
         llmaCodeMode.restoreDraft();
         llmaSessions.onThreadLoaded(thread);
@@ -1141,7 +1141,7 @@ async function llmaReloadActiveThread(canAdopt = null, allowPendingLeaf = false)
     if (typeof llmaCloseLingeringSocket === 'function') llmaCloseLingeringSocket();
     LLMAState.activeThreadMemoryExtraction = thread.memoryExtraction === false ? false : null;
     if (typeof llmaUpdateMemoryToggleBtn === 'function') llmaUpdateMemoryToggleBtn();
-    if (typeof llmaSetApprovalMode === 'function') llmaSetApprovalMode(thread.approvalMode || 'auto', false);
+    if (typeof llmaSetApprovalMode === 'function') llmaSetApprovalMode(thread.approvalMode || 'ask', false);
     llmaRenderMessageHistory(LLMAState.messages);
     llmaSessions.onThreadLoaded(thread);
     llmaSessions.adoptStatus(thread);

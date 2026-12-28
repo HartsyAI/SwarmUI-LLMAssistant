@@ -15,14 +15,14 @@ public enum ApprovalDecision
 
 /// <summary>The rules for approving tool calls, with no I/O so they can be tested alone.
 /// <list type="bullet">
-/// <item><b>auto</b>: everything runs. This is the default, so existing chats behave as before.</item>
+/// <item><b>auto</b>: everything runs when explicitly selected.</item>
 /// <item><b>ask</b>: calls that only read run; anything that changes something asks first, unless the user allowed that tool for the chat.</item>
 /// <item><b>plan</b>: only reads run; everything else is refused with a message that tells the model to describe the step instead.</item>
 /// </list></summary>
 public static class ApprovalPolicy
 {
     /// <summary>The mode to use for a missing or unknown value.</summary>
-    public const string DefaultMode = ApprovalModes.Auto;
+    public const string DefaultMode = ApprovalModes.Ask;
 
     /// <summary>Whether <paramref name="mode"/> is one of the known modes.</summary>
     public static bool IsValid(string mode) => mode is ApprovalModes.Ask or ApprovalModes.Auto or ApprovalModes.Plan;

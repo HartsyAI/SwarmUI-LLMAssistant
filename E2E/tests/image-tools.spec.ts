@@ -1,4 +1,4 @@
-import { test as base, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, toolResults } from './fixtures';
+import { test as base, expect, setMode, send, lastAssistant, setScenarios, mockRequests, clearRequests, api, turn, toolResults } from './fixtures';
 import type { Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -223,6 +223,7 @@ test('the list tools run without asking in Ask mode, because they only read', as
 
 test('generate_image with no model says so and lists the installed models to choose from', async ({ llm }) => {
     await setScenarios([turn('no model', [{ name: 'generate_image', arguments: { prompt: 'a cat' } }], 'No model.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'draw with no model');
     await expect(lastAssistant(llm)).toContainText('No model.');
     let [result] = await toolResults();

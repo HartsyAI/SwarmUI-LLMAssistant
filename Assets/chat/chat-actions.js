@@ -137,7 +137,7 @@ class LLMAMessageActions {
         // Rendered off screen rather than detached, because only a laid-out element gives line breaks in innerText.
         let holder = createDiv(null, 'llma-copy-render');
         // The same allowlist as the chat itself: this element is on the page for a moment, so a style in it would load what it names.
-        holder.innerHTML = window.DOMPurify.sanitize(window.marked.parse(source), LLMA_SANITIZE_CONFIG);
+        holder.innerHTML = llmaSanitizeMarkdown(source);
         for (let item of holder.querySelectorAll('li')) {
             let list = item.parentElement;
             let marker = list.tagName == 'OL' ? `${Array.from(list.children).indexOf(item) + (list.start || 1)}. ` : '- ';
@@ -364,6 +364,27 @@ class LLMAMessageActions {
             row.appendChild(this.noReplyNote(last.id));
         }
         if (canRetry) {
+            // Summarizing is a separate user action. Never replay a tool turn to recover memory.
+            if (llmaKvCacheShortfall(this.failures().get(last.id)) && llmaContext.canCompact()) {
+                let compact = llmaCreateActionBtn(translate('Compact chat'), async () => {
+                    let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
+                    if (!release) {
+                        return;
+                    }
+                    try {
+                        await llmaContext.compact();
+                    }
+                    finally {
+                        release();
+                        if (row.isConnected) {
+                            this.syncTail();
+                        }
+                    }
+                }, 'basic-button llma-msg-compact');
+                compact.type = 'button';
+                compact.title = translate('Summarize earlier messages without retrying this request');
+                row.appendChild(compact);
+            }
             let retry = llmaCreateActionBtn(translate('Retry'), () => llmaRegenerateMessage(last.id), 'basic-button llma-msg-retry');
             retry.type = 'button';
             retry.title = translate('Ask for a reply to this message');

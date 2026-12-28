@@ -1,4 +1,4 @@
-import { test as base, expect, setScenarios, mockRequests, clearRequests, api, send, lastAssistant, reopen, turn, enableScheduleTools, resetScheduleTools, clearSchedules } from './fixtures';
+import { test as base, expect, setMode, setScenarios, mockRequests, clearRequests, api, send, lastAssistant, reopen, turn, enableScheduleTools, resetScheduleTools, clearSchedules } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Rewrite controls: which switch decides whether a generation's prompt is rewritten (per call, per chat, per assistant, the model's rule, the entry point, the main switch), the composer's popover and preview,
@@ -50,6 +50,7 @@ async function draw(page: Page, label: string, args: Record<string, unknown> = {
         { match: `idea-${label}`, rounds: [{ text: `A rewritten picture ${label}.` }] },
         turn(`draw ${label}`, [{ name: 'generate_image', arguments: { prompt: `idea-${label}`, model: MYSTERY, ...args } }], `Done ${label}.`),
     ]);
+    await setMode(page, 'auto');
     await send(page, `draw ${label}`);
     await expect(lastAssistant(page)).toContainText(`Done ${label}.`);
     return await rewrites();
@@ -435,28 +436,32 @@ test('a switch changed while the chat is being created is kept', async ({ llm })
     await expect(llm.locator('#llma-enhance-label')).toHaveText('Off');
 });
 
-/** Holds the chat creation back, so something can happen while it is on its way. */
-async function slowCreation(page: Page) {
-    await page.route('**/API/LLMAssistantCreateThread', async route => {
-        await new Promise(resolve => setTimeout(resolve, 2500));
-        await route.continue();
-    });
-}
-
 for (let [name, later] of [['and left alone', null], ['and then chosen otherwise', 'on']] as const) {
     test(`a new chat started while one is being created, ${name}, does not change the switch of the one being created`, async ({ llm }) => {
-        await slowCreation(llm);
+        let release: () => void;
+        let held = new Promise<void>(resolve => release = resolve);
+        await llm.route('**/API/LLMAssistantCreateThread', async route => {
+            await held;
+            await route.continue();
+        });
         await chooseForChat(llm, 'off');
         let asked = llm.waitForRequest('**/API/LLMAssistantCreateThread');
-        await send(llm, 'hello before a new chat');
+        // Sending blocks navigation while preparing. Use the draft creation path used by the tool picker.
+        let creating = llm.evaluate(() => (0, eval)('llmaCreateThread(LLMAState.activeAssistantId)'));
         await asked;
-        await llm.evaluate(async value => {
-            (0, eval)('llmaStartChatWithAssistant')('default', { persist: false });
-            if (value) {
-                await (0, eval)('llmaRewriteControls').setChat(value);
-            }
-        }, later);
-        await expect(llm.locator('.llma-msg-row.assistant .llma-msg-bubble').last()).toContainText('Mock reply');
+        try {
+            await llm.evaluate(async value => {
+                (0, eval)('llmaStartChatWithAssistant')('default', { persist: false });
+                if (value) {
+                    await (0, eval)('llmaRewriteControls').setChat(value);
+                }
+            }, later);
+        }
+        finally {
+            release!();
+        }
+        expect(await creating).toBeNull();
+        expect(await llm.evaluate(() => (0, eval)('LLMAState.activeThreadAutoEnhance'))).toBe(later ? true : null);
         let threads = (await api(llm, 'LLMAssistantGetThreads')).threads;
         expect(threads).toHaveLength(1);
         expect((await api(llm, 'LLMAssistantGetThread', { threadId: threads[0].id })).thread.autoEnhance).toBe(false);

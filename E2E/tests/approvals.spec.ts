@@ -1,7 +1,7 @@
 import { test, expect, send, lastAssistant, setScenarios, mockRequests, api } from './fixtures';
 import type { Page } from '@playwright/test';
 
-// Per-call tool approval: Ask asks before anything that changes something, Plan refuses changes, Auto (the default) runs everything.
+// Per-call tool approval: Ask is the default, Plan refuses changes, Auto runs everything.
 
 let counter = 0;
 
@@ -36,13 +36,14 @@ async function toolMessageSeenByModel(): Promise<string> {
 
 const approvalRow = (page: Page) => page.locator('.llma-tool-approval');
 
-test('the composer offers Ask, Auto and Plan, and starts on Auto', async ({ llm }) => {
+test('the composer offers Ask, Auto and Plan, and starts on Ask', async ({ llm }) => {
     await expect(llm.locator('#llma-approval-group.btn-group')).toBeVisible();
-    await expect(llm.locator('#llma-approval-auto')).toBeChecked();
+    await expect(llm.locator('#llma-approval-ask')).toBeChecked();
     await expect(llm.locator('#llma-approval-group label')).toHaveText(['Ask', 'Auto', 'Plan']);
 });
 
 test('Auto: a tool that changes something runs without asking', async ({ llm }) => {
+    await setMode(llm, 'auto');
     await setScenarios([writeScenario('write auto', 'Written.', uniqueFile())]);
     await send(llm, 'write auto');
     await expect(lastAssistant(llm)).toContainText('Written.');
@@ -142,17 +143,17 @@ test('Stop while a call waits for approval ends the turn cleanly, and the chat w
 
 test('the chosen mode is saved on the chat and shown again after a reload', async ({ llm }) => {
     await setScenarios([{ match: 'hello', rounds: [{ text: 'Hi.' }] }]);
-    await setMode(llm, 'ask');
+    await setMode(llm, 'auto');
     await send(llm, 'hello');
     await expect(lastAssistant(llm)).toContainText('Hi.');
     let listed = await api(llm, 'LLMAssistantGetThreads');
     let thread = await api(llm, 'LLMAssistantGetThread', { threadId: listed.threads[0].id });
-    expect(JSON.parse(typeof thread.thread === 'string' ? thread.thread : JSON.stringify(thread.thread)).approvalMode).toBe('ask');
+    expect(JSON.parse(typeof thread.thread === 'string' ? thread.thread : JSON.stringify(thread.thread)).approvalMode).toBe('auto');
 
     await llm.reload();
     await llm.evaluate(() => (document.getElementById('maintab_llmassistant') as HTMLElement).click());
     await llm.locator('.llma-thread-item').first().click();
-    await expect(llm.locator('#llma-approval-ask')).toBeChecked();
+    await expect(llm.locator('#llma-approval-auto')).toBeChecked();
 
     await setMode(llm, 'plan');
     await expect.poll(async () => {

@@ -39,6 +39,14 @@ class LLMAContext {
         return (LLMAState.messages || []).findIndex(m => m.id == this.activeCompaction.upToMessageId);
     }
 
+    /** Match the chat and model overrides used by CompactionPlanner before offering to summarize. */
+    canCompact() {
+        let chat = LLMAState.activeThreadContextProfile?.keepRecentMessages;
+        let model = LLMAState.settings?.modelContext?.[LLMAState.currentModel]?.keepRecentMessages;
+        let keep = [chat, model].find(n => Number.isInteger(n) && n >= 1 && n <= 64) ?? 4;
+        return LLMAState.messages.length - this.anchorIndex() - 1 > keep;
+    }
+
     /** How many tokens the conversation holds, and whether the model reported that count (true) or it is estimated (false).
      *  The newest reply after the summary that carries usage is the best figure; the messages after it are estimated. */
     currentTokens() {
@@ -187,9 +195,14 @@ class LLMAContext {
             return;
         }
         this.compacting = true;
+        let threadId = LLMAState.activeThreadId;
+        let leafId = LLMAState.activeLeafId;
         llmaShowToast(translate('Writing a summary of the earlier messages…'), 'info');
         try {
-            let result = await llmaRequest('LLMAssistantCompactThread', { threadId: LLMAState.activeThreadId, model: LLMAState.currentModel || '', instructions: instructions });
+            let result = await llmaRequest('LLMAssistantCompactThread', { threadId, model: LLMAState.currentModel || '', instructions });
+            if (threadId != LLMAState.activeThreadId || leafId != LLMAState.activeLeafId) {
+                return;
+            }
             if (!result?.success) {
                 llmaShowToast(result?.error || translate('Compacting failed.'), 'error');
             }

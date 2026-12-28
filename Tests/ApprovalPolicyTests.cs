@@ -32,12 +32,13 @@ public class ApprovalPolicyTests
     }
 
     [Theory]
-    [InlineData(null, "auto")]
-    [InlineData("", "auto")]
-    [InlineData("nonsense", "auto")]
+    [InlineData(null, "ask")]
+    [InlineData("", "ask")]
+    [InlineData("nonsense", "ask")]
+    [InlineData("AUTO", "auto")]
     [InlineData("ASK", "ask")]
     [InlineData(" plan ", "plan")]
-    public void AMissingOrUnknownModeIsAuto_SoExistingChatsBehaveAsBefore(string mode, string expected)
+    public void AMissingOrUnknownModeDefaultsToAsk(string mode, string expected)
     {
         Assert.Equal(expected, ApprovalPolicy.Normalize(mode));
     }
@@ -45,9 +46,10 @@ public class ApprovalPolicyTests
     [Theory]
     [InlineData(null)]
     [InlineData("nonsense")]
-    public void AnUnknownModeNeverAsksOrRefuses(string mode)
+    public void AnUnknownModeRequiresApprovalForExternalActions(string mode)
     {
-        Assert.Equal(ApprovalDecision.Allow, ApprovalPolicy.Decide(mode, ToolRisk.Exec, false));
+        Assert.Equal(ApprovalDecision.Ask, ApprovalPolicy.Decide(mode, ToolRisk.Exec, false));
+        Assert.Equal(ApprovalDecision.Ask, ApprovalPolicy.Decide(mode, new WebSearchTool().Risk, false));
     }
 
     [Fact]
@@ -61,7 +63,7 @@ public class ApprovalPolicyTests
     {
         Assert.Equal(ToolRisk.Read, new CaptionImageTool().Risk);
         Assert.Equal(ToolRisk.Read, new FuseImageDescriptionsTool().Risk);
-        Assert.Equal(ToolRisk.Read, new WebSearchTool().Risk);
+        Assert.Equal(ToolRisk.Network, new WebSearchTool().Risk);
         Assert.Equal(ToolRisk.Read, new FileReadTool().Risk);
         Assert.Equal(ToolRisk.Read, new MemoryReadTool().Risk);
         Assert.Equal(ToolRisk.Read, new SwarmDocsTool().Risk);

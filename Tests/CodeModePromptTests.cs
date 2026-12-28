@@ -196,8 +196,8 @@ public sealed class CodeModePromptTests : IDisposable
         Assert.DoesNotContain("call the appropriate tool", CodeModePromptService.BuildTurnNote("auto", false));
         Assert.Contains("run without asking", CodeModePromptService.BuildTurnNote("auto", false));
         Assert.Contains("only reading is allowed", CodeModePromptService.BuildTurnNote("plan", false));
-        // Unknown or missing is the default mode (auto).
-        Assert.Equal(CodeModePromptService.BuildTurnNote("auto", false), CodeModePromptService.BuildTurnNote(null, false));
+        // Unknown or missing is the default mode (ask).
+        Assert.Equal(CodeModePromptService.BuildTurnNote("ask", false), CodeModePromptService.BuildTurnNote(null, false));
         // Nobody to approve: Ask refuses rather than waits.
         Assert.Contains("are refused", CodeModePromptService.BuildTurnNote("ask", false, unattended: true));
         Assert.Equal(CodeModePromptService.BuildTurnNote("plan", false), CodeModePromptService.BuildTurnNote("plan", false, unattended: true));

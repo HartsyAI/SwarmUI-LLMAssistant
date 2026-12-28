@@ -181,6 +181,10 @@ public static class SettingsService
         JObject settings = string.IsNullOrEmpty(raw) ? new JObject() : JObject.Parse(raw);
         JObject result = DefaultSettings; // already a fresh clone per call
         result.Merge(settings, MergeSettings);
+        if (result["tools"]?[ToolConstants.SwarmDocs] is JObject docs && docs.Value<string>("description") == Tools.BuiltIn.SwarmDocsTool.LegacyDescription)
+        {
+            docs["description"] = Tools.BuiltIn.SwarmDocsTool.Description;
+        }
         return result;
     }
 

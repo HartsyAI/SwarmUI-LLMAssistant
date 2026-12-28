@@ -1,0 +1,122 @@
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode, api } from './fixtures';
+
+test('the open composer reflects an edited assistant without switching chats', async ({ llm }) => {
+    let badge = llm.locator('#llma-tool-access');
+    await expect(badge).toHaveAttribute('title', /Web Search/);
+    await llm.route('**/API/LLMAssistantGetAssistants', async route => {
+        let response = await route.fetch();
+        let body = await response.json();
+        for (let assistant of body.assistants) {
+            assistant._effectiveToolIds = ['swarm_docs'];
+        }
+        await route.fulfill({ response, json: body });
+    }, { times: 1 });
+    await llm.evaluate(() => (window as any).llmaLoadAssistants());
+    await expect(badge).toHaveText('No external tools listed');
+    await expect(badge).not.toHaveAttribute('title', /Web Search/);
+    await llm.evaluate(() => (window as any).llmaLoadAssistants());
+    await expect(badge).toHaveAttribute('title', /Web Search/);
+});
+
+test('new chats start in Ask and identify external tools even before a call', async ({ llm }) => {
+    let badge = llm.locator('#llma-tool-access');
+    await expect(badge).toContainText('External tools');
+    await expect(badge).toHaveAttribute('title', /Web Search/);
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(badge).toHaveText('Tools off');
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(badge).toContainText('External tools');
+    await setMode(llm, 'auto');
+    await llm.evaluate(() => (window as any).llmaStartChatWithAssistant('default'));
+    await expect(llm.locator('#llma-approval-ask')).toBeChecked();
+    await setScenarios([{ match: 'search test', rounds: [
+        { toolCalls: [{ name: 'web_search', arguments: { query: '' } }] }, { text: 'Skipped.' }
+    ] }]);
+    await send(llm, 'search test');
+    let row = llm.locator('.llma-tool-approval');
+    await expect(row).toContainText('Web Search');
+    await row.locator('button[data-decision="deny"]').click();
+    await expect(lastAssistant(llm)).toContainText('Skipped.');
+});
+
+test('model images stay inert in streaming Markdown, HTML and reasoning', async ({ llm }) => {
+    let attempts: string[] = [];
+    await llm.route('https://example.invalid/**', route => {
+        attempts.push(route.request().url());
+        return route.abort();
+    });
+    let reply = '<think>![thought](https://example.invalid/one)</think>![sample](https://example.invalid/two)\n\n<img src="https://example.invalid/three">\n\nDone.';
+    await setScenarios([{ match: 'show sample', rounds: [{ text: reply, chunkDelayMs: 5 }] }]);
+    await send(llm, 'show sample');
+    await expect(lastAssistant(llm)).toContainText('Done.');
+    let link = lastAssistant(llm).locator('a[href="https://example.invalid/two"]');
+    await expect(link).toContainText('example.invalid');
+    await expect(link).toHaveAttribute('rel', /noreferrer/);
+    await expect(lastAssistant(llm).locator('img[src*="example.invalid"]')).toHaveCount(0);
+    expect(attempts).toEqual([]);
+    let html = await llm.evaluate(() => (window as any).llmaRenderMarkdown('![local](View/local/raw/a.png)'));
+    expect(html).toContain('src="View/local/raw/a.png"');
+});
+
+test('the first request offers docs as a short definition without any tool result', async ({ llm }) => {
+    await setScenarios([{ match: 'quiet lake', rounds: [{ text: 'Still water.' }] }]);
+    await send(llm, 'quiet lake');
+    await expect(lastAssistant(llm)).toContainText('Still water.');
+    let body = (await mockRequests()).find(r => r.messages?.some((m: any) => m.content === 'quiet lake'));
+    let docs = body.tools.find((t: any) => t.function.name === 'swarm_docs');
+    expect(docs.function.description).toContain('For SwarmUI help');
+    expect(body.messages.some((m: any) => m.role === 'tool')).toBe(false);
+    await llm.locator('#llma-instructions-btn').click();
+    await llm.locator('.llma-inspect-tools summary').click();
+    await expect(llm.locator('.llma-inspect-tools dt').filter({ hasText: 'swarm_docs' })).toHaveCount(1);
+    await expect(llm.locator('.llma-inspect-tools dl')).toContainText(docs.function.description);
+});
+
+test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {
+    let message = 'A context of 11,264 tokens needs 0.7 GiB of KV cache (F16) and the device has 0.2 GiB free.';
+    await setScenarios([
+        { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'Earlier edits.' }] },
+        { match: 'earlier edit', rounds: [{ text: 'Previous image.' }] },
+        { match: 'edit again', rounds: [{ error: { status: 500, message } }] }
+    ]);
+    // Only three messages after the failure. The chat is compactable with this profile, not the default four.
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    try {
+        expect((await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { keepRecentMessages: 1 } })).success).toBe(true);
+        await llm.evaluate(() => (window as any).llmaLoadSettings());
+        await llm.locator('#llma-tools-toggle-btn').click();
+        await send(llm, 'earlier edit');
+        await expect(lastAssistant(llm)).toContainText('Previous image.');
+        await expect(llm.locator('#llma-stop-btn')).toBeHidden();
+        await send(llm, 'edit again');
+        let error = llm.locator('.llma-msg-error');
+        await expect(error).toContainText('/compact');
+        await expect(error).toContainText(message);
+        await llm.locator('.llma-msg-compact').click();
+        await expect(llm.locator('.llma-compaction-text')).toContainText('Earlier edits.');
+        await expect(llm.locator('.llma-msg-compact')).toHaveCount(0);
+        await expect(llm.locator('.llma-msg-retry')).toBeVisible();
+        expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'edit again')).toHaveLength(1);
+    }
+    finally {
+        await api(llm, 'LLMAssistantResetContextProfile', profile);
+    }
+});
+
+test('non-streaming voice returns enabled device actions while interactive chat stays in Ask', async ({ llm }) => {
+    let tools = (await api(llm, 'LLMAssistantGetTools')).tools;
+    let volume = tools.find((tool: any) => tool.id === 'set_volume');
+    expect(volume).toBeDefined();
+    try {
+        let saved = await api(llm, 'LLMAssistantSaveTool', { tool: { ...volume, enabled: true }, scope: 'shared' });
+        expect(saved.success).toBe(true);
+        let action = { name: 'set_volume', arguments: { level: 42 } };
+        await setScenarios([{ match: 'voice check', rounds: [{ toolCalls: [action] }, { text: 'Done.' }] }]);
+        let response = await api(llm, 'LLMAssistantVoiceTurn', { message: 'voice check', model: 'mock-model', assistantId: 'default' });
+        expect(response.toolCalls).toEqual([action]);
+        await expect(llm.locator('#llma-approval-ask')).toBeChecked();
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveTool', { tool: volume, scope: 'shared' });
+    }
+});

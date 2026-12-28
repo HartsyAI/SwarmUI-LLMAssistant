@@ -68,6 +68,7 @@ test('opted-in Auto starts directly but requests confirmation after earlier tool
     expect((await api(llm, 'LLMAssistantSaveSchedule', { autoActivate: true })).success).toBe(true);
     const linked = { ...check, arguments: { ...check.arguments, task: { mode: 'linked' } } };
     await setScenarios([turn(request, [linked], 'Started.'), turn('More updates', [check], 'No changes.')]);
+    await setMode(llm, 'auto');
     await send(llm, request + ' Reply in this chat.');
     await expect(lastAssistant(llm)).toContainText('Started.');
     expect((await toolResults())[0]).toMatchObject({ mode: 'linked', delivery: expect.stringContaining('final reply to this chat') });
