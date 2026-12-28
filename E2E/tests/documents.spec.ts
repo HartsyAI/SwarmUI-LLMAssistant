@@ -336,7 +336,9 @@ test('a file attached in one chat stays with that chat until it is sent there', 
     await expect(lastAssistant(llm)).toContainText('ok');
     let first = await threadId(llm);
     await attach(llm, [txt('mine.txt', 'ONLY-FOR-THE-FIRST')]);
-    await llm.evaluate(() => (0, eval)('llmaCreateThread(LLMAState.activeAssistantId)'));
+    let other = (await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Other chat', mode: 'chat' })).thread.id;
+    await llm.evaluate((id) => (0, eval)('llmaSwitchThread')(id), other);
+    expect(await threadId(llm)).toBe(other);
     await expect(llm.locator('#llma-document-chips')).toBeHidden();
     await send(llm, 'OTHER-CHAT');
     await expect(lastAssistant(llm)).toContainText('ok');
