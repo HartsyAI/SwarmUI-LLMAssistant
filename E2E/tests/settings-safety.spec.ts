@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect, api, reopen } from './fixtures';
+import { test, expect, api, reopen, send, setScenarios, mockRequests } from './fixtures';
 
 const savePath = '**/API/LLMAssistantSaveSettings';
 
@@ -126,4 +126,27 @@ test('the model picker saves only currentModel without copying inherited prefere
     await expect(picker).toBeEnabled();
     expect(patches).toEqual([{ currentModel: 'mock-model-b' }]);
     expect((await api(llm, 'LLMAssistantGetSettings')).settings.currentModel).toBe('mock-model-b');
+});
+
+test('a send during a slow model save follows the visible selection and a refusal restores the picker', async ({ llm }) => {
+    let release!: () => void;
+    let pending = new Promise<void>(resolve => release = resolve);
+    await setScenarios([{ match: 'pending choice', rounds: [{ text: 'Received.' }] }]);
+    await llm.route(savePath, async route => {
+        await pending;
+        await route.fulfill({ json: { success: false, error: 'Model preference refused' } });
+    }, { times: 1 });
+    let picker = llm.locator('#llma-model-select');
+    try {
+        await picker.selectOption('mock-model-b');
+        await expect(picker).toBeDisabled();
+        await send(llm, 'pending choice');
+        await expect(llm.locator('#llma-messages')).toContainText('Received.');
+        let turn = (await mockRequests()).find(r => r.messages?.some((m: any) => m.role == 'user' && m.content == 'pending choice'));
+        expect(turn.model).toBe('mock-model-b');
+    } finally {
+        release();
+    }
+    await expect(picker).toBeEnabled();
+    await expect(picker).toHaveValue('mock-model');
 });

@@ -520,23 +520,28 @@ function llmaSetupModelSelect() {
     if (!sel) return;
     sel.addEventListener('change', async () => {
         const model = sel.value;
-        if (!model) return;
-        if (sel.disabled) return;
+        if (!model || sel.disabled) return;
+        // A send while the save is in flight must use the model shown in the picker.
+        let previous = LLMAState.currentModel;
+        LLMAState.currentModel = model;
+        llmaModelPages.details(model);
+        llmaUpdateModelStatus();
         sel.disabled = true;
         try {
-            if (!(await llmaSaveSettings({ currentModel: model }))) {
-                sel.value = LLMAState.currentModel || '';
-                if (typeof $ != 'undefined') $(sel).trigger('change.select2');
-                return;
+            let saved = await llmaSaveSettings({ currentModel: model });
+            if (LLMAState.currentModel != model || sel.value != model) return;
+            if (saved) {
+                llmaSetSessionState({ currentModel: model });
+            }
+            else {
+                LLMAState.currentModel = previous;
+                llmaApplyModelSelection();
+                llmaUpdateModelStatus();
             }
         }
         finally {
             sel.disabled = false;
         }
-        LLMAState.currentModel = model;
-        llmaModelPages.details(model);
-        llmaSetSessionState({ currentModel: model });
-        llmaUpdateModelStatus();
     });
     // Refresh the local catalog directly. A global refresh would scan every image model and block on metadata.
     const refreshBtn = document.getElementById('llma-model-refresh');
