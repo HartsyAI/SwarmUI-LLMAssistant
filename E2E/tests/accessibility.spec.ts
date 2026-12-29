@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools, switchOffBuiltInTools, restoreTools } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, reopen, api, turn, enableCodeToolsGlobally, resetCodeTools, switchOffBuiltInTools, restoreTools, reopenInTheme, setSwarmTheme } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Accessibility of the chat UI: axe on the main views in the dark and light themes, keyboard navigation, focus, the live region, reduced motion and touch sizes.
@@ -99,14 +99,11 @@ for (let theme of ['modern_dark', 'modern_light']) {
         test.describe.configure({ timeout: 300_000 });
 
         test.beforeEach(async ({ llm }) => {
-            // The page applies the user's own theme setting over any other, so that is what is changed.
-            expect((await api(llm, 'ChangeUserSettings', { settings: { theme } })).success).toBe(true);
-            await reopen(llm);
-            await expect(llm.locator(`link.theme_sheet_header[href*="${theme}.css"]`)).toBeAttached({ timeout: 30_000 });
+            await reopenInTheme(llm, theme);
         });
 
         test.afterEach(async ({ llm }) => {
-            await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+            await setSwarmTheme(llm, 'modern_dark');
         });
 
         test('the chat has no violations', async ({ llm }) => {

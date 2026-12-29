@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, api, reopen, setMode, useDocumentCaps } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, api, reopen, setMode, useDocumentCaps, reopenInTheme, setSwarmTheme } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -587,10 +587,8 @@ test('only real memory failures are called that, and system memory is told from 
 
 for (let theme of ['modern_dark', 'modern_light']) {
     test(`form controls take the theme's colours in ${theme}`, async ({ llm }) => {
-        expect((await api(llm, 'ChangeUserSettings', { settings: { theme } })).success).toBe(true);
         try {
-            await reopen(llm);
-            await expect(llm.locator(`link.theme_sheet_header[href*="${theme}.css"]`)).toBeAttached({ timeout: 30_000 });
+            await reopenInTheme(llm, theme);
             let wrong = () => llm.evaluate(() => {
                 let probe = document.createElement('div');
                 probe.style.cssText = 'background-color: var(--background-soft); color: var(--text)';
@@ -618,7 +616,7 @@ for (let theme of ['modern_dark', 'modern_light']) {
             await expect.poll(wrong).toEqual([]);
         }
         finally {
-            await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+            await setSwarmTheme(llm, 'modern_dark');
         }
     });
 }

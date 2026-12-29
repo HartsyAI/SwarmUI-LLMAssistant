@@ -521,6 +521,13 @@ test('a delete stops nothing for a reply that failed, nor when the answer is no'
 /** How many replies the page still takes to be possibly being written. */
 const lostCount = (page: Page): Promise<number> => page.evaluate(() => (0, eval)('llmaActions').lost.size);
 
+/** Disconnecting the page does not release the server's execution lease. Wait for each lane to finish
+ * through the API without refreshing the UI, which must still consider the replies lost. */
+async function waitForDisconnectedReplies(page: Page, lanes: number) {
+    await expect.poll(async () => (await stored(page)).filter(m => m.role === 'assistant').length, { timeout: 30_000 }).toBe(lanes);
+    expect(await lostCount(page)).toBe(lanes);
+}
+
 test('a lost reply is forgotten once a read shows it stored', async ({ llm }) => {
     test.slow();
     await clearRequests();
@@ -552,7 +559,7 @@ test('a lost reply is forgotten once a read shows it stored', async ({ llm }) =>
 test('a lost reply is kept until the server takes up a new turn', async ({ llm }) => {
     test.slow();
     await clearRequests();
-    await setScenarios([{ match: 'slow one', rounds: [{ delayMs: 20_000, text: 'never mind' }] }, { match: 'next one', rounds: [{ text: 'next reply' }] }]);
+    await setScenarios([{ match: 'slow one', rounds: [{ delayMs: 3000, text: 'never mind' }] }, { match: 'next one', rounds: [{ text: 'next reply' }] }]);
     await send(llm, 'slow one');
     await expect.poll(() => mockRequests().then(requests => requests.length)).toBeGreaterThan(0);
     await loseConnection(llm);
@@ -562,6 +569,7 @@ test('a lost reply is kept until the server takes up a new turn', async ({ llm }
         (0, eval)('llmaSetStreaming')(false);
     });
     expect(await lostCount(llm)).toBe(1);
+    await waitForDisconnectedReplies(llm, 1);
     await exchange(llm, 'next one', 'next reply');
     expect(await lostCount(llm)).toBe(0);
 });
@@ -737,7 +745,7 @@ for (let compare of [false, true]) {
     test(`an error as the first thing a turn says ends the wait for a lost reply, a refusal does not${compare ? ', with two models' : ''}`, async ({ llm }) => {
         test.slow();
         await clearRequests();
-        await setScenarios([{ match: 'slow one', rounds: [{ delayMs: 30_000, text: 'never mind' }] }, { match: 'broken one', rounds: [{ error: { status: 500, message: 'mock upstream failure' } }] }]);
+        await setScenarios([{ match: 'slow one', rounds: [{ delayMs: 5000, text: 'never mind' }] }, { match: 'broken one', rounds: [{ error: { status: 500, message: 'mock upstream failure' } }] }]);
         if (compare) {
             await llm.locator('#llma-compare-toggle').click();
             await llm.locator('#llma-model-select-b').selectOption('mock-model-b');
@@ -765,6 +773,7 @@ for (let compare of [false, true]) {
             await llm.locator('#llma-document-chips .llma-doc-chip-remove').first().click();
             await expect(llm.locator('#llma-document-chips .llma-doc-chip')).toHaveCount(left);
         }
+        await waitForDisconnectedReplies(llm, lost);
         await send(llm, 'broken one');
         await expect(llm.locator('.llma-msg-error').last()).toBeVisible({ timeout: 20_000 });
         await expect(llm.locator('#llma-send-btn')).toBeVisible();

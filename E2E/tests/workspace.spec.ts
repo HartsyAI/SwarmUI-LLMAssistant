@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, api, reopen } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, api, reopen, reopenInTheme, setSwarmTheme } from './fixtures';
 
 test('overlapping workspace changes leave the picker and server on the last choice', async ({ llm }) => {
     let made = await api(llm, 'LLMAssistantCreateWorkspace', { name: 'switch-' + Date.now() });
@@ -117,9 +117,7 @@ test('code panel width is independent from chat and the drawer fits on mobile', 
 
 test('model settings use Swarm light theme controls', async ({ llm }) => {
     try {
-        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_light' } });
-        await reopen(llm);
-        await expect(llm.locator('link.theme_sheet_header[href*="modern_light.css"]')).toBeAttached();
+        await reopenInTheme(llm, 'modern_light');
         await llm.locator('#llma-settings-btn').click();
         await llm.locator('#llma-settings-jump').selectOption('models');
         await expect(llm.locator('#llma-profile-keepRecentMessages')).toBeVisible();
@@ -127,6 +125,6 @@ test('model settings use Swarm light theme controls', async ({ llm }) => {
         await expect(llm.locator('#llma-settings-overlay .llma-modal').first()).toHaveCSS('opacity', '1');
     }
     finally {
-        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+        await setSwarmTheme(llm, 'modern_dark');
     }
 });
