@@ -232,3 +232,70 @@ test('rapid style toggles serialize updates to the disabled list', async ({ llm 
         }
     }
 });
+
+test('a delayed switch save cannot overtake a newer prompt preference', async ({ llm }) => {
+    await openSettings(llm);
+    await llm.locator('.llma-modal-tab[data-tab="prompt-styles"]').click();
+    for (let [selector, section, key] of [['.llma-rewrite-auto', 'promptRewrite', 'auto'], ['.llma-addenda-master', 'promptStyles', 'llmAddenda']]) {
+        let toggle = llm.locator(selector);
+        let initial = await toggle.isChecked();
+        let release!: () => void;
+        let hold = new Promise<void>(resolve => release = resolve);
+        await llm.route(savePath, async route => {
+            await hold;
+            await route.continue();
+        }, { times: 1 });
+        let first = llm.waitForRequest(savePath);
+        let completed: boolean[] = [];
+        let response = llm.waitForResponse(reply => {
+            if (!reply.url().endsWith('/API/LLMAssistantSaveSettings')) return false;
+            completed.push(JSON.parse(reply.request().postDataJSON().settings)[section][key]);
+            return completed.length == 2;
+        });
+        try {
+            await toggle.click();
+            await first;
+            await toggle.click();
+        }
+        finally {
+            release();
+        }
+        await response;
+        expect(completed).toEqual([!initial, initial]);
+        await expect(toggle).toBeChecked({ checked: initial });
+        expect((await api(llm, 'LLMAssistantGetSettings')).settings[section][key]).toBe(initial);
+    }
+});
+
+test('a personal reset runs after queued prompt preferences', async ({ llm }) => {
+    await openSettings(llm);
+    await llm.locator('.llma-modal-tab[data-tab="prompt-styles"]').click();
+    let toggle = llm.locator('.llma-rewrite-auto');
+    let release!: () => void;
+    let blocked = new Promise<void>(resolve => release = resolve);
+    let calls: string[] = [];
+    await llm.route(savePath, async route => {
+        await blocked;
+        calls.push('save');
+        await route.fulfill({ json: { success: true } });
+    });
+    await llm.route('**/API/LLMAssistantResetSettings', async route => {
+        calls.push('reset');
+        await route.fulfill({ json: { success: true } });
+    });
+    try {
+        let started = llm.waitForRequest(savePath);
+        await toggle.click();
+        await started;
+        await toggle.click();
+        await llm.locator('.llma-modal-tab[data-tab="general"]').click();
+        let reset = llm.locator('.llma-reset-area > summary');
+        if (await reset.isVisible()) await reset.click();
+        llm.once('dialog', dialog => dialog.accept());
+        await llm.locator('#llma-settings-reset').click();
+    }
+    finally {
+        release();
+    }
+    await expect.poll(() => calls).toEqual(['save', 'save', 'reset']);
+});

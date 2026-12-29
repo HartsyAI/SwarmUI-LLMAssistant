@@ -214,7 +214,7 @@ async function llmaLoadSettings() {
 }
 
 /** Persist just the user's changes. Never promote a merged server default into a personal override. */
-async function llmaSaveSettings(patch, failure = 'Failed to save settings') {
+async function llmaSaveSettings(patch, failure = 'Failed to save settings', alreadyApplied = false) {
     if (!Object.keys(patch).length) return true;
     let saved = await llmaUserAction(async () => {
         let reply = await llmaRequest('LLMAssistantSaveSettings', { settings: JSON.stringify(patch) });
@@ -222,6 +222,8 @@ async function llmaSaveSettings(patch, failure = 'Failed to save settings') {
         return reply;
     }, translate(failure));
     if (!saved) return false;
+    // The overlay applies gestures immediately. An older acknowledgement must not roll one back.
+    if (alreadyApplied) return true;
     LLMAState.settings = llmaMergeSettings(LLMAState.settings || {}, patch);
     return true;
 }
@@ -1491,7 +1493,9 @@ function llmaSetupSettingsModal() {
         overlay.inert = true;
         try {
             let draft = llmaReadSettingsFromModal();
-            if (!(await llmaSaveSettings(llmaSettingsChanges(llmaSettingsBaseline, draft)))) return;
+            let patch = llmaSettingsChanges(llmaSettingsBaseline, draft);
+            if (patch.companion?.corner) await llmaFlushCompanionChanges();
+            if (!(await llmaSaveSettings(patch))) return;
             // A retry after a partial save must not resend already committed values.
             llmaSettingsBaseline = draft;
             llmaSettingsDirty = llmaImageTools.dirty;
@@ -1518,6 +1522,9 @@ function llmaSetupSettingsModal() {
         if (!confirm(message)) return;
         overlay.inert = true;
         try {
+            if (!shared) {
+                await Promise.all([llmaFlushCompanionChanges(), llmaPromptStyles.pendingStyleChange]);
+            }
             let reply = await llmaUserAction(() => llmaRequest('LLMAssistantResetSettings', { scope: shared ? 'shared' : 'personal' }), translate('Reset failed'));
             if (!reply?.success) return;
             await Promise.all([llmaLoadSettings(), llmaLoadAssistants()]);
@@ -1702,7 +1709,12 @@ function llmaCloseSettings() {
     llmaContextProfiles.dirty = false;
     llmaUsageSettings.discard();
     // The main switch, the entry point switches, a model rule or an assistant may have changed.
-    llmaRewriteControls.refresh();
+    if (llmaPromptStyles.pendingStyleChange) {
+        llmaPromptStyles.pendingStyleChange.then(() => llmaRewriteControls.refresh());
+    }
+    else {
+        llmaRewriteControls.refresh();
+    }
     return true;
 }
 
