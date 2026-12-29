@@ -20,6 +20,7 @@ async function exchangeWith(page: Page, text: string, replyContains: string) {
 async function openUsageTab(page: Page) {
     await page.locator('#llma-settings-btn').click();
     await page.locator('.llma-modal-tab[data-tab="usage"]').click();
+    await page.locator('#llma-usage-costs > summary').click();
     await expect(page.locator('#llma-usage-save')).toBeVisible();
 }
 
@@ -93,12 +94,42 @@ test('"Edit prices" on a reply opens the table with a row for its model', async 
     await expect(chip(llm)).toHaveText('Input + output: 1,200 tok · 0.0040 USD');
 });
 
+test('a delayed price save preserves newer edits until they are saved', async ({ llm }) => {
+    await openUsageTab(llm);
+    let path = '**/API/LLMAssistantSaveUsageSettings';
+    let release!: () => void;
+    let pending = new Promise<void>(resolve => release = resolve);
+    await llm.route(path, async route => {
+        await pending;
+        await route.continue();
+    }, { times: 1 });
+    let daily = llm.locator('#llma-usage-budget-daily');
+    let request = llm.waitForRequest(path);
+    try {
+        await daily.fill('12');
+        await llm.locator('#llma-usage-save').click();
+        await request;
+        await daily.fill('24');
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('#llma-usage-status')).toContainText('New edits are still unsaved');
+    await expect(daily).toHaveValue('24');
+    expect((await api(llm, 'LLMAssistantGetUsageSettings')).usage.budget.daily).toBe(12);
+    await llm.locator('#llma-settings-save').click();
+    await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
+    expect((await api(llm, 'LLMAssistantGetUsageSettings')).usage.budget.daily).toBe(24);
+});
+
 test('a half-filled price is refused and the dialog stays open', async ({ llm }) => {
     await openUsageTab(llm);
     await llm.locator('#llma-usage-add').click();
     await llm.locator('#llma-usage-rows [data-field="model"]').fill('mock-model');
     await llm.locator('#llma-usage-rows [data-field="input"]').fill('2');
+    await llm.locator('#llma-usage-costs > summary').click();
     await llm.locator('#llma-settings-save').click();
+    await expect(llm.locator('#llma-usage-status')).toBeVisible();
     await expect(llm.locator('#llma-usage-status')).toContainText('needs input and output');
     await expect(llm.locator('#llma-settings-overlay')).toBeVisible();
     expect((await api(llm, 'LLMAssistantGetUsageSettings')).usage.prices).toEqual({});
@@ -121,6 +152,9 @@ test('closing with unsaved prices asks first, and discarded edits are gone for g
     await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
     // The dialog reopens on the same tab, drawn from what is saved.
     await llm.locator('#llma-settings-btn').click();
+    await expect(llm.locator('#llma-usage-totals')).toContainText('Today');
+    await expect(llm.locator('#llma-usage-save')).toBeHidden();
+    await llm.locator('#llma-usage-costs > summary').click();
     await expect(llm.locator('#llma-usage-save')).toBeVisible();
     await expect(row).toHaveCount(0);
     await llm.locator('#llma-usage-currency').fill('GBP');

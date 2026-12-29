@@ -90,6 +90,7 @@ test('the check sees schedules and sessions, and says when a tool points at noth
 
 test('the Setup check in the General tab shows the report, and the deep one says so', async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-settings-help summary').click();
     await expect(llm.locator('#llma-readiness h6')).toHaveText('Setup check');
     await llm.locator('#llma-readiness-run').click();
     await expect(llm.locator('#llma-readiness-overall')).toBeVisible();
@@ -258,7 +259,7 @@ test('a chat with a reply being written is not interleaved with, and Stop ends a
 test('bad requests are refused with a reason, and a model that fails leaves what was said in the chat', async ({ llm }) => {
     expect((await run(llm, {})).error).toContain('message is required');
     expect((await run(llm, { message: '   ' })).error).toContain('message is required');
-    expect((await run(llm, { message: 'x', threadId: 'nope' })).error).toContain('not found');
+    expect((await run(llm, { message: 'x', threadId: 'nope' })).error).toBe('This chat is no longer available.');
     expect((await run(llm, { message: 'x', assistantId: 'no-such-assistant' })).error).toContain('There is no assistant');
     // A backend that errors: the turn fails with its reason, and the user's message is kept in the chat that was made.
     await setScenarios([{ match: 'will not work', rounds: [{ error: { status: 500, message: 'the backend fell over' } }] }]);

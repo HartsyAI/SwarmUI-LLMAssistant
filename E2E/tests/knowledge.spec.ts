@@ -269,6 +269,7 @@ test('the Knowledge tab adds files, lists them, searches, and sets and tries the
     await llm.locator('#llma-settings-btn').click();
     await llm.locator('.llma-modal-tab[data-tab="knowledge"]').click();
     await expect(llm.locator('#llma-knowledge-list')).toContainText('No documents yet');
+    await expect(llm.locator('#llma-knowledge-mode')).toContainText('Keyword search');
 
     await llm.locator('#llma-knowledge-files').setInputFiles([
         { name: 'cats.txt', mimeType: 'text/plain', buffer: Buffer.from(CATS) },
@@ -292,6 +293,8 @@ test('the Knowledge tab adds files, lists them, searches, and sets and tries the
     await expect(llm.locator('#llma-know-results li').first()).toContainText('Maintenance');
 
     // The embedding model: a wrong one says why, a right one says it works.
+    await expect(llm.locator('#llma-know-provider')).toBeHidden();
+    await llm.locator('#llma-knowledge-options > summary').click();
     await llm.locator('#llma-know-provider').selectOption({ index: 1 });
     await llm.locator('#llma-know-model').fill('no-embed-model');
     await llm.locator('#llma-know-save').click();
@@ -299,6 +302,7 @@ test('the Knowledge tab adds files, lists them, searches, and sets and tries the
     await llm.locator('#llma-know-model').fill('mock-embed');
     await llm.locator('#llma-know-save').click();
     await expect(llm.locator('#llma-know-embed-out')).toContainText('vectors have 24 numbers');
+    await expect(llm.locator('#llma-knowledge-mode')).toContainText('sends document text and queries');
     await llm.locator('#llma-know-reindex').click();
     await expect(llm.locator('#llma-know-embed-out')).toContainText('3 embedded, 0 failed');
     await expect(llm.locator('#llma-knowledge-list li').first()).toContainText('Meaning + words');
@@ -312,4 +316,6 @@ test('the Knowledge tab adds files, lists them, searches, and sets and tries the
     llm.once('dialog', d => d.accept());
     await llm.locator('#llma-knowledge-list li', { hasText: 'dogs' }).locator('.llma-knowledge-delete').click();
     await expect(llm.locator('#llma-knowledge-list li')).toHaveCount(2);
+    await llm.locator('#llma-knowledge-attachments').click();
+    await expect(llm.locator('#llma-s-doc-max-mb')).toBeVisible();
 });

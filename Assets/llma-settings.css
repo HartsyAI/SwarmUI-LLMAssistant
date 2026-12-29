@@ -113,7 +113,9 @@
 }
 .llma-settings-footer .basic-button { flex-shrink: 0; order: -1; }
 .llma-scope-note, .llma-settings-footer .small { font-size: .88rem; color: var(--text-soft); }
-.llma-settings-page .llma-core-settings-link { margin: .55rem .5rem 0 0; }
+.llma-core-settings-links { margin-top: 1.5rem; }
+.llma-settings-page .llma-core-settings-link { margin: 0 .5rem .5rem 0; }
+.llma-settings-help > summary { cursor: pointer; font-size: .9rem; font-weight: 500; }
 .llma-reply-more, .llma-context-defaults, .llma-reset-area {
     width: 100%;
     margin: .45rem 0;
@@ -655,3 +657,14 @@ input[type="color"]#llma-asst-color {
 .llma-instr-test-wrap .llma-instructions-text { text-align: left; }
 .llma-instr-section select { max-width: 100%; }
 .llma-asst-editor .llma-editor-field { min-width: 0; }
+
+/* Tool descriptions are long model instructions. Expand them explicitly on touch or keyboard. */
+.llma-tool-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.llma-tool-filters input { flex: 1 1 14rem; min-width: 0; }
+.llma-tool-filters select { width: auto; }
+.llma-modal-panel .llma-tool-list-wrap { grid-template-columns: minmax(0, 1fr); }
+.llma-tool-list-wrap .llma-tool-list-item[hidden] { display: none; }
+.llma-tool-list-wrap .llma-tool-list-item.disabled { opacity: 1; }
+.llma-tool-list-wrap .llma-tool-list-info { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.llma-tool-details summary { color: var(--text-soft); font-size: 0.85rem; cursor: pointer; }
+.llma-tool-details .llma-tool-list-desc { display: block; font-size: 0.9rem; margin-top: 6px; white-space: pre-wrap; }

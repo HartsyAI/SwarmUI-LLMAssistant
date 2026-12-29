@@ -170,6 +170,7 @@ test('an unsaved change can still be saved from any tab', async ({ llm }) => {
     await expect(llm.locator('.llma-settings-footer')).toBeHidden();
     // An unsaved price does the same, until its own button saves it.
     await tab(llm, 'usage').click();
+    await llm.locator('#llma-usage-costs > summary').click();
     await llm.locator('#llma-usage-currency').fill('GBP');
     await tab(llm, 'schedules').click();
     await expect(llm.locator('#llma-settings-save')).toBeVisible();

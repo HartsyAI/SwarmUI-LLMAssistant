@@ -1426,11 +1426,13 @@ function llmaRenderWelcomeAssistants() {
 let LLMA_SETTINGS_SAVE_TABS = ['general', 'attachments', 'images', 'companion'];
 let llmaSettingsBaseline = {};
 let llmaSettingsDirty = false;
+let llmaSaveProgress = '';
 
 /** Capture the rendered values, since some inherited values have no literal saved counterpart. */
 function llmaStartSettingsDraft() {
     llmaWriteSettingsToModal();
     llmaSettingsForms.refresh();
+    llmaSaveProgress = '';
     llmaImageTools.clear();
     llmaCoreBridge.renderSettingsLinks();
     llmaSettingsBaseline = llmaReadSettingsFromModal();
@@ -1449,7 +1451,8 @@ function llmaUpdateSettingsFooter() {
     let status = document.getElementById('llma-preferences-status');
     let label = llmaImageTools.sharedChanged ? 'Includes a server limit for everyone'
         : changed ? 'Unsaved preferences' : 'My preferences';
-    status.textContent = translate(label);
+    status.textContent = llmaSaveProgress || translate(label);
+    save.textContent = translate(llmaHasEditorDraft() ? 'Save preferences' : 'Save & return');
     footer.style.display = canSave ? '' : 'none';
 }
 
@@ -1461,11 +1464,13 @@ function llmaSetupSettingsPage() {
 
     if (close)   close.addEventListener('click', llmaCloseSettings);
     llmaSettingsNavigation.setup(overlay);
+    document.getElementById('llma-reload-image-models').addEventListener('click', () => llmaImageTools.refresh());
 
     for (let id of ['llma-settings-general-form', 'llma-settings-companion-form', 'llma-settings-context-form', 'llma-settings-attachments-form', 'llma-settings-images-form']) {
         let form = document.getElementById(id);
         for (let event of ['input', 'change']) {
             form?.addEventListener(event, () => {
+                llmaSaveProgress = '';
                 llmaSettingsDirty = Object.keys(llmaSettingsChanges(llmaSettingsBaseline, llmaReadSettingsFromModal())).length > 0 || llmaImageTools.dirty;
             });
         }
@@ -1478,16 +1483,29 @@ function llmaSetupSettingsPage() {
     save?.addEventListener('click', async () => {
         if (overlay.inert) return;
         overlay.inert = true;
+        let committed = [];
+        llmaSaveProgress = '';
         try {
             let draft = llmaReadSettingsFromModal();
             let patch = llmaSettingsChanges(llmaSettingsBaseline, draft);
             if (patch.companion?.corner) await llmaFlushCompanionChanges();
             if (!(await llmaSaveSettings(patch))) return;
+            if (Object.keys(patch).length) committed.push(translate('preferences'));
             // A retry after a partial save must not resend already committed values.
             llmaSettingsBaseline = draft;
             llmaSettingsDirty = llmaImageTools.dirty;
             llmaApplySettingsToState();
-            if (!(await llmaUsageSettings.saveIfDirty()) || !(await llmaImageTools.save())) return;
+            if (llmaUsageSettings.dirty) {
+                if (!(await llmaUsageSettings.saveIfDirty())) {
+                    llmaSaveProgress = llmaPartialSaveMessage(committed, 'Cost settings');
+                    return;
+                }
+                committed.push(translate('cost settings'));
+            }
+            if (!(await llmaImageTools.save())) {
+                llmaSaveProgress = llmaPartialSaveMessage(committed, 'Image generation');
+                return;
+            }
             llmaSettingsDirty = false;
         }
         finally {
@@ -1495,7 +1513,10 @@ function llmaSetupSettingsPage() {
             llmaUpdateSettingsFooter();
             save.focus();
         }
-        if (llmaCloseSettings()) llmaShowToast('Settings saved', 'success');
+        if (llmaHasEditorDraft()) {
+            llmaShowToast('Preferences saved. Save your other edits separately.', 'success');
+        }
+        else if (llmaCloseSettings()) llmaShowToast('Settings saved', 'success');
     });
 
     async function resetDefaults(shared) {
@@ -1511,6 +1532,8 @@ function llmaSetupSettingsPage() {
         try {
             if (!shared) {
                 await Promise.all([llmaFlushCompanionChanges(), llmaPromptStyles.pendingStyleChange]);
+                // A second price revision may start as soon as the preceding write settles.
+                while (llmaUsageSettings.pendingSave) await llmaUsageSettings.pendingSave.result;
             }
             let reply = await llmaUserAction(() => llmaRequest('LLMAssistantResetSettings', { scope: shared ? 'shared' : 'personal' }), translate('Reset failed'));
             if (!reply?.success) return;
@@ -1571,13 +1594,10 @@ function llmaSetupSettingsPage() {
         llmaUpdateAssistantToolsChecklistState(e.target.checked);
     });
     document.getElementById('llma-asst-save')?.addEventListener('click', llmaSaveAssistantFromEditor);
+    document.getElementById('llma-asst-scope-shared')?.addEventListener('change', llmaRefreshAssistantScope);
     document.getElementById('llma-asst-delete')?.addEventListener('click', () => llmaDeleteAssistant(llmaEditingAsstId));
-    document.getElementById('llma-asst-cancel')?.addEventListener('click', () => {
-        document.getElementById('llma-asst-editor').style.display = 'none';
-    });
-    document.getElementById('llma-editor-close')?.addEventListener('click', () => {
-        document.getElementById('llma-asst-editor').style.display = 'none';
-    });
+    document.getElementById('llma-asst-cancel')?.addEventListener('click', llmaCancelAssistantEditor);
+    document.getElementById('llma-editor-close')?.addEventListener('click', llmaCancelAssistantEditor);
 
     llmaSetupAvatarUpload();
     llmaSetupInstrTabs();
@@ -1591,6 +1611,18 @@ function llmaOpenSettings() {
     llmaRenderAssistantList();
     llmaContextProfiles.model = null;
     llmaSettingsNavigation.open();
+}
+
+/** A partial save is never reported as complete. Name the independent section that still needs attention. */
+function llmaPartialSaveMessage(committed, failed) {
+    let success = committed.length ? translate('Saved {0}.').replace('{0}', committed.join(', ')) + ' ' : '';
+    return success + translate('Could not save {0}.').replace('{0}', translate(failed));
+}
+
+/** These drafts have separate save actions and must stay open after saving preferences. */
+function llmaHasEditorDraft() {
+    return llmaMemorySettings.dirty || llmaContextProfiles.dirty || (llmaAsstEditorIsOpen() && llmaAssistantEditorDirty())
+        || (llmaToolEditorIsOpen() && llmaToolDraftDirty());
 }
 
 /** The mobile section list temporarily hides the active editor without discarding its draft. */
@@ -1608,7 +1640,7 @@ function llmaToolEditorIsOpen() {
 function llmaCloseSettings() {
     const overlay = document.getElementById('llma-settings-overlay');
     if (overlay?.inert) return false;
-    if ((llmaSettingsDirty || llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty || llmaMemorySettings.dirty) && !confirm(translate('Discard unsaved changes?'))) {
+    if ((llmaSettingsDirty || llmaHasEditorDraft() || llmaUsageSettings.dirty) && !confirm(translate('Discard unsaved changes?'))) {
         return false;
     }
     llmaSettingsDirty = false;
@@ -1841,6 +1873,42 @@ function llmaRenderAssistantList() {
 }
 
 // -- Assistant Editor --
+let llmaAssistantEditorSession = null;
+
+/** Show who will see the changes before someone starts editing a shared assistant. */
+function llmaRefreshAssistantScope() {
+    let shared = document.getElementById('llma-asst-scope-shared').checked && LLMAState.canWriteShared;
+    document.getElementById('llma-asst-scope-hint').textContent = shared
+        ? translate('Saving changes the shared assistant for everyone on this server.')
+        : translate('Changes to this assistant will be saved to your account only.');
+}
+
+/** Capture the save payload, including other instruction tabs but excluding the test prompt. */
+function llmaAssistantPayload() {
+    let name = document.getElementById('llma-asst-name').value.trim();
+    let assistant = llmaReadAssistantDraft(name);
+    let avatar = document.getElementById('llma-avatar-preview')?.dataset.avatarData;
+    if (avatar) {
+        assistant.avatar = avatar;
+    }
+    let shared = document.getElementById('llma-asst-scope-shared')?.checked && LLMAState.canWriteShared;
+    return { assistant, scope: shared ? 'shared' : 'personal' };
+}
+
+function llmaAssistantEditorDirty() {
+    return !!llmaAssistantEditorSession && document.getElementById('llma-asst-editor').style.display != 'none'
+        && (!!llmaAssistantEditorSession.upload || llmaAssistantEditorSession.baseline != JSON.stringify(llmaAssistantPayload()));
+}
+
+function llmaCancelAssistantEditor() {
+    if (llmaAssistantEditorDirty() && !confirm(translate('Discard unsaved changes to this assistant?'))) {
+        return false;
+    }
+    document.getElementById('llma-asst-editor').style.display = 'none';
+    llmaAssistantEditorSession = null;
+    return true;
+}
+
 function llmaOpenCreateEditor() {
     llmaShowAssistantEditor(null);
 }
@@ -1884,19 +1952,19 @@ function llmaOpenEditorFromTemplate(templateId) {
 
 function llmaShowAssistantEditor(assistant) {
     const editor = document.getElementById('llma-asst-editor');
-    if (!editor) return;
+    if (!editor || !llmaCancelAssistantEditor()) return;
     editor.style.display = '';
     // Pre-assign an id for new assistants so avatar upload can target a stable file before save.
-    llmaEditingAsstId = assistant ? assistant.id : ('assistant-' + llmaGenerateId());
+    llmaEditingAsstId = assistant?.id || ('assistant-' + llmaGenerateId());
 
     const title = document.getElementById('llma-editor-title');
-    if (title) title.textContent = assistant ? `${translate('Edit:')} ${assistant.name}` : translate('New Assistant');
+    if (title) title.textContent = assistant?.id ? `${translate('Edit:')} ${assistant.name}` : translate('New Assistant');
 
     // Overlay of a shared id => "Revert to default"; pure shared built-in => no delete button.
     const deleteBtn = document.getElementById('llma-asst-delete');
     if (deleteBtn) {
         const isOverlay = assistant?._scope === 'personal' && assistant?._hasSharedCounterpart;
-        if (!assistant || (assistant.isBuiltIn && !isOverlay)) {
+        if (!assistant?.id || (assistant.isBuiltIn && !isOverlay)) {
             deleteBtn.style.display = 'none';
         }
         else {
@@ -1914,8 +1982,9 @@ function llmaShowAssistantEditor(assistant) {
     }
     if (scopeCheckbox) {
         // Built-ins default unchecked even for admins — an edit overlays instead of mutating the baseline.
-        scopeCheckbox.checked = assistant?._scope === 'shared' && !assistant?.isBuiltIn;
+        scopeCheckbox.checked = LLMAState.canWriteShared && assistant?._scope === 'shared' && !assistant?.isBuiltIn;
     }
+    llmaRefreshAssistantScope();
 
     // Basic fields
     llmaSetEl('llma-asst-name', assistant?.name || '');
@@ -1925,7 +1994,7 @@ function llmaShowAssistantEditor(assistant) {
     if (catSel) catSel.value = assistant?.icon || assistant?.category || 'chat';
 
     const colorInput = document.getElementById('llma-asst-color');
-    if (colorInput) colorInput.value = assistant?.color || colorInput.value;
+    if (colorInput) colorInput.value = assistant?.color || colorInput.defaultValue;
 
     // Avatar preview
     const preview = document.getElementById('llma-avatar-preview');
@@ -2008,7 +2077,10 @@ function llmaShowAssistantEditor(assistant) {
     LLMAState._editingHadOwnToolList = Array.isArray(assistant?.enabledToolIds);
     LLMAState._editingToolsTouched = false;
     llmaRenderAssistantToolsChecklist(assistant?._effectiveToolIds || assistant?.enabledToolIds || []);
+    // The tool renderer preserves live input when toggling tools, but a new editor starts fresh.
+    document.getElementById('llma-asst-tool-config')?.replaceChildren();
     llmaRenderAssistantToolConfig(assistant);
+    llmaAssistantEditorSession = { baseline: JSON.stringify(llmaAssistantPayload()) };
     llmaInstructions.refreshSource();
     editor.scrollIntoView({ block: 'start' });
 }
@@ -2152,34 +2224,48 @@ function llmaReadAssistantDraft(name) {
 }
 
 async function llmaSaveAssistantFromEditor() {
-    const name = document.getElementById('llma-asst-name')?.value?.trim();
-    if (!name) { llmaShowToast('Name is required', 'error'); return; }
-
-    const assistant = llmaReadAssistantDraft(name);
-    const avatarPreview = document.getElementById('llma-avatar-preview');
-    const avatarData = avatarPreview?.dataset.avatarData;
-    if (avatarData) {
-        // Only persist URL-shaped avatars — never inline data: URIs (those bloat the assistant
-        // blob and were already uploaded to a real file by the file-pick handler).
-        if (avatarData.startsWith('data:')) {
-            llmaShowToast('Avatar upload didn\'t complete — saved without avatar.', 'warning');
-        } else {
-            assistant.avatar = avatarData;
-        }
+    let session = llmaAssistantEditorSession;
+    if (!session || session.saving) return;
+    let payload = llmaAssistantPayload();
+    let assistant = payload.assistant;
+    if (!assistant.name) { llmaShowToast('Name is required', 'error'); return; }
+    if (session.upload) {
+        llmaShowToast('Wait for the avatar preview to finish.', 'warning');
+        return;
     }
 
-    // Scope: only send "shared" if the admin explicitly opted in AND has the permission.
-    const scopeCheckbox = document.getElementById('llma-asst-scope-shared');
-    const wantsShared = !!(scopeCheckbox?.checked && LLMAState.canWriteShared);
-    const scope = wantsShared ? 'shared' : 'personal';
-
+    let submitted = JSON.stringify(payload);
+    session.saving = true;
     try {
-        const result = await llmaRequest('LLMAssistantSaveAssistant', { assistant, scope });
+        // The upload endpoint replaces the file at its storage key. Never write to the
+        // current avatar's key, even if saving the assistant fails after the upload.
+        let avatar = session.avatarDraft;
+        if (avatar) {
+            if (!avatar.url) {
+                let result = await llmaRequest('LLMAssistantUploadAssistantAvatar', {
+                    assistantId: avatar.key, imageData: avatar.data
+                });
+                if (!result?.success || !result.url) {
+                    llmaShowToast(result?.error || 'Avatar upload failed', 'error');
+                    return;
+                }
+                avatar.url = result.url;
+            }
+            if (session !== llmaAssistantEditorSession || !llmaAsstEditorIsOpen()) return;
+            assistant.avatar = avatar.url;
+        }
+        const result = await llmaRequest('LLMAssistantSaveAssistant', payload);
         if (result && result.success === false) {
             llmaShowToast(result.error || 'Failed to save assistant', 'error');
             return;
         }
-        document.getElementById('llma-asst-editor').style.display = 'none';
+        // A slow save must not close another assistant or discard edits made after clicking Save.
+        if (llmaAssistantEditorSession === session) {
+            session.baseline = submitted;
+            if (!llmaAssistantEditorDirty()) {
+                llmaCancelAssistantEditor();
+            }
+        }
         await llmaLoadAssistants();
         llmaRenderAssistantList();
         llmaRenderWelcomeAssistants();
@@ -2188,10 +2274,14 @@ async function llmaSaveAssistantFromEditor() {
     } catch (ex) {
         llmaShowToast('Failed to save assistant', 'error');
     }
+    finally {
+        session.saving = false;
+    }
 }
 
 async function llmaDeleteAssistant(id) {
     if (!id) return;
+    let session = llmaAssistantEditorSession;
     const assistant = LLMAState.assistants.find(a => a.id === id);
     const scope = assistant?._scope || undefined;
     const isRevert = assistant?._scope === 'personal' && assistant?._hasSharedCounterpart;
@@ -2205,7 +2295,10 @@ async function llmaDeleteAssistant(id) {
             llmaShowToast(result.error || 'Failed to delete assistant', 'error');
             return;
         }
-        document.getElementById('llma-asst-editor').style.display = 'none';
+        if (llmaAssistantEditorSession === session) {
+            document.getElementById('llma-asst-editor').style.display = 'none';
+            llmaAssistantEditorSession = null;
+        }
         await llmaLoadAssistants();
         llmaRenderAssistantList();
         llmaRenderWelcomeAssistants();
@@ -2226,31 +2319,36 @@ function llmaSetupAvatarUpload() {
     if (uploadBtn && fileInput) {
         uploadBtn.addEventListener('click', () => fileInput.click());
         fileInput.addEventListener('change', async () => {
-            if (!fileInput.files?.length) return;
-            const file = fileInput.files[0];
-            const dataUrl = await llmaFileToBase64(file);
-            const preview = document.getElementById('llma-avatar-preview');
-            if (preview) {
-                preview.innerHTML = `<img src="${dataUrl}" alt="${llmaEscapeHtml(translate('Avatar'))}">`;
-                preview.dataset.avatarData = dataUrl; // shown immediately while upload runs
-            }
+            let session = llmaAssistantEditorSession;
+            if (!session || !fileInput.files?.length) return;
+            let file = fileInput.files[0];
             fileInput.value = '';
+            if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+                llmaShowToast('Choose a PNG, JPEG, WebP or GIF up to 2 MB.', 'error');
+                return;
+            }
+            let upload = session.upload = { key: 'avatar-' + llmaGenerateId() };
+            let current = () => llmaAssistantEditorSession === session && session.upload === upload;
+            let preview = document.getElementById('llma-avatar-preview');
             try {
-                const result = await llmaRequest('LLMAssistantUploadAssistantAvatar', {
-                    assistantId: llmaEditingAsstId,
-                    imageData: dataUrl
-                });
-                if (!result?.success || !result.url) {
-                    llmaShowToast(result?.error || 'Avatar upload failed', 'error');
-                    return;
-                }
+                let dataUrl = await llmaFileToBase64(file);
+                if (!current()) return;
+                // Keep the preview local to this draft. Discarding it must never change a file.
+                upload.data = dataUrl;
+                session.avatarDraft = upload;
                 if (preview) {
-                    // Swap the preview to the served URL so we know the upload landed.
-                    preview.innerHTML = `<img src="${llmaEscapeHtml(result.url)}" alt="${llmaEscapeHtml(translate('Avatar'))}">`;
-                    preview.dataset.avatarData = result.url;
+                    let img = document.createElement('img');
+                    img.src = dataUrl;
+                    img.alt = translate('Avatar');
+                    preview.replaceChildren(img);
+                    preview.dataset.avatarData = upload.key;
                 }
-            } catch (ex) {
-                llmaShowToast('Avatar upload failed', 'error');
+            }
+            catch (ex) {
+                if (current()) llmaShowToast('Could not read the avatar image.', 'error');
+            }
+            finally {
+                if (current()) session.upload = null;
             }
         });
     }

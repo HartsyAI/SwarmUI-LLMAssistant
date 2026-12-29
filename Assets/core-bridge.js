@@ -31,6 +31,9 @@ class LLMACoreBridge {
         if (typeof permissions == 'undefined' || !permissions.hasLoaded) {
             return;
         }
+        let heading = document.createElement('h6');
+        heading.textContent = translate('SwarmUI settings');
+        host.appendChild(heading);
         let destinations = [
             {
                 id: 'api-keys', label: translate('API keys'), title: translate('User > User Info > API Keys'),
@@ -88,7 +91,7 @@ class LLMACoreBridge {
             });
             host.append(button);
         }
-        host.hidden = !host.childElementCount;
+        host.hidden = !host.querySelector('button');
     }
 
     /** Calls the listener whenever core shows a newly generated image. Safe to call early: it retries until core's function exists. */
