@@ -1159,7 +1159,7 @@ class LLMACodeMode {
     async refreshChanges(threadId) {
         let version = ++this.changeVersion;
         threadId = threadId || LLMAState.activeThreadId;
-        if (!threadId || !this.canUse) {
+        if (!threadId || !this.canUse || (this.isCode && !this.scopeToken)) {
             this.changes = [];
             return;
         }
@@ -1213,6 +1213,10 @@ class LLMACodeMode {
     renderChanges() {
         let body = document.getElementById('llma-code-body');
         if (!body) {
+            return;
+        }
+        if (LLMAState.activeThreadId && !this.scopeToken) {
+            body.innerHTML = `<div class="text-muted p-2">${translate('Confirm this chat’s workspace to view its changes.')}</div>`;
             return;
         }
         let head = this.changeSource == 'head';

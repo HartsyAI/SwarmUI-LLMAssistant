@@ -273,7 +273,8 @@ test('failed creation after a blocked switch keeps the unsent draft out of the o
     finally {
         release();
     }
-    await expect(llm.locator('.llma-toast')).toContainText('Creation failed');
+    // Swarm routes an error response through llmaRequest's rejection handler.
+    await expect(llm.locator('.llma-toast.error')).toHaveText('Failed to create chat');
     await expect(llm.locator('#llma-input')).toHaveValue('failed draft');
     expect((await api(llm, 'LLMAssistantGetThreads')).threads).toHaveLength(1);
     await llm.locator(`.llma-thread-item[data-id="${existingId}"]`).click();
@@ -615,6 +616,38 @@ test('moving an inactive chat does not navigate away from the chat being read', 
     expect((await api(llm, 'LLMAssistantGetThread', { threadId: b.thread.id })).thread.mode).toBe('code');
     await goCode(llm);
     await expect(llm.locator(`.llma-thread-item[data-id="${b.thread.id}"]`)).toBeVisible();
+});
+
+test('declining workspace confirmation keeps Files and Changes idle even after refresh', async ({ llm }) => {
+    let created = await api(llm, 'LLMAssistantCreateThread', { assistantId: 'default', title: 'Decline workspace', mode: 'chat' });
+    await reopen(llm);
+    let row = llm.locator(`.llma-thread-item[data-id="${created.thread.id}"]`);
+    await row.locator('.llma-thread-name').click();
+    await llm.locator('#llma-thread-group-toggle').selectOption('groups');
+    let calls: string[] = [];
+    llm.on('request', request => {
+        if (/\/API\/LLMAssistant(ListWorkspaceFiles|ListWorkspaceChanges|InspectLegacyJournal|BindLegacyWorkspace)$/.test(request.url())) {
+            calls.push(request.url());
+        }
+    });
+    await row.getByRole('button', { name: 'Organize chat' }).click();
+    await llm.locator(`.llma-chat-organize[data-id="${created.thread.id}"]`).getByRole('button', { name: 'Move to Code' }).click();
+    let dialog = llm.getByRole('dialog', { name: 'Move chat to Code?' });
+    await Promise.all([
+        llm.waitForEvent('dialog').then(async confirmation => {
+            let question = confirmation.message();
+            await confirmation.dismiss();
+            expect(question).toContain('Confirm the current workspace before this Code chat can run: user:default');
+        }),
+        dialog.getByRole('button', { name: 'Move to Code' }).click()
+    ]);
+    await expect(dialog).toBeHidden();
+    await expect(llm.locator('#llma-code-body')).toHaveText('Confirm this chat’s workspace to view its files.');
+    await llm.locator('[data-code-tab="changes"]').click();
+    await llm.getByRole('button', { name: 'Refresh changes' }).click();
+    await expect(llm.locator('#llma-code-body')).toHaveText('Confirm this chat’s workspace to view its changes.');
+    await expect(llm.locator('#llma-send-btn')).toBeDisabled();
+    expect(calls).toEqual([]);
 });
 
 test('conversion reports when the chat moved but its group could not be updated', async ({ llm }) => {
@@ -1165,6 +1198,24 @@ test('a chat in Code mode is told how to work and what its approval mode allows,
     let plain = (await mockRequests()).filter(r => JSON.stringify(r.messages ?? []).includes('plain chat')).at(-1);
     expect(JSON.stringify(plain.messages)).not.toContain('Working as a coding agent');
     expect(JSON.stringify(plain.messages)).not.toContain('Code workspace note');
+});
+
+test('workspace guidance survives both compare warnings and stays with its own turn', async ({ llm }) => {
+    // The mock has only one model without tools. Deliver both lanes’ warning frames to the same turn.
+    await llm.evaluate(() => {
+        let warn = (window as any).llmaTurnToolWarnings('mixed-tools');
+        warn({ codeToolsMissing: true });
+        warn({ lane: 0, toolsUnsupported: 'first-model' });
+        warn({ lane: 1, toolsUnsupported: 'second-model' });
+    });
+    let warning = llm.locator('.llma-toast.warning');
+    await expect(warning).toContainText('Check the workspace tools in Settings > Tools.');
+    await expect(warning).toContainText('first-model, second-model: No built-in tool support');
+    await llm.evaluate(() => {
+        (window as any).llmaTurnToolWarnings('mixed-tools')({ toolsUnsupported: 'third-model' });
+    });
+    await expect(llm.locator('.llma-toast.info')).toContainText('third-model: No built-in tool support');
+    await expect(llm.locator('.llma-toast')).not.toContainText('No code tools');
 });
 
 test('Code mode warns when the chat has tools on but no code tools are offered', async ({ llm }) => {
