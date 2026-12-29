@@ -104,6 +104,10 @@ It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# 
 
 ---
 
+## Troubleshooting a package restore
+
+If a build reports `NU1102` because a new HartsyInference release is missing a matching package such as `HartsyInference.Cuda`, retry after NuGet finishes indexing. To recover sooner, set `HartsyInferenceVersion` in the shell that launches SwarmUI to a complete release, including brackets (for example, `$env:HartsyInferenceVersion = '[2.0.0-alpha.574]'` in PowerShell). Unset it afterward to resume automatic updates on the next extension rebuild.
+
 ## Adding an LLM backend
 
 Go to `Server > Backends` and leave **Show Advanced** off. Choose one of these two LLM Assistant buttons in the "Add new backend" row.
