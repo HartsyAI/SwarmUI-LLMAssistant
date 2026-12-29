@@ -1530,7 +1530,7 @@ public static class ChatEndpoints
                 List<ChatMessageData> laneHistory = CodeModePromptService.WithTurnNote(baseHistory, laneNote);
                 laneHistory = CodeModePromptService.WithTurnNote(laneHistory, TurnSetupService.RoleplayTurnNote(thread, roleplay));
                 (List<ChatMessageData> fittedHistory, int omitted) = FitCompareHistory(laneHistory, TurnSetupService.LeadsWithSummary(thread), laneWindow, laneProfile, fixedTokens, ratio, ContextProfileService.HasWorkingWindow(L.Model, settings, thread));
-                laneHistory = fittedHistory;
+                laneHistory = TurnSetupService.FilterMedia(fittedHistory, modelInfo, laneProfile, omitted > 0, out _);
                 if (omitted > 0)
                 {
                     await SendJsonLane(socket, sendLock, lane, new JObject { ["contextTrimmed"] = omitted });
@@ -1759,8 +1759,8 @@ public static class ChatEndpoints
         bool Due(int sentAhead) => CompactionPlanner.IsDue(CompactionPlanner.EstimateContext(path, active, sentAhead, documentBudget, ratio, pruneIndex, pruneTipIndex).Tokens, window, profile.CompactThreshold);
         int instructionTokens = (int)CompactionPlanner.Tokens(systemPrompt, ratio);
         int fixedTokens = instructionTokens + toolTokens;
-        bool worthwhile = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages) is CompactionPlan plan
-            && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio)) >= profile.SummaryMaxTokens;
+        CompactionPlan plan = CompactionPlanner.Plan(path, active, profile.KeepRecentMessages);
+        bool worthwhile = plan is not null && plan.ToSummarize.Sum(m => CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio)) >= profile.SummaryMaxTokens;
         if (Due(instructionTokens) || (ContextBudget.FixedFits(window, fixedTokens) && Due(fixedTokens) && worthwhile))
         {
             return true;
@@ -1774,9 +1774,27 @@ public static class ChatEndpoints
         }
         ModelContextProfile fittingProfile = ContextProfileService.WithReplyReservation(profile, modelId, settings, thread, replyTokens);
         long plannedWindow = (long)Math.Floor(window * (1 - TurnSetupService.FitHeadroom));
-        return limit <= 0 && worthwhile && ContextBudget.FixedFits(plannedWindow, (long)fixedTokens + fittingProfile.ReserveOutputTokens)
-            && CompactionPlanner.EstimateContext(path, active, fixedTokens, documentBudget, ratio, pruneIndex, pruneTipIndex, useReported: false, toolReplayChars: profile.ToolReplayChars).Tokens
-                + fittingProfile.ReserveOutputTokens > plannedWindow;
+        if (limit > 0 || !worthwhile)
+        {
+            return false;
+        }
+        long estimate = CompactionPlanner.EstimateContext(path, active, fixedTokens, documentBudget, ratio, pruneIndex, pruneTipIndex,
+            useReported: false, toolReplayChars: profile.ToolReplayChars).Tokens;
+        if (ContextBudget.FixedFits(plannedWindow, (long)fixedTokens + fittingProfile.ReserveOutputTokens)
+            && estimate + fittingProfile.ReserveOutputTokens > plannedWindow)
+        {
+            return true;
+        }
+        // A resident cache can grow. Only summarize early if a summary, protected turns and reply would fit it.
+        int target = ContextWindowService.ResidentTarget(modelInfo, settings, profile, path);
+        if (target == 0)
+        {
+            return false;
+        }
+        long reserve = Math.Max(profile.ReserveOutputTokens, replyTokens > 0 ? replyTokens : ExtendedLLMInput.DefaultMaxTokens);
+        long room = (long)Math.Floor(target * (1 - TurnSetupService.FitHeadroom));
+        long recent = path.Skip(plan.AnchorIndex + 1).Sum(m => (long)CompactionPlanner.EstimateReplayedMessage(m, profile.ToolReplayChars, ratio));
+        return estimate + reserve > room && fixedTokens + recent + profile.SummaryMaxTokens + reserve < room;
     }
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window
@@ -1804,7 +1822,7 @@ public static class ChatEndpoints
         await Notify(notify, new JObject { ["compacting"] = true });
         try
         {
-            CompactionRecord record = await CompactionService.CompactAsync(session, threadId, model, null, ct);
+            CompactionRecord record = await CompactionService.CompactAsync(session, threadId, model, null, ct, modelInfo: modelInfo);
             if (record is null)
             {
                 await Notify(notify, new JObject { ["compactionSkipped"] = true });

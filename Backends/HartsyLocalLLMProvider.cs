@@ -1455,6 +1455,9 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     /// <summary>Expose the user-facing placement and retry reasons without serializing file paths or the full memory plan.</summary>
     internal static void AddPlacementMetadata(LLMModelInfo info, params TextPlacement[] placements)
     {
+        // Compare slots need not share a device or cache. A model-only lookup cannot tell which slot will run.
+        info.ResidentKvTokens = placements.Length == 1 ? Math.Max(0, placements[0].CurrentKvCapacityTokens ?? 0) : 0;
+        info.RetriedUpload = placements.Length == 1 && !string.IsNullOrWhiteSpace(placements[0].UploadRetryReason);
         if (placements.Length == 0) return;
         string Explain(TextPlacement plan)
         {

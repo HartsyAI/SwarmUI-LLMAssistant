@@ -632,6 +632,8 @@ test('the guide\'s buttons sit under what scrolls, not over it', async ({ llm })
     await reopen(llm);
     try {
         await expect(llm.locator('#llma-onboarding li[data-item]').first()).toBeAttached();
+        await llm.locator('#llma-checks-summary').click();
+        await llm.locator('#llma-starter-summary').click();
         let body = llm.locator('.llma-onboarding-body');
         expect(await body.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
         let scroll = (await body.boundingBox())!;

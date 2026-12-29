@@ -74,6 +74,11 @@ public static class TurnSetupService
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         // A chat with skills to offer gets the skill tool and a one-line-per-skill index (see PromptAssetService).
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
+        ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
+        if (profile.SmartTools && !unattended && rawInput["models"] is not JArray { Count: >= 2 })
+        {
+            enabledTools = SmartToolSelection.Select(enabledTools, thread, forceToolId, preview);
+        }
         // A chat that has a summary can search the part it covers (see RecallHistoryTool). Kept apart so a compaction in this turn can redo this step.
         List<JObject> toolsBeforeRecall = enabledTools;
         enabledTools = RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn);
@@ -131,7 +136,6 @@ public static class TurnSetupService
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
-        ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
         profile = ContextProfileService.WithReplyReservation(profile, model, settings, thread, replyTokens);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, rawInput, out int messageLimitOmitted, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
@@ -141,12 +145,16 @@ public static class TurnSetupService
         List<long> fullSizes = history.Select(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar)).ToList();
         long fixedTokens = CompactionPlanner.Tokens(systemPrompt, tokensPerChar) + toolTokens;
         // The allocator says how many of the oldest messages would not fit beside the reply's reserve and the fixed parts.
-        bool leadsWithSummary = LeadsWithSummary(thread);
-        List<ChatMessageData> fitted = FitHistory(history, leadsWithSummary, window, profile, fixedTokens, tokensPerChar);
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        bool leadsWithSummary = LeadsWithSummary(thread, path);
+        int target = ContextWindowService.ResidentTarget(modelInfo, settings, profile, path);
+        (int fitWindow, ModelContextProfile fitProfile) = FitTarget(history, fullSizes, leadsWithSummary, profile, fixedTokens, window, target, replyTokens);
+        profile = fitProfile;
+        List<ChatMessageData> fitted = FitHistory(history, leadsWithSummary, fitWindow, profile, fixedTokens, tokensPerChar);
         int historyOverflow = history.Count - fitted.Count;
         if (historyOverflow > 0)
         {
-            fitted = FitHistory(history, leadsWithSummary, window, profile, fixedTokens + 128, tokensPerChar);
+            fitted = FitHistory(history, leadsWithSummary, fitWindow, profile, fixedTokens + 128, tokensPerChar);
             historyOverflow = history.Count - fitted.Count;
         }
         // The smallest request that can be sent is the instructions, the tools, the reserve and the newest message. When even that overflows, no trimming makes
@@ -163,6 +171,10 @@ public static class TurnSetupService
                 await notify(new JObject { ["windowTooSmall"] = new JObject { ["window"] = window, ["fixedTokens"] = fixedTokens + newestTokens } });
             }
         }
+        bool mediaPressure = historyOverflow > 0 || wouldCompact ||
+            CompactionPlanner.IsDue(fixedTokens + fullSizes.Sum() + profile.ReserveOutputTokens, fitWindow, profile.CompactThreshold);
+        fitted = FilterMedia(fitted, modelInfo, profile, mediaPressure, out int omittedMedia);
+        history = fitted;
         if (historyOverflow > 0)
         {
             // The last tier: pruning and summarizing did not make the request fit, failed, or were switched off. The oldest messages are left out of this request only,
@@ -181,6 +193,8 @@ public static class TurnSetupService
         bool sentTrimmed = historyOverflow > 0;
         JObject budget = BuildBudget(window, profile, tokensPerChar, fixedTokens, toolTokens, memorySection, fullSizes, leadsWithSummary ? 1 : 0, fitted.Count - (leadsWithSummary ? 1 : 0), history, sentTrimmed, historyOverflow, wouldCompact);
         budget["messageLimitOmitted"] = messageLimitOmitted;
+        if (fitWindow < window) budget["residentKvTarget"] = fitWindow;
+        if (omittedMedia > 0) budget["omittedMedia"] = omittedMedia;
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
@@ -189,6 +203,63 @@ public static class TurnSetupService
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget, messageLimitOmitted);
+    }
+
+    /// <summary>Prefer the resident cache only if it can keep the summary, recent instructions and reply intact.
+    /// Include the user turn behind the oldest protected assistant response and room for the omission notice.</summary>
+    internal static (int Window, ModelContextProfile Profile) FitTarget(List<ChatMessageData> history, List<long> sizes, bool summary,
+        ModelContextProfile profile, long fixedTokens, int window, int target, int replyTokens)
+    {
+        if (target <= 0 || target >= window || history.Count == 0)
+        {
+            return (window, profile);
+        }
+        long reserve = Math.Max(profile.ReserveOutputTokens, replyTokens > 0 ? replyTokens : ExtendedLLMInput.DefaultMaxTokens);
+        int first = Math.Max(0, history.Count - Math.Max(2, profile.KeepRecentMessages));
+        while (first > 0 && history[first].Role != LLMRoles.User)
+        {
+            first--;
+        }
+        long minimum = sizes.Skip(first).Sum() + (summary && first > 0 ? sizes[0] : 0);
+        if (fixedTokens + reserve + minimum + 128 >= Math.Floor(target * (1 - FitHeadroom)))
+        {
+            return (window, profile);
+        }
+        return (target, profile with { ReserveOutputTokens = (int)reserve });
+    }
+
+    /// <summary>Skip disk reads and base64 conversion for images the local adapter cannot send. Under context
+    /// pressure, an API keeps the latest attachment batch and recent turns. URL annotations, tool IDs, arguments
+    /// and results remain available for follow-up edits. Neither the saved chat nor another compare lane is changed.</summary>
+    internal static List<ChatMessageData> FilterMedia(List<ChatMessageData> history, LLMModelInfo model, ModelContextProfile profile,
+        bool pressure, out int omitted)
+    {
+        omitted = 0;
+        bool local = model?.Provider == "hartsy-local";
+        if (!local && (!pressure || !profile.AutoCompact || model?.Provider is not ("openai_api" or "anthropic")))
+        {
+            return history;
+        }
+        int lastUser = history.FindLastIndex(m => m.Role == LLMRoles.User);
+        int latest = history.FindLastIndex(m => m.Role == LLMRoles.User && m.Media is { Count: > 0 });
+        int protectedFrom = history.Count - profile.KeepRecentMessages;
+        List<ChatMessageData> result = history;
+        for (int i = 0; i < history.Count; i++)
+        {
+            ChatMessageData message = history[i];
+            if (message.Media is not { Count: > 0 } || i == lastUser || (!local && (i == latest || i >= protectedFrom)))
+            {
+                continue;
+            }
+            if (result == history)
+            {
+                result = [.. history];
+            }
+            omitted += message.Media.Count;
+            result[i] = message.Copy();
+            result[i].Media = null;
+        }
+        return result;
     }
 
     /// <summary>The request's window spent slice by slice, for the dry run and the context inspector: the reply's reserve, the instructions (which include the
@@ -234,9 +305,9 @@ public static class TurnSetupService
     }
 
     /// <summary>Whether the history a request would send starts with a summary that stands in for the messages before it.</summary>
-    internal static bool LeadsWithSummary(JObject thread)
+    internal static bool LeadsWithSummary(JObject thread, List<JObject> path = null)
     {
-        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        path ??= ThreadStorageService.GetActivePath(thread);
         List<JObject> sent = CompactionPlanner.Apply(path, CompactionPlanner.FindActive(thread, path));
         return sent.Count > 0 && sent[0]["compaction"] is not null;
     }

@@ -10,6 +10,8 @@ public sealed class InstructionPreview
     public readonly JObject Settings;
     public readonly JObject Source = [];
     public readonly JArray Sections = [];
+    /// <summary>Built-in tool ids omitted for this request by Smart Tool Selection.</summary>
+    public readonly JArray OmittedTools = [];
     private string previous = "";
 
     public InstructionPreview(User user, JObject settings = null)
@@ -37,6 +39,7 @@ public sealed class InstructionPreview
         ["assistantId"] = assistantId, ["model"] = input.Model, ["prompt"] = input.SystemPrompt,
         ["source"] = Source, ["sections"] = Sections, ["tools"] = input.Tools?.Count ?? 0,
         ["budget"] = budget,
+        ["omittedTools"] = OmittedTools,
         // Describe the actual selected branch after context fitting. Avoid duplicating attachments or tool results.
         ["history"] = new JArray(input.Messages.Where(message => message.Role != LLMRoles.System).Select(message => new JObject
         {

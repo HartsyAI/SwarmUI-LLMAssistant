@@ -155,7 +155,14 @@ class LLMAInstructions {
 
     /** Mirror the pending settings a first send will apply when it creates its chat. */
     options(message, mode) {
-        let options = llmaBuildPayload(message, mode);
+        let forced = llmaPickerExtractForceTool(message.trim());
+        let options = llmaBuildPayload(forced ? forced.message : message, mode);
+        if (forced) {
+            options.forceToolId = forced.toolId;
+        }
+        if (llmaIsCompareActive()) {
+            options.models = [LLMAState.currentModel, LLMAState.compareModelB];
+        }
         options.assistantId = llmaChatAssistantId();
         if (!options.threadId) {
             if (typeof LLMAState.activeThreadToolsEnabled == 'boolean') options.toolsEnabled = LLMAState.activeThreadToolsEnabled;
@@ -189,21 +196,31 @@ class LLMAInstructions {
         let limit = budget.window > 0 ? ' / ' + budget.window.toLocaleString() : '';
         summary.textContent = translate('Estimated context including reply') + ' · ' + total + limit + ' ' + translate('tokens');
         let list = document.createElement('dl');
+        list.className = 'llma-budget-breakdown';
+        list.tabIndex = 0;
+        list.setAttribute('aria-label', translate('Estimated tokens by component'));
+        let largest = Math.max(1, ...budget.slices.map(item => item.granted));
         for (let item of budget.slices) {
             let name = document.createElement('dt');
             name.textContent = titles[item.name] || item.name;
             let value = document.createElement('dd');
+            value.className = 'llma-budget-cost';
+            value.style.setProperty('--share', (100 * item.granted / largest) + '%');
             value.textContent = item.granted.toLocaleString();
             if (item.wanted > item.granted) {
                 value.textContent += ' · ' + (item.wanted - item.granted).toLocaleString() + ' ' + translate('omitted');
             }
             list.append(name, value);
         }
-        let caption = document.createElement('dt');
-        caption.textContent = translate('Messages included in order');
-        list.append(caption);
+        if (data.history?.length) {
+            let caption = document.createElement('dt');
+            caption.className = 'llma-budget-history';
+            caption.textContent = translate('Messages included in order') + ' · ' + data.history.length;
+            list.append(caption);
+        }
         for (let message of data.history || []) {
             let row = document.createElement('dd');
+            row.className = 'llma-budget-history';
             row.textContent = message.role + ' · ' + message.characters.toLocaleString() + ' ' + translate('characters');
             if (message.attachments) {
                 row.textContent += ' · ' + message.attachments + ' ' + translate('attachments');
@@ -215,6 +232,12 @@ class LLMAInstructions {
         }
         let note = document.createElement('p');
         note.textContent = translate('Estimates use the prepared text. Media, model formatting and later tool calls can change actual usage.');
+        if (budget.residentKvTarget > 0) {
+            note.textContent += ' ' + translate('Target under memory pressure') + ' · ' + budget.residentKvTarget.toLocaleString() + ' ' + translate('tokens');
+        }
+        if (budget.omittedMedia > 0) {
+            note.textContent += ' · ' + translate('Earlier attachments omitted from this request') + ' · ' + budget.omittedMedia.toLocaleString();
+        }
         details.append(summary, note, list);
         this.sections.append(details);
     }
@@ -236,6 +259,18 @@ class LLMAInstructions {
             if (data.wouldCompact) this.status.textContent += ' · ' + translate('History may be shortened before sending.');
             this.text.textContent = data.prompt || '';
             this.showBudget(data);
+            if (data.omittedTools?.length) {
+                let details = document.createElement('details');
+                details.className = 'llma-inspect-tools';
+                let summary = document.createElement('summary');
+                summary.textContent = translate('Tools omitted for this request') + ' (' + data.omittedTools.length + ')';
+                let note = document.createElement('p');
+                note.textContent = translate('To offer every enabled tool, turn off Smart Tool Selection for this model in Settings > Models.');
+                let ids = document.createElement('p');
+                ids.textContent = data.omittedTools.join(', ');
+                details.append(summary, note, ids);
+                this.sections.append(details);
+            }
             if (data.toolDescriptions?.length) {
                 let details = document.createElement('details');
                 details.className = 'llma-inspect-tools';

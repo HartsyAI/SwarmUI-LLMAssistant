@@ -73,6 +73,40 @@ test('the first request offers docs as a short definition without any tool resul
     await expect(llm.locator('.llma-inspect-tools dl').filter({ hasText: 'swarm_docs' })).toContainText(docs.function.description);
 });
 
+test('Smart Tool Selection previews the same reduced tools that reach the model', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    let message = 'Explain SwarmUI backends';
+    try {
+        await llm.locator('#llma-settings-btn').click();
+        await llm.locator('#llma-settings-jump').selectOption('models');
+        await expect(llm.locator('#llma-profile-model')).toHaveValue(profile.modelId);
+        await llm.locator('#llma-profile-smartTools').check();
+        await llm.locator('.llma-profile-save').click();
+        await expect.poll(async () => (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal?.smartTools).toBe(true);
+        await llm.locator('#llma-settings-close').click();
+        await llm.locator('#llma-input').fill(message);
+        await llm.locator('#llma-instructions-btn').click();
+        let omitted = llm.locator('details').filter({ hasText: 'Tools omitted for this request' });
+        await omitted.locator('summary').click();
+        await expect(omitted).toContainText('web_search');
+        await expect(omitted).toContainText('Settings > Models');
+        let preview = llm.locator('details').filter({ hasText: 'Tool descriptions sent to the model' });
+        let ids = await preview.locator('dt').allTextContents();
+        expect(ids).toContain('swarm_docs');
+        expect(ids).not.toContain('web_search');
+        await llm.locator('#llma-inspect-close').click();
+        await setScenarios([{ match: message, rounds: [{ text: 'Backend explanation.' }] }]);
+        await send(llm, message);
+        await expect(lastAssistant(llm)).toContainText('Backend explanation.');
+        let body = (await mockRequests()).find(r => r.messages.at(-1)?.content === message);
+        expect(body.tools.map((t: any) => t.function.name)).toEqual(ids);
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
 test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {
     let message = 'A context of 11,264 tokens needs 0.7 GiB of KV cache (F16) and the device has 0.2 GiB free.';
     await setScenarios([

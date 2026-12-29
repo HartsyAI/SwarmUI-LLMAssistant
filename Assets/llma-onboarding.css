@@ -14,12 +14,53 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     padding: 20px max(16px, calc((100% - 720px) / 2)) 12px;
 }
+.llma-onboarding-content {
+    flex: none;
+    margin-block: auto;
+    overflow-wrap: anywhere;
+}
 .llma-onboarding-title {
-    font-size: 22px;
+    font-size: clamp(22px, 3vw, 30px);
     font-weight: 600;
     color: var(--text-strong);
+}
+.llma-onboarding-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+.llma-onboarding-examples .basic-button {
+    padding: 8px 14px;
+    border-radius: 18px;
+    white-space: normal;
+}
+.llma-onboarding-content details {
+    border-top: 1px solid var(--light-border);
+}
+.llma-onboarding-content summary {
+    min-height: 44px;
+    padding-block: 11px;
+    cursor: pointer;
+    font-weight: 500;
+}
+.llma-onboarding-content summary::marker {
+    color: var(--text);
+    font-size: .8em;
+}
+.llma-onboarding-actions .llma-onboarding-skip:not(:hover, :focus-visible) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text);
+}
+@media (max-width: 680px) {
+    .llma-onboarding-body { padding-block: 12px; }
+    .llma-onboarding-examples { margin-bottom: 12px; }
+    .llma-onboarding-examples .basic-button { padding-inline: 10px; }
 }
 .llma-onboarding-item {
     display: flex;
@@ -54,6 +95,6 @@
 @media (max-height: 700px) {
     .llma-content.llma-onboarding-open .llma-chat-panel:has(.llma-messages:empty) .llma-input-area { padding-bottom: 44px; }
 }
-@media (max-width: 680px) and (pointer: coarse) {
+@media (max-width: 680px) {
     .llma-content.llma-onboarding-open .llma-chat-panel:has(.llma-messages:empty) .llma-input-area { padding-bottom: 12px; }
 }

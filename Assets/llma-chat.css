@@ -902,17 +902,19 @@ video.llma-msg-image {
 .llma-input-actions-left { display: contents; }
 /* Where the right-hand buttons take a row of their own they stay on the right, so the model chip's list (opening leftwards from it) is whole. */
 .llma-input-actions-right { margin-left: auto; }
-/* Claude-style "/" tools button — opens the tool picker without typing a slash. Bottom-left row. */
+/* The picker and the tool permission switch have separate jobs. */
 .llma-tools-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
+    gap: 5px;
+    padding: 0 9px;
+    height: 28px;
+    border-radius: 14px;
+    font-size: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
     background: transparent;
-    border: none;
+    border: 1px solid color-mix(in srgb, var(--text-soft) 35%, transparent);
     color: var(--text-soft);
     cursor: pointer;
     transition: background 0.12s, color 0.12s;
@@ -925,7 +927,7 @@ video.llma-msg-image {
     background: color-mix(in srgb, var(--emphasis) 16%, transparent);
     color: var(--emphasis);
 }
-/* Per-chat "tools on/off" toggle, next to the tools picker button. The slash line is only shown
+/* Per-chat "tools on/off" toggle, next to the access summary. The slash line is only shown
    when tools are off — same icon either way so the toggle reads as one control, not two. */
 .llma-tools-toggle-btn {
     width: 32px;
@@ -1148,9 +1150,50 @@ mark.llma-find-mark.active {
     color: var(--text);
     font-size: 11px;
 }
+.llma-access-group, .llma-access-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.llma-access-info {
+    color: var(--text);
+    background: transparent;
+    padding: 3px 0;
+    border: 0;
+    text-align: start;
+    min-height: 28px;
+}
+.llma-access-info:hover { text-decoration: underline; }
+.llma-access-info > svg { flex: none; }
+.llma-model-destination:not(:empty) + .llma-tool-access {
+    border-inline-start: 1px solid var(--border-color);
+    padding-inline-start: 7px;
+}
+.llma-access-dialog {
+    color: var(--text);
+    background: var(--background-soft);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    padding: clamp(16px, 4vw, 26px);
+    width: min(30rem, 92vw);
+    max-height: 85dvh;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+}
+.llma-access-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.llma-access-dialog h3 { font-size: 20px; }
+.llma-access-dialog h4 { font-size: 15px; margin: 20px 0 6px; }
+.llma-access-dialog ul { padding-inline-start: 20px; }
+.llma-access-dialog button { display: block; margin-inline-start: auto; }
+/* Keep the enabled rewrite indicator, but collapse an idle image-specific control. */
+.llma-rewrite-button:not(.on) span { display: none; }
+.llma-rewrite-button:not(.on) { border-color: transparent; }
 .llma-input-footer .llma-input-hint { margin-left: auto; }
 @media (max-width: 680px) {
     .llma-input-footer .llma-input-hint { display: none; }
+    .llma-tools-btn { padding-inline: 5px; }
+    .llma-tools-btn svg { display: none; }
     .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn span { display: none; }
     .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn {
         width: 44px;
@@ -1328,6 +1371,25 @@ mark.llma-find-mark.active {
 .llma-inspect-tools { margin-bottom: 8px; }
 .llma-inspect-tools summary { cursor: pointer; }
 .llma-inspect-tools dl { max-height: 24dvh; overflow: auto; white-space: pre-wrap; }
+.llma-budget-breakdown {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: center;
+    gap: 4px 12px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    padding: 2px 6px;
+}
+.llma-budget-breakdown dd { margin: 0; }
+.llma-budget-cost {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: linear-gradient(to right, color-mix(in srgb, var(--emphasis) 22%, transparent) var(--share), transparent var(--share));
+}
+.llma-budget-history { grid-column: 1 / -1; }
+.llma-budget-breakdown dt.llma-budget-history { margin-top: 8px; }
 .llma-instructions-body, .llma-instr-section { overflow-wrap: anywhere; }
 .llma-asst-editor details > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .llma-asst-editor .llma-instr-test-wrap { display: flex; gap: 6px; flex-wrap: wrap; }
