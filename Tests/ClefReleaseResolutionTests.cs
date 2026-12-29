@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
 using HartsyInference.Engine;
@@ -35,7 +36,7 @@ public sealed class ClefReleaseResolutionTests : IDisposable
     public async Task DecisionRamLimitReturnsTheEngineRefusalBeforeOpeningWeights()
     {
         // The marker is deliberately unreadable. The CPU engine must decline the limit before loading it.
-        ModelSpec spec = new() { Requested = "clef-flash", Modality = Modality.Decision, LocalPath = Release("clef-flash") };
+        DispatchModelSpec spec = new() { Requested = "clef-flash", Modality = Modality.Decision, LocalPath = Release("clef-flash") };
         using InferenceEngine engine = new("cpu", new EngineOptions { Memory = LocalMemory.Policy(new() { RamLimit = "4GiB" }) });
         var response = await ModelEndpoints.DecisionResponse(() => engine.Decisions.DecideAsync(spec, "{}"));
         Assert.False(response["success"].ToObject<bool>());
