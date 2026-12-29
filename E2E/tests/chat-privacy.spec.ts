@@ -19,6 +19,25 @@ test('the open composer reflects an edited assistant without switching chats', a
     await expect(badge).toHaveAttribute('title', /Web Search/);
 });
 
+test('a first message stays in the draft until tool access is confirmed', async ({ llm }) => {
+    let draft = 'private first request';
+    await setScenarios([{ match: draft, rounds: [{ text: 'No tools offered.' }] }]);
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(llm.locator('#llma-tool-access')).toHaveText('Tools off');
+    await llm.route('**/API/LLMAssistantCreateThread', route => route.fulfill({
+        json: { success: true, thread: { id: 'unexpected', toolsEnabled: true } }
+    }), { times: 1 });
+    await send(llm, draft);
+    await expect(llm.locator('.llma-toast')).toContainText('Could not confirm tool access');
+    await expect(llm.locator('#llma-input')).toHaveValue(draft);
+    expect(await mockRequests()).toHaveLength(0);
+    await llm.locator('#llma-input').press('Enter');
+    await expect(lastAssistant(llm)).toContainText('No tools offered.');
+    let requests = (await mockRequests()).filter(r => r.messages.at(-1)?.content === draft);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].tools ?? []).toHaveLength(0);
+});
+
 test('new chats start in Ask and identify external tools even before a call', async ({ llm }) => {
     let badge = llm.locator('#llma-tool-access');
     await expect(badge).toContainText('External tools');
@@ -105,6 +124,19 @@ test('Smart Tool Selection previews the same reduced tools that reach the model'
     finally {
         await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
     }
+});
+
+test('prefill failures explain tool results and retain GPU and CPU figures without replaying the request', async ({ llm }) => {
+    let message = 'Prefill on cuda:0 needs 5,576.06 MiB. 4,508.26 MiB available. Free 1,067.80 MiB. CPU fallback also failed. The CPU prefill phase needs 23.44 GiB of host RAM. 9.84 GiB available.';
+    await setScenarios([{ match: 'read a large document', rounds: [{ error: { status: 500, message } }] }]);
+    await send(llm, 'read a large document');
+    let error = llm.locator('.llma-msg-error');
+    await expect(error).toContainText('Not enough memory to read this request');
+    await expect(error).toContainText('Large tool results');
+    await expect(error).toContainText(message);
+    await expect(llm.locator('.llma-msg-compact')).toHaveCount(0);
+    await expect(llm.locator('.llma-msg-retry')).toBeVisible();
+    expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'read a large document')).toHaveLength(1);
 });
 
 test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {

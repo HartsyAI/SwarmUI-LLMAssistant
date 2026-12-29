@@ -365,7 +365,8 @@ class LLMAMessageActions {
         }
         if (canRetry) {
             // Summarizing is a separate user action. Never replay a tool turn to recover memory.
-            if (llmaKvCacheShortfall(this.failures().get(last.id)) && llmaContext.canCompact()) {
+            let failure = this.failures().get(last.id);
+            if ((llmaKvCacheShortfall(failure) || llmaPrefillShortfall(failure)) && llmaContext.canCompact()) {
                 let compact = llmaCreateActionBtn(translate('Compact chat'), async () => {
                     let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
                     if (!release) {

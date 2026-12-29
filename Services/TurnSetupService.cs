@@ -173,17 +173,10 @@ public static class TurnSetupService
         }
         bool mediaPressure = historyOverflow > 0 || wouldCompact ||
             CompactionPlanner.IsDue(fixedTokens + fullSizes.Sum() + profile.ReserveOutputTokens, fitWindow, profile.CompactThreshold);
-        fitted = FilterMedia(fitted, modelInfo, profile, mediaPressure, out int omittedMedia);
-        history = fitted;
-        if (historyOverflow > 0)
+        history = PrepareFittedHistory(fitted, historyOverflow, modelInfo, profile, mediaPressure, out int omittedMedia);
+        if (historyOverflow > 0 && notify is not null && !dryRun)
         {
-            // The last tier: pruning and summarizing did not make the request fit, failed, or were switched off. The oldest messages are left out of this request only,
-            // never from the chat, and the model is told so; the client is told too.
-            history = WithOmittedNotice(JoinUserRuns(fitted), historyOverflow);
-            if (notify is not null && !dryRun)
-            {
-                await notify(new JObject { ["contextTrimmed"] = historyOverflow });
-            }
+            await notify(new JObject { ["contextTrimmed"] = historyOverflow });
         }
         if (!dryRun && ContextProfileService.HasWorkingWindow(model, settings, thread) && window > 0 && !ContextBudget.FixedFits(window, fixedTokens + profile.ReserveOutputTokens + history.Sum(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar))))
         {
@@ -231,6 +224,15 @@ public static class TurnSetupService
             return (window, profile);
         }
         return (target, profile with { ReserveOutputTokens = (int)reserve });
+    }
+
+    /// <summary>When trimming joins consecutive user messages, an earlier attachment can become part of the
+    /// final user message the local adapter sees. Filter that final shape while retaining the original row count for budgeting.</summary>
+    internal static List<ChatMessageData> PrepareFittedHistory(List<ChatMessageData> fitted, int trimmed, LLMModelInfo model,
+        ModelContextProfile profile, bool pressure, out int omittedMedia)
+    {
+        List<ChatMessageData> sent = trimmed > 0 ? WithOmittedNotice(JoinUserRuns(fitted), trimmed) : fitted;
+        return FilterMedia(sent, model, profile, pressure, out omittedMedia);
     }
 
     /// <summary>Skip disk reads and base64 conversion for images the local adapter cannot send. Under context
@@ -407,6 +409,7 @@ public static class TurnSetupService
             : $"[{omitted} earlier messages were left out of this request, because the chat would not fit the model's context window. The chat itself keeps them.]";
         if (kept.Count > 0 && kept[0].Role == LLMRoles.User)
         {
+            kept[0] = kept[0].Copy();
             kept[0].Content = string.IsNullOrEmpty(kept[0].Content) ? note : note + "\n\n" + kept[0].Content;
             return kept;
         }

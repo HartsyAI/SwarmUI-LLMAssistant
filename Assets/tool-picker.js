@@ -95,15 +95,17 @@ function llmaUpdateModelDestination() {
 /** Describe configured tools only. A model provider or other integration can independently be remote. */
 function llmaToolAccess(assistant, enabled, code = false) {
     let ids = assistant?._effectiveToolIds || assistant?.enabledToolIds || [];
-    let tools = enabled ? (LLMAState.tools || []).filter(t => ids.includes(t.id) && t.enabled !== false) : [];
+    let codeTools = code ? llmaEnabledCodeTools() : [];
+    let tools = (LLMAState.tools || []).filter(t => t.enabled !== false && ((enabled && ids.includes(t.id)) || codeTools.includes(t)));
     let names = tools.filter(t => t.externalAccess).map(t => t.name || t.id);
-    if (code) {
-        names.push(translate('Code tools'));
-    }
     let unknown = !assistant || LLMAState.loadErrors?.tools || tools.some(t => t.externalAccess == null);
     let label = !enabled && !code ? translate('Tools off') : names.length ? translate('External tools')
         : unknown ? translate('Tool access unknown') : translate('No external tools listed');
     let note = translate('This describes tools only. The selected model provider and other integrations may still send data elsewhere.');
+    if (code && !unknown) {
+        note = (codeTools.length ? translate('Code tools available in this chat') + ' · ' + codeTools.length + '. '
+            : translate('Code tools are disabled in Settings > Tools.') + ' ') + note;
+    }
     let detail = names.length ? translate('These tools may send data outside SwarmUI') + ' — ' + names.join(', ') + '. ' : '';
     return { label, title: detail + note, external: names.length > 0, names, unknown };
 }
@@ -111,6 +113,22 @@ function llmaToolAccess(assistant, enabled, code = false) {
 /** Mirror CodeModeService.BringsCodeTools separately from the assistant's own tool list. */
 function llmaChatBringsCodeTools() {
     return typeof llmaCodeMode != 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode && LLMAState.activeThreadToolsEnabled !== false;
+}
+
+/** Code mode adds built-in Code handlers, never a custom alias for one. */
+function llmaEnabledCodeTools() {
+    return (LLMAState.tools || []).filter(t => t.enabled !== false && t.id == t.handlerId && t.id?.startsWith('code_'));
+}
+
+/** Automatic Code tools do not have to appear in the assistant's manual picker. */
+function llmaEmptyPickerMessage() {
+    if (llmaChatBringsCodeTools()) {
+        return llmaEnabledCodeTools().length
+            ? translate('Code mode offers tools automatically. Open Instructions to see what the model can use.')
+            : translate('Code tools are disabled in Settings > Tools.');
+    }
+    return llmaEffectiveToolsEnabled() ? translate('No tools are enabled for this assistant.')
+        : translate('Tool calling is off for this chat. Use the tools toggle to turn it back on.');
 }
 
 /** Keep the tool access notice in sync with the selected chat, including per-chat overrides. */
@@ -194,6 +212,10 @@ function llmaUpdateToolsToggleBtn() {
 // no id yet — in that case just flip the assistant-inherited default locally; llmaCreateThread will
 // carry it over as the thread's initial override once the first message actually creates the thread.
 async function llmaToggleThreadTools() {
+    if (LLMAState.sendPreparing || llmaCodeMode.creatingThread || LLMAState.savingToolsForThread) {
+        llmaShowToast(translate('Wait for the current change to finish.'), 'info');
+        return;
+    }
     const next = !(llmaEffectiveToolsEnabled() || llmaChatBringsCodeTools());
     if (!LLMAState.activeThreadId) {
         LLMAState.activeThreadToolsEnabled = next;
@@ -203,12 +225,13 @@ async function llmaToggleThreadTools() {
         return;
     }
     let threadId = LLMAState.activeThreadId;
+    LLMAState.savingToolsForThread = threadId;
     try {
         const result = await llmaRequest('LLMAssistantSetThreadToolsEnabled', { threadId, enabled: next });
         if (threadId != LLMAState.activeThreadId) {
             return;
         }
-        if (!result?.success) {
+        if (!result?.success || result.threadId != threadId || result.toolsEnabled !== next) {
             llmaShowToast(result?.error || 'Failed to update the tools setting.', 'error');
             return;
         }
@@ -219,6 +242,9 @@ async function llmaToggleThreadTools() {
         llmaShowToast(next ? 'Tool calling enabled for this chat.' : 'Tool calling disabled for this chat — no tool prompt will be sent.', 'info');
     } catch (e) {
         llmaShowToast(llmaShortError(e) || 'Failed to update the tools setting.', 'error');
+    }
+    finally {
+        LLMAState.savingToolsForThread = null;
     }
 }
 
@@ -322,9 +348,7 @@ function llmaPickerOpenAll() {
     const items = llmaPickerItems();
     if (items.length === 0) {
         if (typeof llmaShowToast === 'function') {
-            llmaShowToast(llmaEffectiveToolsEnabled()
-                ? 'No tools are enabled for this assistant.'
-                : 'Tool calling is off for this chat — click the tools toggle to turn it back on.', 'info');
+            llmaShowToast(llmaEmptyPickerMessage(), 'info');
         }
         input?.focus();
         return;
@@ -404,7 +428,7 @@ function llmaPickerOnInput(input) {
     // The "No tools match" case appends the user's own typed search text, which is never translated.
     LLMAToolPicker.emptyMessage = items.length === 0
         ? (all.length === 0
-            ? (llmaEffectiveToolsEnabled() ? translate('No tools are enabled for this assistant.') : translate('Tool calling is off for this chat.'))
+            ? llmaEmptyPickerMessage()
             : `${translate('No tools match')} "/${tok.query}".`)
         : null;
     if (tok.reference && !items.length) {

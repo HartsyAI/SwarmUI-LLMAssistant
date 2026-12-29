@@ -61,7 +61,15 @@ test('the first click turns Code tools off even if the assistant disables its ow
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await llm.locator('label[for="llma-mode-code"]').click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(llm.locator('#llma-tool-access')).toHaveAttribute('title', /Code tools/);
+    await expect(llm.locator('#llma-tool-access')).toHaveAttribute('title', /Code tools are disabled/);
+    await expect(llm.locator('#llma-tool-access')).toHaveText('No external tools listed');
+    await llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        state.tools.find((tool: any) => tool.id == 'code_bash').enabled = true;
+        (window as any).llmaUpdateToolsToggleBtn();
+    });
+    await expect(llm.locator('#llma-tool-access')).toContainText('External tools');
+    await expect(llm.locator('#llma-tool-access')).toHaveAttribute('title', /Code tools available/);
     await expect(llm.locator('#llma-tool-access')).not.toHaveAttribute('title', /Web Search/);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');

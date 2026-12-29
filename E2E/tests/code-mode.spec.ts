@@ -199,10 +199,12 @@ test('switching chats while saving draft settings is blocked and keeps the draft
     let release!: () => void;
     let gate = new Promise<void>(resolve => release = resolve);
     let reached = false;
-    await llm.route('**/API/LLMAssistantSetThreadToolsEnabled', async route => {
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
+        // The chat and its tool override are already saved. Delay only the acknowledgement.
+        let response = await route.fetch();
         reached = true;
         await gate;
-        await route.continue();
+        await route.fulfill({ response });
     });
     try {
         await send(llm, 'delayed first send');

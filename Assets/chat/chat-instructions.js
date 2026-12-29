@@ -181,7 +181,9 @@ class LLMAInstructions {
     /** Show how much of the window goes to each part and which messages survived fitting. */
     showBudget(data) {
         let budget = data.budget;
-        if (!budget?.slices) {
+        // Compare lanes report the prepared message list without a token breakdown.
+        let slices = budget?.slices || [];
+        if (!slices.length && !data.history?.length) {
             return;
         }
         let titles = {
@@ -192,15 +194,20 @@ class LLMAInstructions {
         let details = document.createElement('details');
         details.className = 'llma-inspect-tools';
         let summary = document.createElement('summary');
-        let total = budget.estimatedTokens.toLocaleString();
-        let limit = budget.window > 0 ? ' / ' + budget.window.toLocaleString() : '';
-        summary.textContent = translate('Estimated context including reply') + ' · ' + total + limit + ' ' + translate('tokens');
+        if (slices.length) {
+            let total = budget.estimatedTokens.toLocaleString();
+            let limit = budget.window > 0 ? ' / ' + budget.window.toLocaleString() : '';
+            summary.textContent = translate('Estimated context including reply') + ' · ' + total + limit + ' ' + translate('tokens');
+        }
+        else {
+            summary.textContent = translate('Prepared messages') + ' · ' + data.history.length;
+        }
         let list = document.createElement('dl');
         list.className = 'llma-budget-breakdown';
         list.tabIndex = 0;
-        list.setAttribute('aria-label', translate('Estimated tokens by component'));
-        let largest = Math.max(1, ...budget.slices.map(item => item.granted));
-        for (let item of budget.slices) {
+        list.setAttribute('aria-label', slices.length ? translate('Estimated tokens by component') : translate('Messages included in order'));
+        let largest = Math.max(1, ...slices.map(item => item.granted));
+        for (let item of slices) {
             let name = document.createElement('dt');
             name.textContent = titles[item.name] || item.name;
             let value = document.createElement('dd');
@@ -231,11 +238,13 @@ class LLMAInstructions {
             list.append(row);
         }
         let note = document.createElement('p');
-        note.textContent = translate('Estimates use the prepared text. Media, model formatting and later tool calls can change actual usage.');
-        if (budget.residentKvTarget > 0) {
+        note.textContent = slices.length
+            ? translate('Estimates use the prepared text. Media, model formatting and later tool calls can change actual usage.')
+            : translate('No token estimate is available for this request.');
+        if (budget?.residentKvTarget > 0) {
             note.textContent += ' ' + translate('Target under memory pressure') + ' · ' + budget.residentKvTarget.toLocaleString() + ' ' + translate('tokens');
         }
-        if (budget.omittedMedia > 0) {
+        if (budget?.omittedMedia > 0) {
             note.textContent += ' · ' + translate('Earlier attachments omitted from this request') + ' · ' + budget.omittedMedia.toLocaleString();
         }
         details.append(summary, note, list);
@@ -249,6 +258,8 @@ class LLMAInstructions {
         this.sections.replaceChildren();
         this.copy.disabled = this.editButton.disabled = true;
         try {
+            let isPreview = this.view.value == 'next' || this.view.value == 'second';
+            let pendingAttachments = isPreview && (LLMAState.attachedImage || llmaChatDocuments.hasPending());
             let options = this.options(document.getElementById('llma-input').value, 'chat');
             if (this.view.value == 'second') options.model = LLMAState.compareModelB;
             let data = this.view.value == 'last' ? this.last : this.view.value == 'lastSecond' ? this.lastSecond : await llmaRequest('LLMAssistantPreviewInstructions', options);
@@ -256,6 +267,9 @@ class LLMAInstructions {
             if (data.error) throw new Error(data.error);
             this.assistantId = data.assistantId;
             this.status.textContent = this.description(data) + ' · ' + translate('Tools') + ' ' + data.tools;
+            if (pendingAttachments) {
+                this.status.textContent += ' · ' + translate('This preview and its token estimate exclude pending attachments. Check the prepared request after sending.');
+            }
             if (data.wouldCompact) this.status.textContent += ' · ' + translate('History may be shortened before sending.');
             this.text.textContent = data.prompt || '';
             this.showBudget(data);

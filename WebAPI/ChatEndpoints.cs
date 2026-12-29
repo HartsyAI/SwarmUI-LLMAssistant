@@ -312,12 +312,26 @@ public static class ChatEndpoints
     /// before sending the first message in a fresh chat; subsequent messages reference the returned
     /// <c>threadId</c>. If <paramref name="assistantId"/> is empty, the user's active assistant is used. <paramref name="rememberChat"/> false marks the chat "don't remember" (the
     /// automatic memory extractor never reads it) from the start. <paramref name="autoEnhance"/> <c>on</c> / <c>true</c> or <c>off</c> / <c>false</c> gives the chat its own prompt rewrite switch from the start (<c>default</c> or empty: none; anything else is refused).
-    /// <paramref name="workspaceId"/> optionally picks an authorized workspace for a code chat in its first saved version.</summary>
-    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null, string projectId = null, long expectedProjectRevision = 0)
+    /// <paramref name="workspaceId"/> optionally picks an authorized workspace for a code chat in its first saved version.
+    /// <paramref name="toolsEnabled"/> pins tool calling to true or false from the first save. Omit to inherit the assistant setting.</summary>
+    public static async Task<JObject> LLMAssistantCreateThread(Session session, string assistantId = null, string title = null, string mode = null, bool rememberChat = true, string autoEnhance = null, string workspaceId = null, string projectId = null, long expectedProjectRevision = 0, string toolsEnabled = null)
     {
         if (session?.User is null)
         {
             return new JObject { ["success"] = false, ["error"] = "Authentication required." };
+        }
+        bool? initialTools = null;
+        if (toolsEnabled is not null)
+        {
+            if (!session.User.HasPermission(LLMAssistantAPI.PermThreads))
+            {
+                return Fail("Changing tool access needs the LLM Threads permission.");
+            }
+            if (!bool.TryParse(toolsEnabled, out bool enabled))
+            {
+                return Fail("toolsEnabled must be true or false.");
+            }
+            initialTools = enabled;
         }
         // A chat can start in code mode (the Code switch was on before the first message), which takes the same permission as switching to it later.
         mode = string.IsNullOrWhiteSpace(mode) ? ThreadModes.Chat : mode.Trim().ToLowerInvariant();
@@ -355,7 +369,7 @@ public static class ChatEndpoints
                 string scopeToken = WorkspaceScope.Compute(session.User, binding);
                 if (scopeToken is null) return Fail("The project scope could not be bound.");
                 thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, selected.Id, projectId, expectedProjectRevision,
-                    WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? null : scopeToken);
+                    WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? null : scopeToken, toolsEnabled: initialTools);
             }
         }
         else
@@ -365,7 +379,7 @@ public static class ChatEndpoints
             {
                 JObject binding = new() { ["mode"] = mode, ["workspace"] = workspaceId };
                 string scopeToken = mode == ThreadModes.Code && !WorkspaceScope.NeedsRootConfirmation(session.User, binding) ? WorkspaceScope.Compute(session.User, binding) : null;
-                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId, scopeToken: scopeToken);
+                thread = ThreadStorageService.CreateThread(session.User, assistantId, title, mode, workspaceId, scopeToken: scopeToken, toolsEnabled: initialTools);
             }
         }
         if (!rememberChat)

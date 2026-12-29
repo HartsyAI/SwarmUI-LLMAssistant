@@ -218,7 +218,6 @@
     /** Show/hide lane B + reflect the toggle/body state. Persists to session state. */
     function llmaToggleCompareMode(on, opts = {}) {
         LLMAState.compareMode = !!on;
-        if (typeof llmaUpdateModelChip == 'function') llmaUpdateModelChip();
         const toggle = document.getElementById('llma-compare-toggle');
         const wrap   = document.getElementById('llma-model-select-b-wrap');
         // aria-pressed carries the look too: closing any popover takes `active` off every icon button.
@@ -230,6 +229,10 @@
         if (container) container.classList.toggle('llma-compare-on', LLMAState.compareMode);
         if (LLMAState.compareMode) {
             llmaPopulateCompareSelect(opts.restoring);
+        }
+        // The first toggle can choose a second provider without a change event on lane B.
+        if (typeof llmaUpdateModelChip == 'function') {
+            llmaUpdateModelChip();
         }
         if (!opts.silent) {
             llmaSetSessionState({ compareMode: LLMAState.compareMode });

@@ -901,14 +901,27 @@ async function llmaCreateThreadInner(assistantId) {
     let creationProject = llmaCodeMode.isCode ? llmaCodeMode.pendingProject : null;
     let stillInDraft = () => !LLMAState.activeThreadId && creationScope == llmaCodeMode.scopeVersion && navigationVersion == llmaThreadNavigationVersion;
     const rewriteCreation = llmaRewriteControls.onThreadCreating();
+    let tools = LLMAState.activeThreadToolsEnabled;
     try {
-        const result = await llmaRequest('LLMAssistantCreateThread', { assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat, ...(creationWorkspace ? { workspaceId: creationWorkspace } : {}), ...(creationProject ? { projectId: creationProject.id, expectedProjectRevision: creationProject.revision } : {}), rememberChat: LLMAState.activeThreadMemoryExtraction !== false, ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {}) });
+        const result = await llmaRequest('LLMAssistantCreateThread', {
+            assistantId: assistantId || '', title: initialTitle, mode: llmaCodeMode.modeForNewChat,
+            ...(creationWorkspace ? { workspaceId: creationWorkspace } : {}),
+            ...(creationProject ? { projectId: creationProject.id, expectedProjectRevision: creationProject.revision } : {}),
+            ...(typeof tools == 'boolean' ? { toolsEnabled: String(tools) } : {}),
+            rememberChat: LLMAState.activeThreadMemoryExtraction !== false,
+            ...(typeof LLMAState.activeThreadAutoEnhance === 'boolean' ? { autoEnhance: llmaRewriteControls.toSwitch(LLMAState.activeThreadAutoEnhance) } : {})
+        });
         if (!result?.success || !result.thread) {
             let error = result?.error || 'Failed to create chat';
             llmaShowToast(error, 'error');
             return stillInDraft() ? false : { navigated: true, error };
         }
         thread = typeof result.thread === 'string' ? JSON.parse(result.thread) : result.thread;
+        if (typeof tools == 'boolean' && thread.toolsEnabled !== tools) {
+            let error = translate('Could not confirm tool access. Your message was not sent.');
+            llmaShowToast(error, 'error');
+            return stillInDraft() ? false : { navigated: true, error };
+        }
         if (creationWorkspace && thread.workspace != creationWorkspace) {
             llmaShowToast(translate('Could not confirm the project workspace. Your message was not sent.'), 'error');
             return stillInDraft() ? false : { navigated: true, error: 'Could not confirm the project workspace' };
@@ -957,15 +970,7 @@ async function llmaCreateThreadInner(assistantId) {
     // Files attached before this chat existed come with it; those waiting in another chat's composer stay there.
     llmaChatDocuments.adopt(thread.id);
 
-    // A Tools toggle flipped before this thread existed (LLMAState.activeThreadToolsEnabled was set
-    // against no thread id) needs to land on the thread now that it has one, BEFORE the caller's first
-    // message goes out — otherwise the override silently never took effect server-side.
-    if (typeof LLMAState.activeThreadToolsEnabled === 'boolean') {
-        try {
-            await llmaRequest('LLMAssistantSetThreadToolsEnabled', { threadId: thread.id, enabled: LLMAState.activeThreadToolsEnabled });
-        } catch { /* best-effort — worst case this send falls back to the assistant default */ }
-    }
-    if (LLMAState.activeThreadId != thread.id) return null;
+    // The first saved version already contains the draft's confirmed tool override.
     if (typeof llmaUpdateToolsToggleBtn === 'function') llmaUpdateToolsToggleBtn();
     // "Don't remember this chat", flipped before the chat existed, was sent with the creation itself (rememberChat), so there is no second call that could fail and leave the chat remembered.
     if (typeof llmaUpdateMemoryToggleBtn === 'function') llmaUpdateMemoryToggleBtn();

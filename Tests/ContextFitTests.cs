@@ -106,6 +106,26 @@ public class ContextFitTests
     }
 
     [Fact]
+    public void TrimmedLocalFollowupKeepsTheImageOnItsJoinedUserTurn()
+    {
+        List<ChatMessageData> fitted = [Msg(0), Msg(1, "assistant"), Msg(2), Msg(3)];
+        fitted[0].Media = [new() { Type = "url", Data = "View/me/old.png" }];
+        fitted[2].Media = [new() { Type = "url", Data = "View/me/portrait.png" }];
+        fitted[3].Content = "Change the background to blue.";
+        List<ChatMessageData> sent = TurnSetupService.PrepareFittedHistory(fitted, 2,
+            new LLMModelInfo { Provider = "hartsy-local" }, ModelContextProfile.Defaults, true, out int omittedMedia);
+        Assert.Equal(4, fitted.Count);
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(1, omittedMedia);
+        Assert.Null(sent[0].Media);
+        Assert.Contains("2 earlier messages", sent[0].Content);
+        Assert.DoesNotContain("2 earlier messages", fitted[0].Content);
+        Assert.Equal("View/me/portrait.png", Assert.Single(sent[^1].Media).Data);
+        Assert.Contains(fitted[3].Content, sent[^1].Content);
+        Assert.Single(fitted[0].Media);
+    }
+
+    [Fact]
     public void CompareFitsEachLaneIndependentlyWithoutChangingSavedHistory()
     {
         List<ChatMessageData> history = Conversation(10);
