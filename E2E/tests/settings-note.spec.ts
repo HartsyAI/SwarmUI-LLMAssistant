@@ -92,6 +92,33 @@ test('a delayed save protects edits back to the original text and kind', async (
     expect(prompts).toBe(2);
 });
 
+test('reopening a saving note waits for its new value', async ({ llm }) => {
+    let path = '**/API/LLMAssistantUpdateMemoryNote';
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    await llm.route(path, async route => {
+        await gate;
+        await route.continue();
+    }, { times: 1 });
+    let field = llm.locator('.llma-memory-edit-text');
+    let text = 'Sketching a green mountain.';
+    let started = llm.waitForRequest(path);
+    try {
+        await field.fill(text);
+        await llm.locator('.llma-memory-edit-save').click();
+        await started;
+        await llm.locator('.llma-memory-edit-cancel').click();
+        await llm.locator('.llma-memory-edit').click();
+        await expect(field).toBeHidden();
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('#llma-memory-list')).toContainText(text);
+    await llm.locator('.llma-memory-edit').click();
+    await expect(field).toHaveValue(text);
+});
+
 test('Escape stays in Saved memories and a reverted or pristine note never prompts on exit', async ({ llm }) => {
     let prompts: string[] = [];
     llm.on('dialog', async dialog => {
