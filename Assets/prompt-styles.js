@@ -17,6 +17,7 @@ class LLMAPromptStyles {
         this.canWriteShared = false;
         /** The rewrite switches the server reports: { auto, chat, generate }, or null before they are read. */
         this.switches = null;
+        this.policyRevision = 0;
         /** The style being edited as the server sent it, or null for a new one (or when the editor is closed). */
         this.editing = null;
     }
@@ -41,7 +42,10 @@ class LLMAPromptStyles {
         this.overrides = reply.overrides || [];
         this.imageModels = reply.imageModels || [];
         this.canWriteShared = !!reply.canWriteShared;
+        while (this.pendingStyleChange) await this.pendingStyleChange;
+        let revision = ++this.policyRevision;
         let policy = await llmaUserAction(() => llmaRequest('LLMAssistantGetRewritePolicy', { entryPoint: 'generate' }), translate('Could not load the rewrite switches'));
+        if (revision != this.policyRevision) return;
         this.switches = policy ? policy.settings : null;
         this.render();
     }
@@ -192,9 +196,9 @@ class LLMAPromptStyles {
             row.querySelector('.llma-style-delete')?.addEventListener('click', () => this.remove(style));
         }
         box.querySelector('.llma-style-add')?.addEventListener('click', () => this.openEditor(null, axis));
-        box.querySelector('.llma-addenda-master')?.addEventListener('change', async event => {
-            await this.savePromptStyleSettings({ llmAddenda: event.target.checked });
-            this.render();
+        box.querySelector('.llma-addenda-master')?.addEventListener('change', event => {
+            let llmAddenda = event.target.checked;
+            this.queueSwitchSave(() => this.savePromptStyleSettings({ llmAddenda }), true);
         });
         for (let row of box.querySelectorAll('li[data-rule-match]')) {
             row.querySelector('.llma-rule-delete').addEventListener('click', () => this.removeRule(axis, row.dataset.ruleMatch));
@@ -203,9 +207,15 @@ class LLMAPromptStyles {
         box.querySelector('.llma-resolve-run')?.addEventListener('click', () => this.resolve(box, axis));
         box.querySelector('.llma-rewrite-run')?.addEventListener('click', () => this.rewrite(box));
         box.querySelector('.llma-rewrite-save')?.addEventListener('click', () => this.saveRewriteModel(box));
-        box.querySelector('.llma-rewrite-auto')?.addEventListener('change', event => this.saveRewriteAuto(event.target.checked));
+        box.querySelector('.llma-rewrite-auto')?.addEventListener('change', event => {
+            let on = event.target.checked;
+            this.queueSwitchSave(() => this.saveRewriteAuto(on));
+        });
         for (let select of box.querySelectorAll('.llma-rewrite-entry')) {
-            select.addEventListener('change', () => this.saveRewriteEntry(select.dataset.entry, select.value));
+            select.addEventListener('change', () => {
+                let { value } = select;
+                this.queueSwitchSave(() => this.saveRewriteEntry(select.dataset.entry, value));
+            });
         }
         box.querySelector('.llma-resolve-model')?.addEventListener('keydown', event => {
             if (event.key == 'Enter') {
@@ -217,11 +227,18 @@ class LLMAPromptStyles {
     /** Switches one chat-model style on or off for the user, then draws again. */
     async setStyleEnabled(style, on) {
         // This preference is one array on the wire. Each edit must start from the preceding committed array.
-        let pending = (this.pendingStyleChange || Promise.resolve()).then(async () => {
+        await this.queueSwitchSave(async () => {
             let disabled = (LLMAState.settings?.promptStyles?.disabled || []).filter(id => id != style.id);
             if (!on) disabled.push(style.id);
             await this.savePromptStyleSettings({ disabled });
-        });
+        }, true);
+    }
+
+    /** Save switches in click order, then redraw once from the last committed values. */
+    async queueSwitchSave(write, redraw = false) {
+        this.policyRevision++;
+        this.redrawAfterSave ||= redraw;
+        let pending = (this.pendingStyleChange || Promise.resolve()).then(write, write);
         this.pendingStyleChange = pending;
         try {
             await pending;
@@ -229,7 +246,10 @@ class LLMAPromptStyles {
         finally {
             if (this.pendingStyleChange == pending) {
                 this.pendingStyleChange = null;
-                this.render();
+                if (this.redrawAfterSave) {
+                    this.redrawAfterSave = false;
+                    this.render();
+                }
             }
         }
     }
@@ -339,7 +359,7 @@ class LLMAPromptStyles {
             return;
         }
         if (!(await llmaSaveSettings({ promptRewrite: { auto: on } }))) {
-            this.render();
+            this.redrawAfterSave = true;
             return;
         }
         if (this.switches) this.switches.auto = on;
@@ -348,7 +368,7 @@ class LLMAPromptStyles {
     /** Sets the switch for one way of generating ('chat' or 'generate') to 'default', 'on' or 'off' in the user's own settings. */
     async saveRewriteEntry(entryPoint, value) {
         if (!await llmaRewriteControls.saveEntryPoint(entryPoint, value)) {
-            this.render();
+            this.redrawAfterSave = true;
         }
         else if (this.switches) {
             this.switches[entryPoint] = value;
