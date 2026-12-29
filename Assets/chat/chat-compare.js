@@ -164,7 +164,8 @@
         // to restore capabilities (including video) and pick up any off-page devices.
         let restoring = [LLMAState.currentModel, LLMAState.compareModelB].some(id => {
             let row = LLMAState.availableModels.find(m => m.id == id);
-            return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged);
+            // The saved id may be a secondary GGUF shard even when the entire picker fits one page.
+            return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged || id.toLowerCase().endsWith('.gguf'));
         });
         // Keep an explicit backend even while its model page is loading. Older replies only saved the device.
         LLMAState.laneBackends = LLMAState.laneBackends || {};

@@ -1,9 +1,13 @@
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using HartsyInference.Core.Runtime;
 using HartsyInference.LLM.Models.Mistral5;
 using HartsyInference.LLM.Models.MossVl;
 using HartsyInference.ModelAssets.Checkpoints;
+using HartsyInference.ModelAssets.Gguf;
 using SwarmUI.Utils;
 
 namespace Hartsy.Extensions.LLMAssistant.Backends;
@@ -37,8 +41,39 @@ internal static class LocalModelDiscovery
     /// implementation detail (a text-only conversion, no tokenizer), never chat models.</summary>
     internal const string QuantCacheFolder = "_gguf-cache";
 
-    /// <summary>A selectable file or checkpoint. GGUF headers are opened only when details are requested.</summary>
-    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null);
+    /// <summary>A selectable file or checkpoint. A verified GGUF split uses part one's id and path for every request.</summary>
+    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null, string[] Parts = null)
+    {
+        internal bool MatchesPath(string path)
+        {
+            StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return FullPath.Equals(path, comparison) || Parts?.Any(p => p.Equals(path, comparison)) == true;
+        }
+
+        internal bool MatchesId(string id) => Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+            || Parts?.Any(p => Path.GetFileName(p).Equals(id, StringComparison.OrdinalIgnoreCase)) == true;
+
+        internal long GgufSizeBytes() => Parts is null ? LinkedFileLength.Of(FullPath) : Parts.Sum(LinkedFileLength.Of);
+    }
+
+    private static readonly Regex SplitName = new(@"\A(.+)-([0-9]{5})-of-([0-9]{5})\.gguf\z", RegexOptions.CultureInvariant);
+
+    /// <summary>Only probe complete filename sets. The engine checks every split.no, count and tensor index.
+    /// Keep separate entries on failure so the loader can report missing or invalid parts on selection.</summary>
+    private static bool IsSplit(string first, int count)
+    {
+        try
+        {
+            using GgufLoader loader = new();
+            loader.Load(first, reuseHeaders: true);
+            return loader.Metadata.GetInteger("split.count") == count;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Logs.Debug($"[LocalModelDiscovery] Could not confirm split GGUF '{first}': {ex.Message}");
+            return false;
+        }
+    }
 
     internal static IEnumerable<string> EnumerateGgufFiles(string folder) =>
         Scan([folder]).Where(e => e.Checkpoint is null).Select(e => e.FullPath);
@@ -47,7 +82,7 @@ internal static class LocalModelDiscovery
         Scan(folders).Where(e => e.Checkpoint is not null).Select(e => e.Checkpoint);
 
     /// <summary>Walk each target once. Keep the user's logical path for model ids, but descend from the resolved
-    /// directory so a junction to an ancestor cannot grow the path forever. Never buffer a directory's files.</summary>
+    /// directory so a junction to an ancestor cannot grow the path forever. Buffer only potential split names per directory.</summary>
     internal static IEnumerable<Entry> Scan(IEnumerable<string> folders, CancellationToken ct = default, Action<string> skipped = null)
         => ScanFolders(folders, ct, skipped, streaming: false);
 
@@ -85,6 +120,7 @@ internal static class LocalModelDiscovery
                     continue;
                 }
                 bool config = false, nativeParams = false, gguf = false;
+                Dictionary<(string Stem, int Count), List<string>> splits = [];
                 using (children)
                 {
                     while (true)
@@ -117,7 +153,24 @@ internal static class LocalModelDiscovery
                             gguf = true;
                             if (!item.Name.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
                             {
-                                yield return new(item.Name, Path.Combine(path, item.Name));
+                                string file = Path.Combine(path, item.Name);
+                                Match match = SplitName.Match(item.Name);
+                                if (match.Success)
+                                {
+                                    int index = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+                                    int count = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+                                    if (count > 1 && index > 0 && index <= count)
+                                    {
+                                        var key = (match.Groups[1].Value, count);
+                                        if (!splits.TryGetValue(key, out List<string> parts))
+                                        {
+                                            splits[key] = parts = [];
+                                        }
+                                        parts.Add(file);
+                                        continue;
+                                    }
+                                }
+                                yield return new(item.Name, file);
                             }
                         }
                         else if (item.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase))
@@ -128,6 +181,20 @@ internal static class LocalModelDiscovery
                         {
                             nativeParams = true;
                         }
+                    }
+                }
+                foreach (var (key, parts) in splits)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    parts.Sort(StringComparer.Ordinal);
+                    if (parts.Count == key.Count && IsSplit(parts[0], key.Count))
+                    {
+                        yield return new(Path.GetFileName(parts[0]), parts[0], Parts: [.. parts]);
+                        continue;
+                    }
+                    foreach (string file in parts)
+                    {
+                        yield return new(Path.GetFileName(file), file);
                     }
                 }
                 // The depth limit applies to checkpoint probes only, never to GGUF discovery.

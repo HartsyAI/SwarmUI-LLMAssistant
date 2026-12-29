@@ -1,5 +1,34 @@
 import { test, expect, reopen } from './fixtures';
 
+test('restoring a conversation maps both secondary GGUF shard ids to one local model', async ({ llm }) => {
+    const part = (index: number) => 'tiny-0000' + index + '-of-00003.gguf';
+    await llm.route('**/API/LLMAssistantGetModels', async route => {
+        let args = route.request().postDataJSON();
+        let models = args.localOnly ? [] : (await (await route.fetch()).json()).models;
+        models.push({ id: part(1), name: 'tiny', provider: 'hartsy-local', backend_id: 42 });
+        await route.fulfill({ json: {
+            success: true, models, warnings: [], scanning: false, nextLocalOffset: -1,
+            selectedLocalId: args.selected == part(2) ? part(1) : null,
+            compareLocalId: args.compare == part(3) ? part(1) : null
+        } });
+    });
+    await reopen(llm);
+    await llm.evaluate(ids => {
+        let state = (0, eval)('LLMAState');
+        state.messages = [{ id: 'question', role: 'user' }];
+        state.allNodes = ids.map((model, lane) => ({
+            role: 'assistant', groupId: 'question', lane, meta: { model }
+        }));
+        (window as any).llmaRestoreCompareFromThread();
+    }, [part(2), part(3)]);
+    for (let selector of ['#llma-model-select', '#llma-model-select-b']) {
+        const picker = llm.locator(selector);
+        await expect(picker).toHaveValue(part(1));
+        await expect(picker.locator('option[value^="tiny-"]')).toHaveCount(1);
+        await expect(picker.locator('option:checked')).toBeEnabled();
+    }
+});
+
 // Generate only requested rows of a million-entry library, with the real remote fixture alongside it.
 test('local model search keeps the picker bounded and restores off-page selections', async ({ llm }) => {
     let row = (i: number) => ({ id: 'local-' + i + '.gguf', name: 'local-' + i, provider: 'hartsy-local', backend_id: 42 });

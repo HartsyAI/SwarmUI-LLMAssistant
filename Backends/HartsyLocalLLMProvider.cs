@@ -1332,7 +1332,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         List<LocalModelDiscovery.Entry> page, string search, int offset, string selected, string compare, CancellationToken deadline)
     {
         List<LocalModelDiscovery.Entry> rows = VisibleRows(page, ActiveCatalog == StreamingCatalog);
-        bool Details(LocalModelDiscovery.Entry e) => e.Id.Equals(selected, StringComparison.OrdinalIgnoreCase) || e.Id.Equals(compare, StringComparison.OrdinalIgnoreCase)
+        bool Details(LocalModelDiscovery.Entry e) => e.MatchesId(selected) || e.MatchesId(compare)
             || (string.IsNullOrEmpty(selected) && offset == 0 && string.IsNullOrEmpty(search) && e == rows[0]);
         List<LLMModelInfo> models = await ReadPageDetailsAsync(() => DescribeModels(rows, Details, deadline), deadline);
         return (models ?? DescribeModels(rows, null, CancellationToken.None), models is null);
@@ -1383,8 +1383,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             {
                 if (checkpoint is null)
                 {
-                    FileInfo file = new(path);
-                    info.SizeBytes = (file.ResolveLinkTarget(true) as FileInfo)?.Length ?? file.Length;
+                    info.SizeBytes = entry.GgufSizeBytes();
                     ct.ThrowIfCancellationRequested();
                     GgufModelFacts facts = ReadGgufModelFacts(path);
                     info.ContextLength = facts.ContextLength;
