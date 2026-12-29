@@ -296,7 +296,7 @@ Both split bars are draggable and remember their width; double-click resets them
 | `↑` / `↓` | Move through the chat list (when a chat row has focus) |
 | `Esc` | Close popovers, the asset viewer, or settings |
 | `/` | Tool picker (in the composer) |
-| `Enter` / `Shift+Enter` | Send / newline (swap with the **Enter to Send** setting) |
+| `Enter` / `Shift+Enter` | Enter sends when **Enter to Send** is enabled. Shift+Enter always adds a line. Ctrl+Enter or Cmd+Enter always sends. |
 | `Ctrl/Cmd + Enter` | Send, regardless of the **Enter to Send** setting |
 
 ### Compare two models
@@ -972,7 +972,6 @@ Example:
 | Context Window | `0` | The most tokens the model can hold, if the model's own listing is wrong or silent; `0` uses the listing. |
 | Shorten Long Chats | `true` | Summarize the start of a chat on its own once it fills **Shorten At** of the window. See [Long chats](#long-chats). |
 | Shorten At | `0.8` | The share of the window (0.5 to 0.95) that triggers it. |
-| Stream | `true` | WebSocket streaming. |
 | Vision Image Max Size | `1536` | Long-edge cap in px, clamped to 256–2048. |
 | Largest File (MB) | `10` | `documentMaxMb`, 1 to 32. Chat attachments and files added to the knowledge library. See [Documents](#documents). |
 | Most PDF Pages | `200` | `documentMaxPages`, 1 to 1,000. |

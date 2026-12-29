@@ -19,6 +19,9 @@ class LLMAImageTools {
             return;
         }
         this.loaded = null;
+        model.disabled = true;
+        max.disabled = true;
+        let request = this.request = {};
         let defaults;
         try {
             defaults = await llmaRequest('LLMAssistantGetImageDefaults', {});
@@ -26,6 +29,7 @@ class LLMAImageTools {
         catch (e) {
             return;
         }
+        if (this.request != request) return;
         this.loaded = defaults;
         max.value = defaults.maxImages;
         max.max = defaults.hardMaxImages;
@@ -53,6 +57,8 @@ class LLMAImageTools {
         catch (e) {
             failed = true;
         }
+        if (this.loaded != defaults) return;
+        select.disabled = false;
         let saved = defaults.personalDefaultModel || '';
         if (saved && !names.includes(saved)) {
             names.push(saved);
@@ -66,22 +72,33 @@ class LLMAImageTools {
         }
     }
 
-    /** Saves what changed. Returns false when the server refused (an unknown model, or no right to change the limit), after telling the user. */
-    async save() {
+    /** Do not treat the empty selector as a request to clear the saved model while it is loading. */
+    get dirty() {
+        return Object.keys(this.changes()).length > 0;
+    }
+
+    changes() {
         let model = document.getElementById('llma-s-image-default-model');
         let max = document.getElementById('llma-s-image-batch-max');
         if (!model || !max || !this.loaded) {
-            return true;
+            return {};
         }
         let body = {};
         let wanted = model.value.trim();
-        if (wanted != (this.loaded.personalDefaultModel || '')) {
+        if (!model.disabled && wanted != (this.loaded.personalDefaultModel || '')) {
             body.defaultModel = wanted;
         }
         let count = parseInt(max.value, 10);
         if (!max.disabled && Number.isFinite(count) && count != this.loaded.maxImages) {
             body.maxImages = count;
         }
+        return body;
+    }
+
+    async save() {
+        let model = document.getElementById('llma-s-image-default-model');
+        let max = document.getElementById('llma-s-image-batch-max');
+        let body = this.changes();
         if (Object.keys(body).length == 0) {
             return true;
         }
@@ -89,8 +106,8 @@ class LLMAImageTools {
         if (!reply) {
             return false;
         }
-        this.loaded = reply;
-        model.value = reply.personalDefaultModel || '';
+        Object.assign(this.loaded, reply);
+        if (!model.disabled) model.value = reply.personalDefaultModel || '';
         if (typeof autoSelectWidth == 'function') {
             autoSelectWidth(model);
         }

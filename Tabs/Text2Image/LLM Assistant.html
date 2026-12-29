@@ -317,7 +317,7 @@
                     </div>
                     <div class="llma-input-footer">
                         <button type="button" class="llma-tool-access" id="llma-tool-access"></button>
-                        <span class="llma-input-hint translate" id="llma-input-hint">Enter to send &middot; Shift+Enter for newline &middot; / for tools</span>
+                        <span class="llma-input-hint" id="llma-input-hint"></span>
                         <span class="llma-char-count" id="llma-char-count"></span>
                     </div>
                 </div>
@@ -811,7 +811,8 @@
             <!-- Each button shows only where it applies (llmaUpdateSettingsFooter); the footer goes when neither does. -->
             <div class="llma-modal-footer llma-settings-footer">
                 <button class="basic-button translate" id="llma-settings-save">Save &amp; Close</button>
-                <button class="basic-button" id="llma-settings-reset">Reset Defaults</button>
+                <button class="basic-button translate" id="llma-settings-reset">Reset My Defaults</button>
+                <button class="basic-button translate" id="llma-settings-reset-shared" style="display:none;">Reset Shared Defaults</button>
             </div>
         </div>
     </div>

@@ -75,8 +75,7 @@ class LLMAPromptStyles {
         if (typeof LLMAState == 'undefined' || !LLMAState.settings) {
             return;
         }
-        LLMAState.settings.promptStyles = { ...(LLMAState.settings.promptStyles || {}), ...change };
-        await llmaSaveSettings();
+        await llmaSaveSettings({ promptStyles: change });
     }
 
     /** Draws both sections. */
@@ -329,11 +328,11 @@ class LLMAPromptStyles {
         if (typeof LLMAState == 'undefined' || !LLMAState.settings) {
             return;
         }
-        LLMAState.settings.promptRewrite = { ...(LLMAState.settings.promptRewrite || {}), auto: on };
-        if (this.switches) {
-            this.switches.auto = on;
+        if (!(await llmaSaveSettings({ promptRewrite: { auto: on } }))) {
+            this.render();
+            return;
         }
-        await llmaSaveSettings();
+        if (this.switches) this.switches.auto = on;
     }
 
     /** Sets the switch for one way of generating ('chat' or 'generate') to 'default', 'on' or 'off' in the user's own settings. */
@@ -349,8 +348,8 @@ class LLMAPromptStyles {
             return;
         }
         let model = box.querySelector('.llma-rewrite-model').value.trim();
-        LLMAState.settings.promptRewrite = { ...(LLMAState.settings.promptRewrite || {}), model: model };
-        await llmaSaveSettings();
+        box.querySelector('.llma-rewrite-result').textContent = '';
+        if (!(await llmaSaveSettings({ promptRewrite: { model } }))) return;
         box.querySelector('.llma-rewrite-result').textContent = model ? translate('Saved: this chat model will rewrite prompts.') : translate('Saved: the default chat model will rewrite prompts.');
     }
 

@@ -33,9 +33,17 @@ public static class SettingsEndpoints
     /// <summary>Envelope keys that are never part of the settings blob itself.</summary>
     private static readonly string[] EnvelopeKeys = ["session_id", "settings", "scope"];
 
+    /// <summary>Missing scope selects the personal layer. Never turn an unrecognized scope into a personal reset.</summary>
+    internal static bool TryReadScope(JObject rawInput, out bool shared)
+    {
+        JToken scope = rawInput?["scope"];
+        shared = string.Equals(scope?.ToString(), SettingsService.ScopeShared, StringComparison.OrdinalIgnoreCase);
+        return scope is null || shared || string.Equals(scope.ToString(), SettingsService.ScopePersonal, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Resolves the settings object from a save request: the <c>settings</c> field as an object,
-    /// as a JSON string, or — for callers that pass settings fields at the top level — the raw input with
-    /// the envelope keys stripped. Returns null when <c>settings</c> is present but unparseable.</summary>
+    /// as a JSON string, or the raw input for legacy callers. <see cref="FilterIncoming"/> removes
+    /// envelope keys from all three forms. Returns null when <c>settings</c> is present but unparseable.</summary>
     private static JObject ParseSettingsPayload(JObject rawInput)
     {
         JToken raw = rawInput?["settings"];
@@ -55,35 +63,32 @@ public static class SettingsEndpoints
                 return null;
             }
         }
-        JObject topLevel = rawInput is null ? [] : (JObject)rawInput.DeepClone();
-        foreach (string key in EnvelopeKeys)
-        {
-            topLevel.Remove(key);
-        }
-        return topLevel;
+        // Legacy callers can send a flat patch only when there is no settings envelope.
+        return raw is null ? rawInput : null;
     }
 
-    /// <summary>The keys that are never saved through <c>LLMAssistantSaveSettings</c>: the dicts that have their own routes with explicit scope
-    /// (<c>assistants</c>, <c>tools</c>), <c>hooks</c> and <c>mcpServers</c>, whose routes check <c>llm_hook_command</c>, <c>llm_mcp_manage</c> and
-    /// <c>llm_shared_write</c>. The
-    /// client sends back the merged settings it was given, so without this an ordinary save would copy the shared layer's hooks into the user's
-    /// own, resurrect a hook deleted since the page loaded, and let a shared write plant a command hook without the command permission.</summary>
-    internal static readonly string[] OwnRouteKeys = ["assistants", "tools", "hooks", "mcpServers", "workspaceRoots", "trustedWorkspaces", "styleOverrides", "memoryPause", "memoryRetention", "memoryAdmin", "imageTools", Services.Usage.UsageSettings.Key];
+    /// <summary>Only dedicated routes may edit these fields. A stale copy of the merged view must never
+    /// pin inherited model limits, undo memory preferences or restore removed integrations.</summary>
+    internal static readonly string[] OwnRouteKeys =
+    [
+        "assistants", "tools", "imageTools", Services.Usage.UsageSettings.Key, ContextProfileService.ModelsKey,
+        .. SettingsService.ServerOnlyKeys, .. SettingsService.UserOnlyKeys, .. SettingsService.PrivacySharedKeys
+    ];
 
     /// <summary>A copy of a saved settings payload without <see cref="OwnRouteKeys"/>.</summary>
-    internal static JObject FilterIncoming(JObject incoming)
+    internal static JObject FilterIncoming(JObject incoming, bool shared = false)
     {
         JObject filtered = (JObject)incoming.DeepClone();
-        foreach (string key in OwnRouteKeys)
+        foreach (string key in OwnRouteKeys.Concat(EnvelopeKeys))
         {
             filtered.Remove(key);
         }
-        // The user's own switches (memoryExtraction) are changed only by their own route (LLMAssistantSetMemorySettings): a page that saves its copy of the settings back would otherwise silently
-        // restore a switch that was turned off meanwhile.
-        foreach (string key in SettingsService.UserOnlyKeys)
+        if (!shared)
         {
-            filtered.Remove(key);
+            // Code instructions and workspace templates are configured only on the server's shared layer.
+            filtered.Remove(CodeModePromptService.SettingsKey);
         }
+        SettingsService.NormalizeCompanionButtons(filtered);
         return filtered;
     }
 
@@ -94,8 +99,10 @@ public static class SettingsEndpoints
         {
             return new JObject { ["success"] = false, ["error"] = "settings must be an object or a JSON string." };
         }
-        string scope = rawInput["scope"]?.ToString();
-        bool wantsShared = string.Equals(scope, SettingsService.ScopeShared, StringComparison.OrdinalIgnoreCase);
+        if (!TryReadScope(rawInput, out bool wantsShared))
+        {
+            return new JObject { ["success"] = false, ["error"] = "scope must be personal or shared." };
+        }
         if (wantsShared && session.User?.HasPermission(LLMAssistantAPI.PermSharedWrite) != true)
         {
             return new JObject { ["success"] = false, ["error"] = "Shared writes require llm_shared_write permission." };
@@ -104,7 +111,7 @@ public static class SettingsEndpoints
         // with explicit scope, so that a SaveSettings call doesn't accidentally wipe one layer's
         // dicts when the UI sends a merged view back. This keeps SaveSettings focused on scalar
         // preferences like preferredModel, parameters, activeAssistantId, instructions, featureMappings.
-        JObject filtered = FilterIncoming(incoming);
+        JObject filtered = FilterIncoming(incoming, wantsShared);
         JObject saved;
         if (wantsShared)
         {
@@ -140,8 +147,10 @@ public static class SettingsEndpoints
     /// shared baseline to factory defaults.</summary>
     public static async Task<JObject> LLMAssistantResetSettings(Session session, JObject rawInput)
     {
-        string scope = rawInput?["scope"]?.ToString();
-        bool wantsShared = string.Equals(scope, SettingsService.ScopeShared, StringComparison.OrdinalIgnoreCase);
+        if (!TryReadScope(rawInput, out bool wantsShared))
+        {
+            return new JObject { ["success"] = false, ["error"] = "scope must be personal or shared." };
+        }
         if (wantsShared)
         {
             if (session.User?.HasPermission(LLMAssistantAPI.PermSharedWrite) != true)

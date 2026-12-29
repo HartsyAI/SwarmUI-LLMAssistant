@@ -578,18 +578,24 @@ function llmaEscapeHtml(str) {
               .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 }
 
-// -- ID Generation --
-// Reads a whole number from a numeric input, clamped to the element's own min/max, so a range lives only in the markup
-// (typing past max does not invalidate .value). NaN (empty field) reads as 0.
-function llmaReadBoundedInt(id) {
-    const el = document.getElementById(id);
-    const n = parseInt(el?.value, 10);
-    if (!Number.isFinite(n)) return 0;
-    const min = el.min !== '' ? parseInt(el.min, 10) : -Infinity;
-    const max = el.max !== '' ? parseInt(el.max, 10) : Infinity;
-    return Math.min(Math.max(n, min), max);
+/** Clamp a number to the field's own limits. An empty field uses the fallback and a valid zero survives. */
+function llmaReadBoundedNumber(id, fallback) {
+    let field = document.getElementById(id);
+    let value = field?.valueAsNumber;
+    if (!Number.isFinite(value)) {
+        return fallback;
+    }
+    let min = field.min == '' ? -Infinity : Number(field.min);
+    let max = field.max == '' ? Infinity : Number(field.max);
+    return Math.min(Math.max(value, min), max);
 }
 
+/** Whole-number inputs share the same range checks. */
+function llmaReadBoundedInt(id, fallback = 0) {
+    return Math.trunc(llmaReadBoundedNumber(id, fallback));
+}
+
+// -- ID Generation --
 function llmaGenerateId() {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -989,7 +995,7 @@ const LLMA_DEFAULT_SETTINGS = {
     // Server-canonical key is "parameters" (see C# SettingsService.DefaultSettings); it must match, or the
     // General-tab defaults silently don't apply to requests.
     parameters: {
-        temperature:        0.8,
+        temperature:        1.0,
         maxTokens:          4096,
         topP:               0.9,
         seed:               -1,
@@ -1007,7 +1013,6 @@ const LLMA_DEFAULT_SETTINGS = {
         contextWindow:      0,
         autoCompact:        true,
         compactThreshold:   0.8,
-        stream:             true,
     },
     ui: {
         markdownEnabled: true,

@@ -159,18 +159,19 @@ function llmaCompanionSetupDrag(root) {
         cfg.offsetX = Math.round(offsetX);
         cfg.offsetY = Math.round(offsetY);
         llmaCompanionApplyPosition();
-        llmaCompanionPersistThrottled();
+        llmaCompanionPersistThrottled({ corner, offsetX: cfg.offsetX, offsetY: cfg.offsetY });
     });
 }
 
-function llmaCompanionPersistThrottled() {
+function llmaCompanionPersistThrottled(changes) {
     const s = llmaCompanionState();
+    s.pendingChanges = { ...s.pendingChanges, ...changes };
     if (s.saveTimer) clearTimeout(s.saveTimer);
     s.saveTimer = setTimeout(() => {
         s.saveTimer = null;
-        // Use the existing scalar-settings save path. The server's filter strips
-        // assistants/tools but lets `companion` through to the personal layer.
-        llmaSaveSettings?.();
+        let companion = s.pendingChanges;
+        s.pendingChanges = null;
+        llmaSaveSettings({ companion });
     }, LLMA_COMPANION_SAVE_THROTTLE_MS);
 }
 
@@ -234,7 +235,7 @@ function llmaCompanionToggleExpanded() {
     if (cfg.expanded) {
         setTimeout(() => document.getElementById('llma-companion-input')?.focus(), 50);
     }
-    llmaCompanionPersistThrottled();
+    llmaCompanionPersistThrottled({ expanded: cfg.expanded });
 }
 
 function llmaCompanionApplyPortrait() {

@@ -13,7 +13,8 @@ test('the general settings are core input groups made of core inputs', async ({ 
     let form = llm.locator('#llma-settings-general-form');
     await expect(form.locator('.input-group')).toHaveCount(5);
     await expect(form.locator('.auto-slider-box')).toHaveCount(4);
-    await expect(form.locator('.auto-checkbox')).toHaveCount(5);
+    await expect(form.locator('.auto-checkbox')).toHaveCount(4);
+    await expect(form.locator('#llma-s-stream')).toHaveCount(0);
     // Core's tab and toggle markup, not custom classes.
     await expect(llm.locator('.llma-modal-tabs.nav.nav-tabs .nav-link').first()).toBeVisible();
 });
@@ -63,7 +64,7 @@ test('changed settings save, persist and show again when the dialog reopens', as
     await expect(llm.locator('#llma-s-max-tokens')).toHaveValue('2048');
     await expect(llm.locator('#llma-s-markdown')).not.toBeChecked();
     await expect(llm.locator('#llma-s-temperature_rangeslider')).toHaveValue('1.1');
-    // Put Markdown back for the specs that follow. The reset button does not: here it resets the shared layer, and these are the user's own.
+    // Restore just Markdown for the specs that follow without resetting other personal preferences.
     let restored = await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ ui: { markdownEnabled: true } }) });
     expect(restored.settings.ui.markdownEnabled).toBe(true);
 });
@@ -77,11 +78,19 @@ test('companion settings: toggles and the persona and corner dropdowns', async (
     await llm.locator('#llma-s-companion-corner').selectOption('top-left');
     await llm.locator('#llma-s-companion-chat-idle-min').fill('12');
     await llm.locator('#llma-settings-save').click();
+    await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
     let saved = await api(llm, 'LLMAssistantGetSettings');
     expect(saved.settings.companion.corner).toBe('top-left');
     expect(saved.settings.companion.chatter.idleMinutes).toBe(12);
     await openSettings(llm);
+    // Even admins can reset only their own settings. Intercept the reset to keep unrelated fixtures intact.
+    let resetPath = '**/API/LLMAssistantResetSettings';
+    await llm.route(resetPath, route => route.fulfill({ json: { success: true } }));
+    llm.once('dialog', dialog => dialog.accept());
+    let request = llm.waitForRequest(resetPath);
     await llm.locator('#llma-settings-reset').click();
+    expect((await request).postDataJSON().scope).toBe('personal');
+    await expect(llm.locator('.llma-toast.success')).toContainText('Personal settings reset');
 });
 
 test('the per-chat parameters popover applies to the next request', async ({ llm }) => {
