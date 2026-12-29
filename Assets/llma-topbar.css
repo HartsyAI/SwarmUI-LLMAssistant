@@ -72,6 +72,12 @@
     width: 18px;
     height: 18px;
 }
+.llma-topbar .llma-settings-launcher:disabled {
+    cursor: progress;
+    opacity: 0.35;
+    background: transparent;
+    border-color: transparent;
+}
 .llma-icon-btn:hover {
     background: var(--background-soft);
     opacity: 1;
