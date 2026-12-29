@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO;
 using System.Net.WebSockets;
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
@@ -19,7 +20,8 @@ public static class SnapshotEndpoints
         }
         string model = rawInput["model"]?.ToString();
         string question = rawInput["question"]?.ToString().Trim();
-        if (string.IsNullOrWhiteSpace(model) || !int.TryParse(rawInput["backend_id"]?.ToString(), out int backendId) || backendId < 0
+        if (string.IsNullOrWhiteSpace(model) || Path.IsPathRooted(model)
+            || !int.TryParse(rawInput["backend_id"]?.ToString(), out int backendId) || backendId < 0
             || string.IsNullOrEmpty(question) || question.Length > 2000 || !TryFrame(rawInput["image"]?.ToString(), out string data))
         {
             return new JObject { ["error"] = "Choose a local model, one PNG up to 1280 pixels per side and a question up to 2000 characters." };
@@ -27,13 +29,14 @@ public static class SnapshotEndpoints
         // The general dispatcher can fall back to a remote provider when a backend disappears.
         HartsyLocalLLMProvider local = LLMProviderRegistry.All.OfType<HartsyLocalLLMProvider>()
             .FirstOrDefault(candidate => ((IIndexedModelProvider)candidate).BackendId == backendId);
-        if (local is null || !Matches(((IIndexedModelProvider)local).Find(model, true), model, backendId))
+        LLMModelInfo selected = ((IIndexedModelProvider)local)?.Find(model, true);
+        if (!Matches(selected, model, backendId))
         {
             return new JObject { ["error"] = "The selected local vision model is unavailable." };
         }
         using CancellationTokenSource turn = new(TimeSpan.FromMinutes(5));
         ChatEndpoints.CancelToolTurnOnClose(socket, turn, runsTools: true);
-        ExtendedLLMInput input = new() { Model = model, BackendId = backendId, RequestSession = session, UserMessage = question, MaxTokens = 1024 };
+        ExtendedLLMInput input = new() { Model = selected.Id, BackendId = backendId, RequestSession = session, UserMessage = question, MaxTokens = 1024 };
         input.Messages.Add(new LLMMessage
         {
             Role = LLMRoles.User,
@@ -58,8 +61,8 @@ public static class SnapshotEndpoints
     }
 
     internal static bool Matches(LLMModelInfo info, string model, int backendId)
-        => info?.Provider == "hartsy-local" && info.Id == model && info.BackendId == backendId
-            && info.Metadata?.GetValueOrDefault("vision") == "true";
+        => info?.Provider == "hartsy-local" && info.BackendId == backendId && info.Metadata?.GetValueOrDefault("vision") == "true"
+            && (info.Id == model || info.GgufPartIds?.Contains(model, StringComparer.Ordinal) == true);
 
     /// <summary>Bound the encoded size and PNG dimensions before the provider decodes the image.</summary>
     internal static bool TryFrame(string uri, out string data)

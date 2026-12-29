@@ -24,7 +24,6 @@ public static class ModelEndpoints
     {
         List<ILLMProvider> providers = LLMProviderRegistry.All.ToList();
         JArray models = [], warnings = [];
-        string selectedLocalId = null, compareLocalId = null;
         int next = -1;
         bool scanning = false;
         // Full listings run concurrently, including local providers on the compatibility path.
@@ -43,9 +42,6 @@ public static class ModelEndpoints
                     Math.Min(localLimit, 250), selected, compare, refresh && session.User.HasPermission(Permissions.ControlModelRefresh));
                 next = page.Next;
                 scanning = page.Scanning;
-                // A saved chat can name any part. Send only the canonical id, never the local paths.
-                selectedLocalId = page.Rows.FirstOrDefault(e => e.Parts is not null && e.MatchesId(selected))?.Id;
-                compareLocalId = page.Rows.FirstOrDefault(e => e.Parts is not null && e.MatchesId(compare))?.Id;
                 if (page.Skipped > 0)
                 {
                     warnings.Add(page.Skipped == 1
@@ -88,8 +84,6 @@ public static class ModelEndpoints
             ["success"] = true,
             ["models"] = models,
             ["warnings"] = warnings,
-            ["selectedLocalId"] = selectedLocalId,
-            ["compareLocalId"] = compareLocalId,
             ["nextLocalOffset"] = next,
             ["scanning"] = scanning
         };

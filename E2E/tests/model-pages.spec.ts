@@ -5,20 +5,24 @@ test('restoring a conversation maps both secondary GGUF shard ids to one local m
     await llm.route('**/API/LLMAssistantGetModels', async route => {
         let args = route.request().postDataJSON();
         let models = args.localOnly ? [] : (await (await route.fetch()).json()).models;
-        models.push({ id: part(1), name: 'tiny', provider: 'hartsy-local', backend_id: 42 });
+        models.push({
+            id: part(1), name: 'tiny', provider: 'hartsy-local', backend_id: 42,
+            gguf_parts: [part(1), part(2), part(3)], metadata: { devices: 'cuda:0,cpu' }
+        });
         await route.fulfill({ json: {
-            success: true, models, warnings: [], scanning: false, nextLocalOffset: -1,
-            selectedLocalId: args.selected == part(2) ? part(1) : null,
-            compareLocalId: args.compare == part(3) ? part(1) : null
+            success: true, models, warnings: [], scanning: false, nextLocalOffset: -1
         } });
     });
     await reopen(llm);
     await llm.evaluate(ids => {
         let state = (0, eval)('LLMAState');
+        state.activeThreadId = null;
         state.messages = [{ id: 'question', role: 'user' }];
         state.allNodes = ids.map((model, lane) => ({
-            role: 'assistant', groupId: 'question', lane, meta: { model }
+            id: 'reply-' + lane, role: 'assistant', content: 'test', groupId: 'question', lane,
+            meta: { model, backendId: 42, device: lane ? 'cpu' : 'cuda:0' }
         }));
+        (window as any).llmaRenderCompareGroupHistory('question');
         (window as any).llmaRestoreCompareFromThread();
     }, [part(2), part(3)]);
     for (let selector of ['#llma-model-select', '#llma-model-select-b']) {
@@ -27,6 +31,23 @@ test('restoring a conversation maps both secondary GGUF shard ids to one local m
         await expect(picker.locator('option[value^="tiny-"]')).toHaveCount(1);
         await expect(picker.locator('option:checked')).toBeEnabled();
     }
+    const lanes = llm.locator('#llma-messages .llma-compare-device-sel');
+    await expect(lanes).toHaveCount(2);
+    await expect(lanes.first()).toHaveValue('42|cuda:0');
+    await expect(lanes.last()).toHaveValue('42|cpu');
+    await expect(lanes.last()).toHaveAttribute('data-model', part(1));
+    await llm.locator('[data-msg-id="reply-1"]').getByText('Keep this one', { exact: true }).dispatchEvent('click');
+    await expect.poll(() => llm.evaluate(() => {
+        const state = (0, eval)('LLMAState');
+        return [state.compareMode, state.currentModel, state.allNodes[1].meta.model];
+    })).toEqual([false, part(1), part(3)]);
+    await expect(llm.locator('#llma-model-select')).toHaveValue(part(1));
+    // An exact remote id still wins over a local alias.
+    expect(await llm.evaluate(legacy => {
+        const state = (0, eval)('LLMAState');
+        const remote = { provider: 'openai', id: legacy };
+        return (0, eval)('llmaCanonicalModelId')(legacy, [...state.availableModels, remote]);
+    }, part(2))).toEqual(part(2));
 });
 
 // Generate only requested rows of a million-entry library, with the real remote fixture alongside it.

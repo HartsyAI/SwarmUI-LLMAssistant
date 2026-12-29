@@ -1359,6 +1359,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
             LLMModelInfo info = new()
             {
                 Id = entry.Id,
+                GgufPartIds = entry.PartIds,
                 Name = checkpoint?.Name ?? Path.GetFileNameWithoutExtension(path),
                 Provider = "hartsy-local",
                 BackendId = AbstractBackendData?.ID ?? -1,

@@ -21,13 +21,24 @@ internal sealed class LocalModelCatalog
         {
             lock (Entries)
             {
-                Entries.Add(entry);
-                ById.TryAdd(entry.Id, entry);
-                if (entry.Parts is not null)
+                // A prior root may have only part one. Redirecting this set's other ids to it would load the wrong file.
+                if (entry.PartIds?.Any(ById.ContainsKey) == true)
                 {
                     foreach (string file in entry.Parts)
                     {
-                        ById.TryAdd(Path.GetFileName(file), entry);
+                        Entry separate = new(Path.GetFileName(file), file, Parts: entry.Parts, SeparateId: true);
+                        Entries.Add(separate);
+                        ById.TryAdd(separate.Id, separate);
+                    }
+                    return;
+                }
+                Entries.Add(entry);
+                ById.TryAdd(entry.Id, entry);
+                if (entry.PartIds is not null)
+                {
+                    foreach (string id in entry.PartIds)
+                    {
+                        ById.TryAdd(id, entry);
                     }
                 }
             }
@@ -76,7 +87,7 @@ internal sealed class LocalModelCatalog
                 {
                     Entry e = Entries[i++];
                     if (!string.IsNullOrEmpty(search) && !e.Id.Contains(search, StringComparison.OrdinalIgnoreCase)
-                        && e.Parts?.Any(p => Path.GetFileName(p).Contains(search, StringComparison.OrdinalIgnoreCase)) != true)
+                        && e.PartIds?.Any(id => id.Contains(search, StringComparison.OrdinalIgnoreCase)) != true)
                     {
                         continue;
                     }

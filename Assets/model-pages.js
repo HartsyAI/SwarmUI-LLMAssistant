@@ -30,11 +30,8 @@ class LLMAModelPages {
         if (localOnly) {
             result.models.push(...LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'));
         }
-        // Older chats may name a later GGUF part. Preserve any exact match from another provider.
-        const resolve = (id, canonical) => id && canonical && !result.models.some(m => m.id == id)
-            && result.models.some(m => m.provider == 'hartsy-local' && m.id == canonical) ? canonical : id;
-        const resolvedA = resolve(selected, result.selectedLocalId);
-        const resolvedB = resolve(compare, result.compareLocalId);
+        const resolvedA = llmaCanonicalModelId(selected, result.models);
+        const resolvedB = llmaCanonicalModelId(compare, result.models);
         if (resolvedA != selected) LLMAState.currentModel = resolvedA;
         if (resolvedB != compare) LLMAState.compareModelB = resolvedB;
         if (result.scanning) {

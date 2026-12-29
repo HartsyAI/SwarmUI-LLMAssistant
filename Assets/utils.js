@@ -595,6 +595,13 @@ function llmaGenerateId() {
 }
 
 // -- Model labels --
+/** Resolve historical GGUF part names only through the local catalog. Exact ids (including remote ones) win. */
+function llmaCanonicalModelId(id, models = LLMAState.availableModels) {
+    if (typeof id != 'string' || !id || !models || models.some(m => m.id === id)) return id;
+    const key = id.toLowerCase();
+    return models.find(m => m.provider === 'hartsy-local' && m.gguf_parts?.some(part => part.toLowerCase() === key))?.id || id;
+}
+
 /**
  * A short, consistent label for a backend's device or placement text: "cuda:0" and "GPU cuda" both read "GPU 0". A device reached through
  * another API says which ("Vulkan GPU 0", "Metal GPU"), so it is not taken for the CUDA device of the same number. Text naming no device

@@ -41,17 +41,19 @@ internal static class LocalModelDiscovery
     /// implementation detail (a text-only conversion, no tokenizer), never chat models.</summary>
     internal const string QuantCacheFolder = "_gguf-cache";
 
-    /// <summary>A selectable file or checkpoint. A verified GGUF split uses part one's id and path for every request.</summary>
-    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null, string[] Parts = null)
+    /// <summary>A verified GGUF split shares one id unless that would change filename precedence between roots.</summary>
+    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null, string[] Parts = null, bool SeparateId = false)
     {
+        internal string[] PartIds { get; } = SeparateId ? null : Parts?.Select(p => Path.GetFileName(p)).ToArray();
+
         internal bool MatchesPath(string path)
         {
             StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            return FullPath.Equals(path, comparison) || Parts?.Any(p => p.Equals(path, comparison)) == true;
+            return FullPath.Equals(path, comparison) || (PartIds is not null && Parts.Any(p => p.Equals(path, comparison)));
         }
 
         internal bool MatchesId(string id) => Id.Equals(id, StringComparison.OrdinalIgnoreCase)
-            || Parts?.Any(p => Path.GetFileName(p).Equals(id, StringComparison.OrdinalIgnoreCase)) == true;
+            || PartIds?.Contains(id, StringComparer.OrdinalIgnoreCase) == true;
 
         internal long GgufSizeBytes() => Parts is null ? LinkedFileLength.Of(FullPath) : Parts.Sum(LinkedFileLength.Of);
     }

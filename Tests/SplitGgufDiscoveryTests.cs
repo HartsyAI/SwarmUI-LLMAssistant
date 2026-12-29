@@ -1,4 +1,6 @@
 using Hartsy.Extensions.LLMAssistant.Backends;
+using Hartsy.Extensions.LLMAssistant.LLMs;
+using Hartsy.Extensions.LLMAssistant.WebAPI;
 using HartsyInference.Core.Tensors;
 using HartsyInference.ModelAssets.Gguf;
 using Xunit;
@@ -58,6 +60,46 @@ public sealed class SplitGgufDiscoveryTests : IDisposable
         Assert.Equal(first, (await catalog.FindEntryAsync(roots, Path.GetFileName(last), default)).FullPath);
         Assert.Equal(first, Assert.Single(LocalModelDiscovery.ScanWithStreaming(roots)).FullPath);
         Assert.Equal("qwen4exp", HartsyLocalLLMProvider.ReadGgufModelFacts(first).Family);
+    }
+
+    [Fact]
+    public void OnlyVerifiedShardNamesAreAcceptedByTheSelectedLocalVisionBackend()
+    {
+        string first = Part(1), second = Part(2), last = Part(3);
+        var row = Assert.Single(LocalModelDiscovery.Scan([_root]));
+        LLMModelInfo model = new() { Provider = "hartsy-local", Id = row.Id, BackendId = 3, GgufPartIds = row.PartIds };
+        Assert.Equal(new[] { first, second, last }.Select(p => Path.GetFileName(p)), model.ToJson()["gguf_parts"].ToObject<string[]>());
+        string alias = Path.GetFileName(second);
+        Assert.False(SnapshotEndpoints.Matches(model, alias, 3));
+        model.Metadata["vision"] = "true";
+        Assert.True(SnapshotEndpoints.Matches(model, alias, 3));
+        Assert.False(SnapshotEndpoints.Matches(model, second, 3));
+        Assert.False(SnapshotEndpoints.Matches(model, "dir/" + alias, 3));
+        Assert.False(SnapshotEndpoints.Matches(model, "tiny-00004-of-00003.gguf", 3));
+        Assert.False(SnapshotEndpoints.Matches(model, alias, 4));
+        model.Provider = "remote";
+        Assert.False(SnapshotEndpoints.Matches(model, alias, 3));
+    }
+
+    [Fact]
+    public async Task EarlierIncompleteSetCannotCaptureALaterSetsShard()
+    {
+        string first = Part(1), second = Part(2), last = Part(3);
+        string earlier = Directory.CreateDirectory(Path.Combine(_root, "earlier")).FullName;
+        string incomplete = Path.Combine(earlier, Path.GetFileName(first));
+        File.Copy(first, incomplete);
+        LocalModelCatalog catalog = new(_ => { });
+        string[] roots = [earlier, _root];
+        var (index, scan) = catalog.Open(roots);
+        await scan;
+        Assert.Equal(incomplete, index.Find(Path.GetFileName(first)).FullPath);
+        Assert.Equal(first, index.Find(first).FullPath);
+        var row = Assert.Single(index.Page(Path.GetFileName(second), 0, 10).Rows);
+        Assert.Equal(second, row.FullPath);
+        Assert.Null(row.PartIds);
+        Assert.Equal(new[] { first, second, last }.Sum(p => new FileInfo(p).Length), row.GgufSizeBytes());
+        Assert.Same(row, await catalog.FindEntryAsync(roots, Path.GetFileName(second), default));
+        Assert.Equal(last, index.Find(Path.GetFileName(last)).FullPath);
     }
 
     [Theory]
