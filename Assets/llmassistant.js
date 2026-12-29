@@ -99,6 +99,8 @@ async function llmaInit() {
     llmaContextUI.buildOverlay();
     llmaA11y.setup();
     document.getElementById('llma-settings-btn').disabled = false;
+    llmaQuickSettingsReady = true;
+    llmaSyncQuickSettings();
 
     // Restore the last active thread from session state if present and still exists.
     const resumeThreadId = sessionState.activeThreadId;
@@ -116,8 +118,6 @@ async function llmaInit() {
             llmaShowWelcome();
         }
     }
-    // Quick settings belong to the restored chat or the new draft, whichever is active now.
-    document.getElementById('llma-params-btn').disabled = false;
     llmaUpdateModelStatus();
     // The first-run guide: the server says whether this user should see it. Not awaited, so the chat is usable meanwhile.
     llmaOnboarding.init();
@@ -668,6 +668,19 @@ function llmaUpdateAttachAvailability() {
 }
 
 // -- Params Popover --
+let llmaQuickSettingsReady = false;
+
+/** A chat switch must never let the previous chat's open form apply values to the new one. */
+function llmaSyncQuickSettings() {
+    let button = document.getElementById('llma-params-btn');
+    if (!button) return;
+    button.disabled = !llmaQuickSettingsReady || llmaThreadLoading;
+    if (button.disabled) {
+        document.getElementById('llma-params-popover').style.display = 'none';
+        button.classList.remove('active');
+    }
+}
+
 function llmaSetupParamsPopover() {
     const btn     = document.getElementById('llma-params-btn');
     const popover = document.getElementById('llma-params-popover');

@@ -166,7 +166,7 @@ async function llmaSetActiveLeaf(leafId, opts = {}) {
     }
     if (llmaLeafCoordinator.users.has(threadId)) { llmaLeafCoordinator.notify(threadId); return; }
     // The same leaf can be selected again before the first request finishes.
-    const navigationVersion = ++llmaThreadNavigationVersion;
+    const navigationVersion = llmaInvalidateThreadNavigation();
     const stillSelected = () => navigationVersion == llmaThreadNavigationVersion
         && LLMAState.activeThreadId === threadId && LLMAState.activeLeafId === leafId;
     LLMAState.activeLeafId = leafId;
@@ -867,8 +867,14 @@ function llmaBeginRenameThread(itemEl) {
 // -- Create Thread --
 // An older chat fetch must not replace a newer selection or fresh chat.
 let llmaThreadNavigationVersion = 0;
-function llmaInvalidateThreadNavigation() {
+let llmaThreadLoading = false;
+
+/** Only the newest chat selection owns the loading state. A new draft cancels any pending selection. */
+function llmaInvalidateThreadNavigation(loading = false) {
     llmaThreadNavigationVersion++;
+    llmaThreadLoading = loading;
+    llmaSyncQuickSettings();
+    return llmaThreadNavigationVersion;
 }
 
 // Server creates the thread (assigns id/timestamps/title); we trust the returned blob.
@@ -1010,7 +1016,7 @@ async function llmaSwitchThread(threadId) {
         return;
     }
 
-    const navigationVersion = ++llmaThreadNavigationVersion;
+    const navigationVersion = llmaInvalidateThreadNavigation(true);
 
     try {
         await llmaLeafCoordinator.settled(threadId);
@@ -1105,6 +1111,12 @@ async function llmaSwitchThread(threadId) {
     } catch {
         if (navigationVersion == llmaThreadNavigationVersion) {
             llmaShowToast('Failed to load chat', 'error');
+        }
+    }
+    finally {
+        if (navigationVersion == llmaThreadNavigationVersion) {
+            llmaThreadLoading = false;
+            llmaSyncQuickSettings();
         }
     }
 }
