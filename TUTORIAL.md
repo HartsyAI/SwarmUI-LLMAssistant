@@ -36,11 +36,11 @@ Open **Server > Backends**. Pick one option under **Add new backend of type** an
 
 The screenshots use an isolated test server and scripted replies. Your models, assistants and available controls may differ.
 
-1. Open **LLM Assistant**. If you see the setup guide, use **Check again** after changing a backend. The starter set is optional.
+1. Open **LLM Assistant**. If the guide says you need a backend, connect one and choose **Check again** under **Setup details**. If you see **Start your first chat**, you can type immediately or choose an example. You can edit the example before sending it. The starter set is optional.
 
-   ![The setup guide checks backend and model availability above the optional starter set](Assets/screenshots/first-chat-setup.png)
+   ![The first chat offers two editable prompts and optional setup details](Assets/screenshots/first-chat-setup.png)
 
-2. Pick an assistant if a gallery appears. Choose a model in the model picker. Leave **Ask** selected while learning the tools. Check which service runs the model before sharing anything private. Tool approvals are separate from sending chat messages to that service.
+2. Pick an assistant if a gallery appears. Choose a model in the model picker. Leave **Ask** selected while learning the tools. Select the status below the message box to check the model route and external tools. **Local API** can still forward messages to a hosted provider. Tool approvals are separate from sending chat messages to that service.
 3. Try *I hand you a brass key with three notches. What does it open?* Press **Enter** to send. Use **Shift+Enter** for a new line.
 4. In the same conversation ask *What are you holding?* The assistant can use earlier messages in this chat. You can return to it from the sidebar.
 
@@ -48,10 +48,10 @@ The screenshots use an isolated test server and scripted replies. Your models, a
 
 ## 4. Try one feature at a time
 
-- Open **Instructions** to inspect the prepared system prompt and tool descriptions. Use **Thinking** to see what the model supports. **Display** controls visibility of reasoning already returned by the model.
-- Type `/` in the message box to explore enabled tools. Look for **List Files** (`file_list`) to list your assistant folder. Leave the path empty for the top level. Code mode has its own workspace tools. Tool availability depends on the assistant and server. Review any proposed action before approving it.
+- Open **Instructions** to inspect the prepared system prompt, estimated token costs and tool descriptions. If you enabled **Smart Tool Selection** under **Settings > Models**, check which tools were omitted for this request here too. Use **Thinking** to see what the model supports. **Display** controls visibility of reasoning already returned by the model.
+- Select **Tools** and search for *folder*. You can also type `/` in the message box. Choose **List Files** (`file_list`) to list your assistant folder. Leave the path empty for the top level. Code mode has its own workspace tools. Tool availability depends on the assistant and server. Review any proposed action before approving it.
 
-  ![Typing a slash shows available tools and descriptions above the message box](Assets/screenshots/first-chat-tools.png)
+  ![Searching for folder shows List Files, which browses the assistant folder](Assets/screenshots/first-chat-tools.png)
 
 - Open **Settings > Assistants** to create a character or change its instructions. For a conversation that needs no tools, turn tools off for that assistant.
 - Use the paperclip to attach a [document](README.md#documents) or an [image](README.md#vision). Image understanding requires a compatible model.
