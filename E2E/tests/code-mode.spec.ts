@@ -109,18 +109,22 @@ test('a new coding chat keeps its displayed workspace through first-message appr
     ]);
     await send(llm, 'start first');
     await expect(lastAssistant(llm)).toContainText('First ready.');
+    await expect(llm.locator('.llma-code-add-instructions')).toBeVisible();
     await llm.locator('#llma-new-thread-btn').click();
+    await expect(llm.locator('.llma-code-add-instructions')).toHaveCount(0);
     await expect(picker).toHaveValue('user:' + name);
     await setMode(llm, 'ask');
     await send(llm, 'write in new chat');
     let approval = llm.locator('.llma-tool-approval');
     await expect(approval).toContainText('Workspace: ' + name);
     await expect(picker).toHaveValue('user:' + name);
+    await expect(llm.locator('.llma-code-add-instructions')).toBeVisible();
     await llm.screenshot({ path: testInfo.outputPath('draft-workspace-approval.png') });
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:' + name);
     await approval.locator('button[data-decision=allow]').click();
     await expect(lastAssistant(llm)).toContainText('Written.');
+    await expect(llm.locator('.llma-code-tree')).toContainText('draft-workspace.txt');
     let listed = await api(llm, 'LLMAssistantListWorkspaceFiles', { threadId });
     expect(JSON.stringify(listed)).toContain('draft-workspace.txt');
 });
@@ -541,12 +545,42 @@ test('explicit conversion asks first, preserves the chat and clears its old grou
     expect((await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread.mode).toBe('chat');
     await openMenu();
     await llm.locator(`.llma-chat-organize[data-id="${id}"]`).getByRole('button', { name: 'Move to Code' }).click();
-    await confirmConvertedWorkspace(llm, dialog.getByRole('button', { name: 'Move to Code' }));
+    // Hold the server confirmation open. No listing should start with a missing or stale scope.
+    let listings: { threadId: string; expectedScope: string; expectedWorkspace: string }[] = [];
+    llm.on('request', request => {
+        if (request.url().endsWith('/API/LLMAssistantListWorkspaceFiles')) listings.push(request.postDataJSON());
+    });
+    let release!: () => void;
+    let gate = new Promise<void>(resolve => release = resolve);
+    let binding = false;
+    await llm.route('**/API/LLMAssistantBindLegacyWorkspace', async route => {
+        binding = true;
+        await gate;
+        await route.continue();
+    }, { times: 1 });
+    let confirming = confirmConvertedWorkspace(llm, dialog.getByRole('button', { name: 'Move to Code' }));
+    try {
+        await expect.poll(() => binding).toBe(true);
+        await expect(llm.locator('#llma-code-body')).toHaveText('Confirm this chat’s workspace to view its files.');
+        await expect(llm.locator('#llma-send-btn')).toBeDisabled();
+        expect(listings).toHaveLength(0);
+    }
+    finally {
+        release();
+        await confirming;
+    }
     await expect(dialog).toBeHidden();
     await expect(llm.locator('#llma-mode-code')).toBeChecked();
     await expect(row).toBeVisible();
     let moved = (await api(llm, 'LLMAssistantGetThread', { threadId: id })).thread;
     expect(moved.mode).toBe('code');
+    expect(moved.scopeToken).toBeTruthy();
+    await expect(llm.locator('#llma-send-btn')).toBeEnabled();
+    await expect(llm.locator('.llma-code-add-instructions')).toBeVisible();
+    expect(listings.length).toBeGreaterThan(0);
+    for (let listing of listings) {
+        expect(listing).toMatchObject({ threadId: id, expectedScope: moved.scopeToken, expectedWorkspace: 'user:default' });
+    }
     expect(moved.approvalMode).toBe('ask');
     expect(moved.messages.some((m: any) => m.content == 'conversion hello')).toBe(true);
     let org = (await api(llm, 'LLMAssistantGetChatOrganization')).organization;
