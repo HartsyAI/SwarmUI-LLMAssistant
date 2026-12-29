@@ -1091,6 +1091,23 @@ test('a chat in Code mode is told how to work and what its approval mode allows,
     expect(JSON.stringify(plain.messages)).not.toContain('Code workspace note');
 });
 
+test('Code mode warns when the chat has tools on but no code tools are offered', async ({ llm }) => {
+    await resetCodeTools(llm);
+    await reopen(llm);
+    await goCode(llm);
+    const toggle = llm.locator('#llma-tools-toggle-btn');
+    if (await toggle.getAttribute('aria-pressed') === 'false') {
+        await toggle.click();
+    }
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await setScenarios([turn('describe this workspace', [], 'Reply without tools.')]);
+    await send(llm, 'describe this workspace');
+    await expect(llm.locator('.llma-toast')).toContainText('No code tools are available for this turn');
+    await expect(lastAssistant(llm)).toContainText('Reply without tools.');
+    const request = (await mockRequests()).findLast(r => JSON.stringify(r.messages ?? []).includes('describe this workspace'));
+    expect((request.tools ?? []).some((t: any) => t.function.name.startsWith('code_'))).toBe(false);
+});
+
 test('coding instructions do not advertise disabled workspace tools', async ({ llm }, testInfo) => {
     let tools = (await api(llm, 'LLMAssistantGetTools')).tools as any[];
     for (let tool of tools.filter(t => t.id.startsWith('code_') && t.id !== 'code_read')) {
@@ -1101,6 +1118,7 @@ test('coding instructions do not advertise disabled workspace tools', async ({ l
     await setScenarios([turn('inspect available tools', [], 'Ready.')]);
     await send(llm, 'inspect available tools');
     await expect(lastAssistant(llm)).toContainText('Ready.');
+    await expect(llm.locator('.llma-toast', { hasText: 'No code tools are available for this turn' })).toHaveCount(0);
     let request = (await mockRequests()).findLast(r => (r.tools ?? []).length > 0 && JSON.stringify(r.messages ?? []).includes('inspect available tools'));
     let names = request.tools.map((t: any) => t.function.name);
     expect(names).toContain('code_read');

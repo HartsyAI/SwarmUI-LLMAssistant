@@ -20,6 +20,10 @@ public static class CodeModeService
         return IsCodeThread(thread) && !pinnedOff && user is not null && user.HasPermission(WebAPI.LLMAssistantAPI.PermCodeMode);
     }
 
+    /// <summary>Check the actual offer, including handler aliases, after the chat's tool restrictions.</summary>
+    internal static bool MissingCodeTools(bool toolsOn, JObject thread, User user, List<JObject> tools)
+        => toolsOn && BringsCodeTools(thread, user) && !ProjectInstructionsService.HasCodeTool(tools);
+
     /// <summary>The tools already chosen for a chat, plus the code tools a code-mode chat brings (each once, and only if it is enabled in the tool list).</summary>
     public static List<JObject> WithCodeTools(List<JObject> enabled, JObject thread, JObject settings, User user)
     {

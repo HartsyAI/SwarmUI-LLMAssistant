@@ -384,6 +384,10 @@
                     return;
                 }
                 takenUp(data);
+                if (data.codeToolsMissing) {
+                    llmaWarnMissingCodeTools();
+                    return;
+                }
                 if (data.toolsUnsupported) {
                     llmaWarnToolsUnsupported(wsPayload.threadId, data.toolsUnsupported);
                     return;

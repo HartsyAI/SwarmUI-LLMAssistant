@@ -563,6 +563,10 @@
                     }
                     return;
                 }
+                if (data.codeToolsMissing) {
+                    llmaWarnMissingCodeTools();
+                    return;
+                }
                 if (data.toolsUnsupported) {
                     llmaWarnToolsUnsupported(payload.threadId, data.toolsUnsupported);
                     return;
@@ -865,6 +869,7 @@
     window.llmaDropUnstored   = llmaDropUnstored;
     window.llmaTakeBack       = llmaTakeBack;
     window.llmaPutBackText    = llmaPutBackText;
+    window.llmaWarnMissingCodeTools = () => llmaShowToast('No code tools are available for this turn. Check the workspace tools in Settings > Tools.', 'warning');
     window.llmaWarnToolsUnsupported = llmaWarnToolsUnsupported;
     window.llmaBuildPayload   = llmaBuildPayload;
     window.llmaStreamResponse = llmaStreamResponse;
