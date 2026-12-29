@@ -1,4 +1,24 @@
-import { test, expect, api } from './fixtures';
+import { test, expect, api, reopen } from './fixtures';
+
+test('personal settings do not offer shared edits when shared write permission is absent', async ({ llm }) => {
+    for (let routeName of ['GetAssistants', 'GetImageDefaults', 'GetContextProfile']) {
+        await llm.route('**/API/LLMAssistant' + routeName, async route => {
+            let response = await route.fetch();
+            await route.fulfill({ response, json: { ...await response.json(), canWriteShared: false } });
+        });
+    }
+    await reopen(llm);
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-reset-area > summary').click();
+    await expect(llm.locator('#llma-settings-reset')).toBeVisible();
+    await expect(llm.locator('#llma-settings-reset-shared')).toBeHidden();
+    await llm.locator('.llma-modal-tab[data-tab="images"]').click();
+    await expect(llm.locator('#llma-s-image-default-model')).toBeEnabled();
+    await expect(llm.locator('#llma-s-image-batch-max')).toBeDisabled();
+    await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
+    await llm.locator('#llma-create-asst-btn').click();
+    await expect(llm.locator('#llma-asst-scope-shared')).toBeHidden();
+});
 
 test('refresh keeps image drafts, and retry only submits the settings that failed', async ({ llm }) => {
     let before = await api(llm, 'LLMAssistantGetImageDefaults');
