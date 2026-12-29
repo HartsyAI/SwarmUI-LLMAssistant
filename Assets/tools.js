@@ -77,20 +77,37 @@ function llmaQueueToolToggle(tool) {
     });
 }
 
+/** Filter only the rendered rows. The chat and assistant editor need the complete catalog. */
+function llmaFilterToolList() {
+    let search = document.getElementById('llma-tool-search').value.trim().toLowerCase();
+    let status = document.getElementById('llma-tool-status').value;
+    let shown = 0;
+    for (let row of document.querySelectorAll('#llma-tool-list .llma-tool-list-item')) {
+        let matches = (row.dataset.toolId + ' ' + row.querySelector('.llma-tool-list-name').textContent).toLowerCase().includes(search);
+        let state = row.classList.contains('disabled') ? 'disabled' : 'enabled';
+        row.hidden = !matches || !!status && state != status;
+        if (!row.hidden) shown++;
+    }
+    document.getElementById('llma-tool-results').textContent = !LLMAState.tools.length ? ''
+        : shown ? `${shown} / ${LLMAState.tools.length} ${translate('tools')}` : translate('No matching tools. Clear the search or change the filter.');
+}
+
 // -- Render Tool List (Settings Tab) --
 function llmaRenderToolList() {
     const container = document.getElementById('llma-tool-list');
     if (!container) return;
 
     if (!LLMAState.tools.length) {
-        container.innerHTML = `<div class="llma-empty-state">${translate('No tools available.')}</div>`;
+        container.innerHTML = `<div class="llma-empty-state">${translate(LLMAState.loadErrors.tools ? 'Could not load tools. Reopen this section to retry.' : 'No tools available.')}</div>`;
+        llmaFilterToolList();
         return;
     }
 
     let html = '';
     for (const tool of LLMAState.tools) {
         const disabled = tool.enabled === false;
-        const builtInBadge = tool.isBuiltIn ? ` <span class="llma-builtin-badge">(${translate('built-in')})</span>` : '';
+        let name = llmaEscapeHtml(tool.name || tool.id);
+        let access = tool.externalAccess ? translate('External access') : tool.externalAccess == null ? translate('Access unknown') : translate('No external access listed');
         // A tool from an MCP server is managed on the MCP Servers tab: it says which server it is from and offers no edit or delete here.
         const sourceBadge = tool.isDynamic ? ` <span class="llma-scope-badge llma-scope-shared" title="${translate('From an MCP server. Manage it on the MCP Servers tab.')}">${llmaEscapeHtml(tool.serverName || tool.source)}</span>` : '';
         const scopeBadge = tool._scope === 'shared'
@@ -99,24 +116,27 @@ function llmaRenderToolList() {
         html += `
             <div class="llma-tool-list-item${disabled ? ' disabled' : ''}" data-tool-id="${llmaEscapeHtml(tool.id)}">
                 <div class="llma-tool-list-info">
-                    <div class="llma-tool-list-name">${llmaEscapeHtml(tool.name || tool.id)}${builtInBadge}${sourceBadge}${tool.isDynamic ? '' : scopeBadge}</div>
-                    <div class="llma-tool-list-desc">${llmaEscapeHtml(tool.description || '')}</div>
-                    <div class="llma-tool-list-meta">
-                        <span class="llma-tool-badge">${llmaEscapeHtml(tool.handlerType || 'builtin')}</span>
-                        <span class="llma-tool-badge">${llmaEscapeHtml(tool.id)}</span>
-                    </div>
+                    <div class="llma-tool-list-name">${name}${sourceBadge}${tool.isDynamic ? '' : scopeBadge}</div>
+                    <div class="small">${tool.externalAccess ? '↗ ' : ''}${access}</div>
+                    <details class="llma-tool-details">
+                        <summary>${translate('Details')} · ${llmaEscapeHtml(tool.id)}</summary>
+                        <div class="llma-tool-list-desc">${llmaEscapeHtml(tool.description || '')}</div>
+                        <span class="llma-tool-badge">${tool.isBuiltIn ? translate('Built-in') : llmaEscapeHtml(tool.handlerType || tool.source || 'custom')}</span>
+                        ${tool.isDynamic ? translate('Manage this tool in MCP servers.') : ''}
+                    </details>
                 </div>
                 <div class="llma-tool-list-actions">
-                    ${tool.isDynamic ? '' : `<label class="llma-tool-toggle" title="${translate(disabled ? 'Disabled' : 'Enabled')}">
-                        <input type="checkbox" class="llma-tool-enable" data-tool-id="${llmaEscapeHtml(tool.id)}" ${disabled ? '' : 'checked'}>
+                    ${tool.isDynamic ? translate(disabled ? 'Off' : 'On') : `<label class="llma-tool-toggle" title="${translate(disabled ? 'Disabled' : 'Enabled')}">
+                        <input type="checkbox" aria-label="${translate('Enable')} ${name}" class="llma-tool-enable" data-tool-id="${llmaEscapeHtml(tool.id)}" ${disabled ? '' : 'checked'}>
                         <span>${translate(disabled ? 'Off' : 'On')}</span>
                     </label>
-                    <button class="basic-button llma-tool-edit" data-tool-id="${llmaEscapeHtml(tool.id)}">${translate('Edit')}</button>`}
-                    ${tool.isBuiltIn || tool.isDynamic ? '' : `<button class="basic-button llma-tool-delete" data-tool-id="${llmaEscapeHtml(tool.id)}">${translate('Delete')}</button>`}
+                    <button class="basic-button llma-tool-edit" aria-label="${translate('Edit')} ${name}" data-tool-id="${llmaEscapeHtml(tool.id)}">${translate('Edit')}</button>`}
+                    ${tool.isBuiltIn || tool.isDynamic ? '' : `<button class="basic-button llma-tool-delete" aria-label="${translate('Delete')} ${name}" data-tool-id="${llmaEscapeHtml(tool.id)}">${translate('Delete')}</button>`}
                 </div>
             </div>`;
     }
     container.innerHTML = html;
+    llmaFilterToolList();
 
     container.querySelectorAll('.llma-tool-enable').forEach(el => {
         el.addEventListener('change', () => {
@@ -132,6 +152,7 @@ function llmaRenderToolList() {
                 label.querySelector('span').textContent = translate(el.checked ? 'On' : 'Off');
             }
             llmaQueueToolToggle(tool);
+            llmaFilterToolList();
         });
     });
     container.querySelectorAll('.llma-tool-edit').forEach(btn => {
@@ -147,13 +168,34 @@ function llmaRenderToolList() {
 }
 
 // -- Tool Editor --
+let llmaToolBaseline = new Map();
+
+/** Ignore test arguments, which never form part of a saved tool. */
+function llmaToolFieldValue(field) {
+    return field.type == 'checkbox' ? field.checked : field.value;
+}
+
+function llmaToolDraftDirty() {
+    if (!llmaToolEditorIsOpen()) return false;
+    for (let [field, original] of llmaToolBaseline) {
+        if (llmaToolFieldValue(field) !== original) return true;
+    }
+    return false;
+}
+
+function llmaDiscardToolEditor() {
+    if (llmaToolDraftDirty() && !confirm(translate('Discard unsaved changes?'))) return false;
+    document.getElementById('llma-tool-editor').style.display = 'none';
+    return true;
+}
+
 function llmaOpenCreateToolEditor() {
     llmaShowToolEditor(null);
 }
 
 function llmaShowToolEditor(tool) {
     const editor = document.getElementById('llma-tool-editor');
-    if (!editor) return;
+    if (!editor || !llmaDiscardToolEditor()) return;
     editor.style.display = '';
     llmaEditingToolId = tool ? tool.id : null;
 
@@ -222,6 +264,15 @@ function llmaShowToolEditor(tool) {
     // Per-user tool config (eg generate_image's default preset, file_write's extra extensions).
     // Only meaningful for built-in tools that opt in via LLMA_TOOLS_WITH_CONFIG.
     llmaSetupToolConfigPanel(tool);
+    llmaToolBaseline.clear();
+    for (let field of editor.querySelectorAll('input, select, textarea')) {
+        if (field.id != 'llma-tool-test-args' && !field.closest('.llma-tool-config-section')) {
+            llmaToolBaseline.set(field, llmaToolFieldValue(field));
+        }
+    }
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    editor.scrollIntoView({ block: 'start' });
 }
 
 // -- Per-tool config panel --
@@ -287,6 +338,7 @@ async function llmaPopulateImagePresetConfig() {
     } catch {
         sel.innerHTML = `<option value="">${translate('(failed to load presets)')}</option>`;
     }
+    if (llmaEditingToolId == 'generate_image') llmaToolBaseline.set(sel, sel.value);
 }
 
 async function llmaPopulateFileWriteConfig() {
@@ -300,6 +352,7 @@ async function llmaPopulateFileWriteConfig() {
             input.value = extras.join(', ');
         }
     } catch { /* leave empty */ }
+    if (llmaEditingToolId == 'file_write') llmaToolBaseline.set(input, input.value);
 }
 
 async function llmaPopulateRateLimitConfig(toolId) {
@@ -310,9 +363,11 @@ async function llmaPopulateRateLimitConfig(toolId) {
     input.placeholder = `${translate('Default:')} ${LLMA_TOOL_DEFAULT_RATE_LIMITS[toolId] ?? '?'}${translate('/hour')}`;
     try {
         const res = await llmaRequest('LLMAssistantGetToolConfig', { toolId });
+        if (toolId != llmaEditingToolId) return;
         const val = res?.config?.rateLimitPerHour;
         if (typeof val === 'number') input.value = String(val);
     } catch { /* leave blank — falls back to the default shown in the placeholder */ }
+    if (toolId == llmaEditingToolId) llmaToolBaseline.set(input, input.value);
 }
 
 // Reads the current values out of the visible config block(s) and sends them to the server.
@@ -418,7 +473,7 @@ async function llmaDeleteTool(id) {
             llmaShowToast(result.error || 'Failed to delete tool', 'error');
             return;
         }
-        document.getElementById('llma-tool-editor').style.display = 'none';
+        if (llmaEditingToolId == id) document.getElementById('llma-tool-editor').style.display = 'none';
         await llmaLoadTools();
         llmaShowToast('Tool deleted', 'info');
     } catch {
@@ -452,15 +507,13 @@ async function llmaTestTool() {
 
 // -- Setup Tools Tab --
 function llmaSetupToolsTab() {
+    document.getElementById('llma-tool-search')?.addEventListener('input', llmaFilterToolList);
+    document.getElementById('llma-tool-status')?.addEventListener('change', llmaFilterToolList);
     document.getElementById('llma-create-tool-btn')?.addEventListener('click', llmaOpenCreateToolEditor);
     document.getElementById('llma-tool-save')?.addEventListener('click', llmaSaveToolFromEditor);
     document.getElementById('llma-tool-delete')?.addEventListener('click', () => llmaDeleteTool(llmaEditingToolId));
-    document.getElementById('llma-tool-cancel')?.addEventListener('click', () => {
-        document.getElementById('llma-tool-editor').style.display = 'none';
-    });
-    document.getElementById('llma-tool-editor-close')?.addEventListener('click', () => {
-        document.getElementById('llma-tool-editor').style.display = 'none';
-    });
+    document.getElementById('llma-tool-cancel')?.addEventListener('click', llmaDiscardToolEditor);
+    document.getElementById('llma-tool-editor-close')?.addEventListener('click', llmaDiscardToolEditor);
     document.getElementById('llma-tool-test-run')?.addEventListener('click', llmaTestTool);
 }
 

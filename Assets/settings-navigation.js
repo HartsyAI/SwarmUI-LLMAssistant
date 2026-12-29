@@ -98,7 +98,8 @@ class LLMASettingsNavigation {
         if (!tab) return;
         let same = tab.classList.contains('active');
         if (!same && (llmaAsstEditorIsOpen() || llmaToolEditorIsOpen())) {
-            if (!confirm(translate('Discard unsaved changes?'))) return;
+            let dirty = llmaToolEditorIsOpen() ? llmaToolDraftDirty() : llmaAssistantEditorDirty();
+            if (dirty && !confirm(translate('Discard unsaved changes?'))) return;
             document.getElementById('llma-asst-editor').style.display = 'none';
             document.getElementById('llma-tool-editor').style.display = 'none';
         }

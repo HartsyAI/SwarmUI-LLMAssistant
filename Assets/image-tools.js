@@ -1,8 +1,8 @@
 /**
- * The image defaults in the General tab of the settings dialog: the default image model generate_image uses when nothing else names one, and
+ * Image generation settings: the default image model generate_image uses when nothing else names one, and
  * the most images one call may make. They live behind their own routes (LLMAssistantGetImageDefaults / LLMAssistantSetImageDefaults), not the
  * settings blob, because the limit is a server setting that needs llm_shared_write. The inputs are built by settings-forms.js; this file fills
- * them when the dialog opens and saves them with "Save & Close".
+ * them on first visit to Image generation and saves them with the other preferences.
  */
 class LLMAImageTools {
 
@@ -29,7 +29,10 @@ class LLMAImageTools {
         }
         this.loaded = null;
         model.disabled = true;
+        model.replaceChildren();
         max.disabled = true;
+        max.value = '';
+        max.title = '';
         let request = this.request = {};
         let defaults;
         try {
@@ -38,7 +41,7 @@ class LLMAImageTools {
         catch (e) {
             if (this.request == request) {
                 this.request = null;
-                llmaShowToast('Could not load image defaults. Reopen Image generation to retry.', 'error');
+                llmaShowToast('Could not load image defaults. Select Refresh model list to retry.', 'error');
             }
             return;
         }
@@ -51,8 +54,26 @@ class LLMAImageTools {
         await this.fillModels(model, defaults);
     }
 
-    /** Fills the dropdown with "none" and the installed models (the first 100 the server lists), keeping a saved model that is no longer installed so it is shown rather than silently dropped. A failed listing leaves just those. */
-    async fillModels(select, defaults) {
+    /** Reload model names without resetting the user's in-progress model choice or the shared limit. */
+    async refresh() {
+        let button = document.getElementById('llma-reload-image-models');
+        let select = document.getElementById('llma-s-image-default-model');
+        button.disabled = true;
+        try {
+            if (!this.loaded) {
+                if (!this.request) await this.load();
+            }
+            else if (!select.disabled) {
+                await this.fillModels(select, this.loaded, true);
+            }
+        }
+        finally {
+            button.disabled = false;
+        }
+    }
+
+    /** Cache the catalog in the selector for this visit, preserving any unlisted model. */
+    async fillModels(select, defaults, refresh = false) {
         let names = [];
         let failed = false;
         try {
@@ -72,8 +93,12 @@ class LLMAImageTools {
             failed = true;
         }
         if (this.loaded != defaults) return;
+        if (failed && refresh) {
+            llmaShowToast('Could not refresh image models. The previous list is still available.', 'error');
+            return;
+        }
         select.disabled = false;
-        let saved = defaults.personalDefaultModel || '';
+        let saved = refresh ? select.value : defaults.personalDefaultModel || '';
         if (saved && !names.includes(saved)) {
             names.push(saved);
         }

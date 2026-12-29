@@ -265,7 +265,7 @@ The frame goes to the selected local backend on your Swarm server, which might b
 
 **The guide** opens by itself over an empty chat for a new user: one who has never dismissed it, sent a message or been seen with chats. It says what is ready, with the same numbers as the [setup check](#headless): a running **LLM backend**, a **chat model** to pick, the **tools** you can use, and **embeddings** (optional). With no backend it says to add one under `Server > Backends` and has a button that opens that page (a user who may not add backends is told to ask an administrator). It recommends no engine or provider.
 - **It blocks nothing.** The message box, chat list and settings stay usable, and the assistant gallery and chats with messages hide it. **Skip for now** closes it, **Start chatting** (shown once a message can be sent), the first reply you ask for (a message, an edit or a regenerate) or the first tool you run in a chat finishes it; **Check again** asks the backends for their models again after you changed something.
-- **Per user, and kept on the server** (`new`, `pending`, `skipped` or `completed`), apart from your settings, so a settings reset does not bring it back. A new user who already has chats is saved as `completed`, so deleting them all does not start a first run. `Settings > Chat defaults` > **Show the guide again** runs it for anyone.
+- **Per user, and kept on the server** (`new`, `pending`, `skipped` or `completed`), apart from your settings, so a settings reset does not bring it back. A new user who already has chats is saved as `completed`, so deleting them all does not start a first run. `Settings > Chat defaults > Setup checks and getting started` > **Show the guide again** runs it for anyone.
 
 **Starter set.** One click in the guide adds three assistants (**General Assistant**, **Image Prompt Helper**, **Researcher**), four prompt snippets as [slash commands](#skills-and-commands) (`/enhance-prompt`, `/video-prompt`, `/random-prompt`, `/write-instructions`) and two example chats. The general and prompt-helper instructions and the four snippets are the instruction texts the extension already ships; the researcher's instruction and the example chats were written for the set (no model produced them).
 - **Ordinary personal items.** Edit or delete them like anything you made.
@@ -325,7 +325,7 @@ When a chat reaches **80%** of the window (`Shorten At`), the start of it is rep
 
 Under each reply is its token count (**Reply**), and its cost once you have given that model a price. The bar above the chat shows the same for the whole chat (**Chat total**: every branch and compare lane, since each one was billed). Click either figure for the details: input, cached and output tokens, the price used, and the totals for **this session** (since the browser tab first opened the page), **today** and **this week** (from Monday, in your browser's time zone, or in UTC when the server does not know that zone). A server that sends a running total with every streamed event is counted once, by its last report. `Show Token Count` in `Settings > Chat defaults` hides the figures.
 
-- **Prices are yours to enter**, in `Settings > Usage & costs`: input, output and cached input **per million tokens** for each model id, plus a currency label. No price table ships with the extension. The model id must match the model list exactly, and the table does not tell two backends offering the same id apart. A cached price left empty charges cached input as ordinary input. Premiums some providers charge for *writing* a cache, per-request fees and tiered prices are not modelled, so treat a cost as a close guide rather than your bill.
+- **Prices are yours to enter**, in `Settings > Usage & costs > Cost settings`: input, output and cached input **per million tokens** for each model id, plus a currency label. No price table ships with the extension. The model id must match the model list exactly, and the table does not tell two backends offering the same id apart. A cached price left empty charges cached input as ordinary input. Premiums some providers charge for *writing* a cache, per-request fees and tiered prices are not modelled, so treat a cost as a close guide rather than your bill.
 - **A model with no price shows tokens only.** A chat or period that mixes priced and unpriced replies shows the cost of the priced ones and says so.
 - **Counts come from the backend** when it reports them (`stream_options.include_usage` on OpenAI-compatible endpoints). A reply with no report (some servers, or a reply you stopped) is estimated at about four characters a token and marked `~` and **estimated**; the estimate leaves out the system prompt, tool definitions and attachments, so it is usually low. A turn that was stopped or failed after only part of its usage was reported (an earlier tool round, say) is marked **incomplete**, and so are the chat and period totals that include it.
 - **Costs are worked out when shown**, from the saved token counts at today's prices: editing a price changes past figures too.
@@ -714,7 +714,7 @@ Your own documents, kept on the server and searched by the assistant. Add files 
 
 Two things for knowing the setup works and for using the assistant from a script.
 
-**Setup check** (`Settings > Chat defaults`, at the foot): **Check setup** looks at the whole setup and says, for each part, whether it is fine and what to do if it is not: LLM backends and models, the preferred model, tools (including a tool that points at a handler that does not exist, and tools the user may not run), MCP servers, hooks (including ones that cannot be read and so do nothing), skills, the knowledge library, schedules (including a scheduler that is not running and schedules that skipped runs), sessions, and whether the extension's data folder can be written. Each check has a status (`ok`, `warn`, `fail`, `info` for "not set up, which is fine"), a detail and a fix; the report has the worst one as `overall`.
+**Setup check** (`Settings > Chat defaults > Setup checks and getting started`): **Check setup** looks at the whole setup and says, for each part, whether it is fine and what to do if it is not: LLM backends and models, the preferred model, tools (including a tool that points at a handler that does not exist, and tools the user may not run), MCP servers, hooks (including ones that cannot be read and so do nothing), skills, the knowledge library, schedules (including a scheduler that is not running and schedules that skipped runs), sessions, and whether the extension's data folder can be written. Each check has a status (`ok`, `warn`, `fail`, `info` for "not set up, which is fine"), a detail and a fix; the report has the worst one as `overall`.
 - **It only reads.** It starts no connection (an MCP server that is not connected is reported as it is, not connected for the check), loads no model, opens no session and changes nothing. **Deep check** also asks each backend for its model list again and tries the knowledge library's embedding model (one short text), which are requests to other servers, so it is a separate button and a separate flag (`deep: true`); the cached model lists are left alone.
 - **It does not leak.** Anyone with `llm_chat` can run it, so it gives counts and statuses: an MCP server's error text (which can hold a command line) is included only for a user who may manage MCP servers, and a storage failure says only that a file could not be created, never the folder.
 - Route `LLMAssistantReadiness` (`deep?`): `{success, overall, deep, checkedAt, checks[{id, title, status, detail, fix?}]}`. The ids are stable: `backends`, `model`, `tools`, `mcp`, `hooks`, `skills`, `knowledge`, `schedules`, `sessions`, `storage`. A part that cannot be looked at (a failure while gathering) shows as its own warning instead of failing the report.
@@ -739,6 +739,8 @@ curl -s localhost:7801/API/LLMAssistantRunTurn -H 'Content-Type: application/jso
 ## Built-in tools
 
 Twenty tools are built in (the table below). The tools that belong to a feature of their own are described in that feature's section: the `skill` tool ([Skills and commands](#skills-and-commands)), the `code_*` tools ([Code tools and workspaces](#code-tools)), the `session_*` tools ([Sessions](#sessions)), the `schedule_*` tools ([Schedules](#schedules)), `search_knowledge` ([Knowledge library](#knowledge)) and the tools MCP servers offer ([MCP servers](#mcp-servers)). Every tool is gated by a permission (see [Permissions](#permissions)) and, where relevant, sandboxed and rate-limited.
+
+Search tools by name or ID and filter by enabled status. Open a tool's description for full details. Filtering leaves your tool permissions unchanged.
 
 ![Tool settings](Assets/screenshots/settings-tools.png)
 
@@ -972,9 +974,15 @@ The **gear** opens Assistant settings inside the SwarmUI tab. Use **Find a secti
 | Documents and saved memories | Manage your library and recall settings. |
 | Activity | Check scheduled tasks, usage and costs. |
 
-**Save & return** saves edited preferences. Untouched defaults continue to follow shared changes. **Reset settings** under Chat defaults separates the personal reset from the administrator's shared reset. Read the confirmation before proceeding. A personal reset removes custom assistants and tool settings as well as reply defaults.
+**Save & return** saves edited preferences. If one part fails, the page stays open and tells you which changes succeeded. Retry to send the outstanding changes. An assistant, tool or model override uses its own Save button. When one of those editors has changes, **Save preferences** leaves the editor open.
+
+Untouched defaults continue to follow shared changes. **Reset settings** under Chat defaults separates the personal reset from the administrator's shared reset. Read the confirmation before proceeding. A personal reset removes custom assistants and tool settings as well as reply defaults.
 
 ![Assistant preferences](Assets/screenshots/settings-general.png)
+
+![Quick settings in chat](Assets/screenshots/settings-quick.png)
+
+[See the phone layout](Assets/screenshots/settings-phone.png)
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -1012,7 +1020,7 @@ Per SwarmUI's extension standards, everything this extension can send over the n
 | `html.duckduckgo.com` | Only when the model (or you, via `/`) calls the `web_search` tool | Disable the tool, or deny `llm_tool_web_search` |
 | Any public URL | Only when the `http_request` tool is called (SSRF-guarded: loopback/private/link-local/metadata addresses are blocked) | Disable the tool, or deny `llm_tool_http_request` |
 | An MCP server's URL | Only for an **http** MCP server an admin set up: when it connects, lists tools or a tool is called. A **stdio** server is a program started on the host, which can make its own connections | Switch the server off or delete it, or deny `llm_tool_mcp` |
-| Your configured `Address` (embeddings) | Only when you have chosen an **embedding model** in `Settings > Documents`: adding a document sends its text, and each knowledge search sends the query, to that backend's `/v1/embeddings`; saving the setting sends one short test text. Nothing is sent while no model is set | Choose "None" in `Settings > Documents`, or deny `llm_knowledge` |
+| Your configured `Address` (embeddings) | Only when you have chosen an **embedding model** in `Settings > Documents > Search options`: adding a document sends its text, and each knowledge search sends the query, to that backend's `/v1/embeddings`; saving the setting sends one short test text. Nothing is sent while no model is set | Choose "None" in `Settings > Documents`, or deny `llm_knowledge` |
 | Your configured `Address` | When an OpenAI-compatible backend you added starts, serves a chat request or lists its models (for the model picker, and for the card's Default Model when `Server > Backends` opens) | Don't add the backend |
 
 Everything else is local: the HartsyInference engine runs in-process with no network access, and every front-end library (marked, highlight.js, KaTeX, Mermaid, DOMPurify) is bundled, so **the UI itself makes zero outbound connections.**

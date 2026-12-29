@@ -1,0 +1,71 @@
+import { test, expect, api } from './fixtures';
+
+test('refresh keeps image drafts, and retry only submits the settings that failed', async ({ llm }) => {
+    let before = await api(llm, 'LLMAssistantGetImageDefaults');
+    await llm.locator('#llma-settings-btn').click();
+    let tokens = llm.locator('#llma-s-max-tokens');
+    let original = Number(await tokens.inputValue());
+    let target = original == 1876 ? 1899 : 1876;
+    let model = before.personalDefaultModel == 'e2e-mystery.safetensors' ? '' : 'e2e-mystery.safetensors';
+    let count = before.maxImages == 7 ? 8 : 7;
+    let writes = 0;
+    llm.on('request', request => {
+        if (request.url().endsWith('/API/LLMAssistantSaveSettings')) writes++;
+    });
+    try {
+        await tokens.fill(String(target));
+        await llm.locator('.llma-modal-tab[data-tab="images"]').click();
+        let select = llm.locator('#llma-s-image-default-model');
+        await select.selectOption(model);
+        await llm.locator('#llma-s-image-batch-max').fill(String(count));
+        let status = llm.locator('#llma-preferences-status');
+        await expect(status).toContainText('server limit');
+        let refresh = llm.waitForResponse('**/API/LLMAssistantListImageModels');
+        await llm.locator('#llma-reload-image-models').click();
+        await refresh;
+        await expect(llm.locator('#llma-reload-image-models')).toBeEnabled();
+        await expect(select).toHaveValue(model);
+        await llm.route('**/API/LLMAssistantSetImageDefaults', route => route.fulfill({
+            json: { success: false, error: 'Image default refused' }
+        }), { times: 1 });
+        let save = llm.locator('#llma-settings-save');
+        await save.click();
+        await expect(status).toHaveText('Saved preferences. Could not save Image generation.');
+        await expect(select).toHaveValue(model);
+        expect((await api(llm, 'LLMAssistantGetSettings')).settings.parameters.maxTokens).toBe(target);
+        expect((await api(llm, 'LLMAssistantGetImageDefaults')).maxImages).toBe(before.maxImages);
+        await save.click();
+        await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
+        expect(writes).toBe(1);
+        expect(await api(llm, 'LLMAssistantGetImageDefaults')).toMatchObject({
+            maxImages: count, personalDefaultModel: model
+        });
+    }
+    finally {
+        await api(llm, 'LLMAssistantSetImageDefaults', {
+            defaultModel: before.personalDefaultModel || '', maxImages: before.maxImages
+        });
+        await api(llm, 'LLMAssistantSaveSettings', { settings: { parameters: { maxTokens: original } } });
+    }
+});
+
+test('a failed refresh of defaults clears the previous visit and can be retried', async ({ llm }) => {
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="images"]').click();
+    let model = llm.locator('#llma-s-image-default-model');
+    let max = llm.locator('#llma-s-image-batch-max');
+    await expect(model).toBeEnabled();
+    let count = await max.inputValue();
+    await llm.locator('#llma-settings-close').click();
+    await llm.route('**/API/LLMAssistantGetImageDefaults', route => route.fulfill({
+        json: { success: false, error: 'Could not get defaults' }
+    }), { times: 1 });
+    await llm.locator('#llma-settings-btn').click();
+    await expect(llm.locator('.llma-toast').filter({ hasText: 'Select Refresh model list' })).toBeVisible();
+    await expect(model).toBeDisabled();
+    await expect(model.locator('option')).toHaveCount(0);
+    await expect(max).toHaveValue('');
+    await llm.locator('#llma-reload-image-models').click();
+    await expect(model).toBeEnabled();
+    await expect(max).toHaveValue(count);
+});

@@ -229,13 +229,13 @@
                                         <span class="llma-thinking-toggle-label">Auto</span>
                                     </button>
                                     <div class="llma-enhance-popover llma-thinking-options" id="llma-thinking-popover" style="display:none;">
-                                        <label class="fw-semibold translate" for="llma-thinking-mode">Request thinking</label>
+                                        <label class="fw-semibold translate" for="llma-thinking-mode">Request thinking in this browser</label>
                                         <select id="llma-thinking-mode" class="auto-dropdown w-100">
                                             <option value="auto" class="translate">Auto (backend default)</option>
                                             <option value="on" class="translate">On</option>
                                             <option value="off" class="translate">Off</option>
                                         </select>
-                                        <label id="llma-effort-row"><span class="translate">Local reasoning effort</span>
+                                        <label id="llma-effort-row"><span class="translate">Local reasoning effort until reload</span>
                                             <select id="llma-thinking-effort" class="auto-dropdown w-100">
                                                 <option value="" class="translate">Backend default</option>
                                                 <option value="low" class="translate">Low</option>
@@ -282,7 +282,7 @@
                                 </div>
                                 <!-- Tool approval for this chat, in core's segmented-control markup. Ask: anything that changes something asks first.
                                      Auto: everything runs. Plan: read-only, nothing is changed. -->
-                                <div class="btn-group btn-group-sm llma-segmented llma-approval-group" role="group" aria-label="Tool approval" id="llma-approval-group">
+                                <div class="btn-group btn-group-sm llma-segmented llma-approval-group" role="group" aria-label="Tool approval for this chat" id="llma-approval-group">
                                     <input type="radio" class="btn-check" name="llma-approval" id="llma-approval-ask" value="ask" autocomplete="off" checked>
                                     <label class="btn btn-outline-primary translate" for="llma-approval-ask" title="Ask before changes, commands, web searches and HTTP requests">Ask</label>
                                     <input type="radio" class="btn-check" name="llma-approval" id="llma-approval-auto" value="auto" autocomplete="off">
@@ -474,11 +474,14 @@
                 <div class="llma-modal-panel" id="llma-settings-general">
                     <p class="llma-scope-note translate">Your defaults for new replies. Assistant settings and quick settings for a chat take priority.</p>
                     <div id="llma-settings-general-form"></div>
-                    <div id="llma-core-settings-links"></div>
+                    <div id="llma-core-settings-links" class="llma-core-settings-links"></div>
+                    <details class="llma-settings-help mt-3">
+                        <summary class="translate">Setup checks and getting started</summary>
                     <!-- The setup check (readiness.js): is everything ready, and what to fix -->
                     <div id="llma-readiness" class="mt-3"></div>
                     <!-- Running the first-run guide again (onboarding.js) -->
                     <div id="llma-onboarding-settings" class="mt-3"></div>
+                    </details>
                     <details class="llma-reset-area">
                         <summary class="translate">Reset settings</summary>
                         <p class="small translate">A personal reset also removes your custom assistants, tools and workspace trust. Your chats and memories stay.</p>
@@ -492,6 +495,7 @@
                 </div>
                 <div class="llma-modal-panel" id="llma-settings-images" style="display:none;">
                     <div id="llma-settings-images-form"></div>
+                    <button type="button" class="basic-button translate" id="llma-reload-image-models">Refresh model list</button>
                 </div>
 
                 <!-- Models: the per-model context profile editor (context-ui.js) -->
@@ -520,6 +524,7 @@
                             <h4 id="llma-editor-title">New Assistant</h4>
                             <button class="llma-icon-btn translate" id="llma-editor-close" title="Close editor" aria-label="Close editor">&times;</button>
                         </div>
+                        <p class="small text-muted" id="llma-asst-scope-hint" role="status"></p>
                         <div class="llma-editor-grid">
                             <div class="llma-editor-field">
                                 <label for="llma-asst-name" class="translate">Name</label>
@@ -601,7 +606,7 @@
                         </details>
                         <details class="llma-params-section">
                             <summary class="translate">Generation parameters</summary>
-                            <h5 class="translate">Parameter Defaults <small class="translate">(leave blank for global)</small></h5>
+                            <p class="small text-muted translate">Leave a field blank to use the inherited or account default.</p>
                             <div class="llma-editor-grid">
                                 <div class="llma-editor-field">
                                     <label for="llma-asst-temperature" class="translate">Temperature</label>
@@ -662,9 +667,9 @@
                         <div class="llma-editor-actions llma-assistant-save-row">
                             <label class="llma-scope-toggle translate" id="llma-asst-scope-toggle" style="display:none;" title="Save this assistant to the shared layer so every user on this instance can see it. Requires the llm_shared_write permission.">
                                 <input type="checkbox" id="llma-asst-scope-shared">
-                                <span class="translate">Shared (visible to all users)</span>
+                                <span class="translate">Save for everyone on this server</span>
                             </label>
-                            <button class="basic-button translate" id="llma-asst-save">Save</button>
+                            <button class="basic-button translate" id="llma-asst-save">Save assistant</button>
                             <button class="basic-button" id="llma-asst-delete" style="display:none;">Delete</button>
                             <button class="basic-button translate" id="llma-asst-cancel">Cancel</button>
                         </div>
@@ -673,8 +678,18 @@
 
                 <!-- Tools -->
                 <div class="llma-modal-panel" id="llma-settings-tools" style="display:none;">
+                    <p class="llma-scope-note translate">Enable installed tools here. Shared changes affect everyone. In Assistants, choose which tools each assistant can use. In chat, turn tools off or choose Ask to review calls.</p>
+                    <div class="llma-tool-filters">
+                        <input type="search" id="llma-tool-search" class="form-control form-control-sm translate" aria-label="Search tools" placeholder="Search by tool name or ID" autocomplete="off">
+                        <select id="llma-tool-status" class="form-select form-select-sm" aria-label="Filter tools by status">
+                            <option value="" class="translate">All tools</option>
+                            <option value="enabled" class="translate">Enabled</option>
+                            <option value="disabled" class="translate">Disabled</option>
+                        </select>
+                        <button type="button" class="basic-button translate" id="llma-create-tool-btn">+ Create Tool</button>
+                    </div>
+                    <p role="status" id="llma-tool-results" class="small"></p>
                     <div class="llma-tool-list-wrap" id="llma-tool-list"></div>
-                    <button class="basic-button translate" id="llma-create-tool-btn">+ Create Tool</button>
 
                     <!-- Tool Editor -->
                     <div class="llma-tool-editor" id="llma-tool-editor" style="display:none;">
@@ -820,12 +835,18 @@
 
                 <!-- Knowledge: the user's own documents the assistant can search (knowledge.js; the forms are built from core's input helpers) -->
                 <div class="llma-modal-panel" id="llma-settings-knowledge" style="display:none;">
+                    <p class="llma-scope-note"><span class="translate">Keep documents here to search across chats.</span>
+                        <button type="button" class="basic-button btn-sm translate" id="llma-knowledge-attachments">Message attachment settings</button></p>
+                    <div id="llma-knowledge-mode" class="small text-muted mb-2" role="status"></div>
                     <div id="llma-knowledge-totals" class="text-muted small mb-2"></div>
                     <div id="llma-knowledge-list"></div>
                     <button type="button" class="basic-button translate" id="llma-knowledge-add">+ Add Documents</button>
                     <input type="file" id="llma-knowledge-files" multiple hidden accept=".pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.log,.html,.htm,.xml,.yaml,.yml,.toml,.ini,.rst,.tex,.js,.ts,.py,.cs,.java,.go,.rs,.c,.cpp,.h,.sh,.sql,text/*">
-                    <div id="llma-knowledge-embedding" class="mt-3"></div>
                     <div id="llma-knowledge-search"></div>
+                    <details class="llma-reply-more" id="llma-knowledge-options" style="display:none;">
+                        <summary class="translate">Search options</summary>
+                        <div id="llma-knowledge-embedding"></div>
+                    </details>
                 </div>
 
                 <!-- Memory (memory.js): pause switches, the automatic extractor's settings, retention, the notes saved about the user (review, edit, delete, export, import) and the recent automatic changes with Undo -->
@@ -843,7 +864,10 @@
                 <!-- Usage and cost (usage.js): the day's and week's totals, the user's price table and the soft budget -->
                 <div class="llma-modal-panel" id="llma-settings-usage" style="display:none;">
                     <div id="llma-usage-totals"></div>
-                    <div id="llma-usage-form"></div>
+                    <details class="llma-reply-more" id="llma-usage-costs">
+                        <summary class="translate">Cost settings</summary>
+                        <div id="llma-usage-form"></div>
+                    </details>
                 </div>
 
                 <!-- Companion (built from core's input helpers by settings-forms.js) -->

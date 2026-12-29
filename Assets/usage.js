@@ -384,9 +384,12 @@ class LLMAUsage {
     /** Opens Settings on the Usage tab, with a row ready for `model` when it has no price yet. */
     openSettings(model) {
         llmaA11y.closeFloating();
-        llmaOpenSettings();
         llmaUsageSettings.wanted = model || '';
+        llmaOpenSettings();
         document.querySelector('.llma-modal-tab[data-tab="usage"]')?.click();
+        let costs = document.getElementById('llma-usage-costs');
+        costs.open = true;
+        costs.querySelector('summary').focus();
     }
 }
 
@@ -405,9 +408,18 @@ class LLMAUsageSettings {
         this.sequence = 0;
     }
 
-    /** Draws the tab from what is saved, then the totals. Unsaved changes are left as they are. */
+    /** A delayed totals request must not overwrite a newer price change or a reopened page. */
+    async refreshTotals(sequence) {
+        let html = await llmaUsage.periodsHtml();
+        if (sequence == this.sequence) {
+            document.getElementById('llma-usage-totals').innerHTML = html;
+        }
+    }
+
+    /** Show totals independently of access to the price editor. Unsaved changes are left as they are. */
     async load() {
         let sequence = ++this.sequence;
+        this.refreshTotals(sequence);
         if (!this.dirty) {
             let reply = await llmaUsage.ask('LLMAssistantGetUsageSettings', {});
             if (sequence != this.sequence) {
@@ -423,10 +435,6 @@ class LLMAUsageSettings {
             }
         }
         this.addWanted();
-        let html = await llmaUsage.periodsHtml();
-        if (sequence == this.sequence) {
-            document.getElementById('llma-usage-totals').innerHTML = html;
-        }
     }
 
     /** Draws the currency, price table and budget from the saved settings. */
@@ -534,7 +542,7 @@ class LLMAUsageSettings {
         llmaA11y.announce(translate('Saved.'));
         llmaUsage.warned.clear();
         llmaUsage.scheduleRefresh();
-        document.getElementById('llma-usage-totals').innerHTML = await llmaUsage.periodsHtml();
+        await this.refreshTotals(++this.sequence);
         return true;
     }
 
@@ -542,6 +550,8 @@ class LLMAUsageSettings {
     fail(status, message) {
         status.textContent = message;
         document.querySelector('.llma-modal-tab[data-tab="usage"]')?.click();
+        document.getElementById('llma-usage-costs').open = true;
+        status.scrollIntoView({ block: 'nearest' });
         llmaShowToast(message, 'error');
         return false;
     }
@@ -556,6 +566,7 @@ class LLMAUsageSettings {
         this.dirty = false;
         this.wanted = '';
         this.sequence++;
+        document.getElementById('llma-usage-costs').open = false;
         document.getElementById('llma-usage-form')?.replaceChildren();
         document.getElementById('llma-usage-totals')?.replaceChildren();
     }

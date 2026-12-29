@@ -90,6 +90,7 @@ test('the check sees schedules and sessions, and says when a tool points at noth
 
 test('the Setup check in the General tab shows the report, and the deep one says so', async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-settings-help summary').click();
     await expect(llm.locator('#llma-readiness h6')).toHaveText('Setup check');
     await llm.locator('#llma-readiness-run').click();
     await expect(llm.locator('#llma-readiness-overall')).toBeVisible();

@@ -33,7 +33,9 @@ class LLMAKnowledgeSettings {
             if (list) {
                 list.innerHTML = `<div class="text-muted py-2">${translate('You do not have permission to use the knowledge library.')}</div>`;
             }
-            for (let id of ['llma-knowledge-add', 'llma-knowledge-embedding', 'llma-knowledge-search']) {
+            document.getElementById('llma-knowledge-totals').textContent = '';
+            document.getElementById('llma-knowledge-mode').textContent = '';
+            for (let id of ['llma-knowledge-add', 'llma-knowledge-options', 'llma-knowledge-search']) {
                 let el = document.getElementById(id);
                 if (el) {
                     el.style.display = 'none';
@@ -46,15 +48,24 @@ class LLMAKnowledgeSettings {
         this.providers = reply.providers || [];
         this.limits = reply.limits || {};
         this.totals = reply.totals || {};
-        for (let id of ['llma-knowledge-add', 'llma-knowledge-embedding', 'llma-knowledge-search']) {
+        for (let id of ['llma-knowledge-add', 'llma-knowledge-options', 'llma-knowledge-search']) {
             let el = document.getElementById(id);
             if (el) {
                 el.style.display = '';
             }
         }
         this.renderList();
+        this.showSearchMode();
         this.renderEmbedding();
         this.renderSearch();
+    }
+
+    /** Keep the active embedding destination visible even with Search options closed. */
+    showSearchMode() {
+        let provider = this.providers.find(p => p.id == this.settings.providerId);
+        document.getElementById('llma-knowledge-mode').textContent = this.settings.providerId
+            ? translate('Meaning search sends document text and queries to {0}.').replace('{0}', provider?.name || this.settings.providerId)
+            : translate('Keyword search is on. No embedding model is used.');
     }
 
     /** Draws the totals and the list of documents. */
@@ -167,6 +178,7 @@ class LLMAKnowledgeSettings {
             let reply = await llmaRequest('LLMAssistantSetKnowledgeSettings', { providerId: providerId, model: model });
             out.textContent = reply.dimension ? `${translate('It works: vectors have')} ${reply.dimension} ${translate('numbers. Documents added from now on are embedded; use "Embed all documents again" for the ones already here.')}` : translate('Embedding is off. Documents are searched by words.');
             this.settings = { providerId: providerId, model: model };
+            this.showSearchMode();
         }
         catch (err) {
             out.textContent = llmaShortError(err) || translate('That did not work.');
@@ -236,6 +248,10 @@ let llmaKnowledgeSettings = new LLMAKnowledgeSettings();
 
 /** Wires the Knowledge tab's own buttons. Called once when the settings dialog is set up. */
 function llmaSetupKnowledgeTab() {
+    document.getElementById('llma-knowledge-attachments')?.addEventListener('click', () => {
+        document.querySelector('.llma-modal-tab[data-tab="attachments"]').click();
+        document.getElementById('llma-s-doc-max-mb')?.focus();
+    });
     document.getElementById('llma-knowledge-add')?.addEventListener('click', () => llmaKnowledgeSettings.chooseFiles());
     document.getElementById('llma-knowledge-files')?.addEventListener('change', (e) => llmaKnowledgeSettings.addFiles(e.target.files));
 }
