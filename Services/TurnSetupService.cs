@@ -188,6 +188,11 @@ public static class TurnSetupService
         input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
+        if (notify is not null && !dryRun && !unattended && !ct.IsCancellationRequested
+            && CodeModeService.MissingCodeTools(toolsOn, thread, session.User, enabledTools))
+        {
+            await notify(new JObject { ["codeToolsMissing"] = true });
+        }
         return ct.IsCancellationRequested ? null : new PreparedTurn(input, enabledTools, assistantId, thread, wouldCompact, ContextWindowService.Resolve(modelInfo, settings, thread), addendum, ToolsUnsupportedBy(modelInfo, enabledTools), effectiveMode, historyOverflow, budget, messageLimitOmitted);
     }
 

@@ -173,6 +173,26 @@ public class ToolTurnRunnerTests
         Assert.Single(provider.Inputs);
     }
 
+    [Theory]
+    [InlineData(StopReason.ToolCall, true)]
+    [InlineData(StopReason.Stop, true)]
+    [InlineData(StopReason.Cancelled, false)]
+    public async Task UnofferedCallNeverRunsAndDoesNotImplyCancellation(StopReason stop, bool unavailable)
+    {
+        ScriptedChatProvider provider = new([Call("c1", "code_write"), Stop(stop)]);
+        RecordingChatSink sink = new();
+        List<JObject> saved = [];
+        ToolTurnOutcome outcome = await ToolTurnRunner.RunAsync(Input(),
+            Context(provider, (_, _) => throw new InvalidOperationException("unexpected dispatch"), saved), sink);
+
+        Assert.Equal(["tool_call:code_write", "tool_not_run:code_write", "done"], sink.Events);
+        JToken result = Assert.Single(saved)["toolCalls"]![0]!["result"]!;
+        Assert.True(result.Value<bool>("unfinished"));
+        Assert.False(result.Value<bool>("success"));
+        Assert.Contains(unavailable ? "no tools were offered" : "turn was stopped", result.Value<string>("error"));
+        Assert.True(JToken.DeepEquals(result, outcome.ToolEvents[0]!["result"]));
+    }
+
     [Fact]
     public async Task ReasoningIsFedBackToTheNextRoundAsAThinkBlock()
     {
