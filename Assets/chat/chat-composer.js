@@ -247,15 +247,14 @@
      * client's view of the server's rule (see TurnSetupService), so the choices are only greyed where the server would really run Ask. */
     function llmaToolsOfferedHere() {
         // Code tools come with a code chat unless the chat itself pins tool calling off, whatever the assistant's switch says (see CodeModeService.BringsCodeTools).
-        const pinnedOff = typeof LLMAState.activeThreadToolsEnabled === 'boolean' && !LLMAState.activeThreadToolsEnabled;
-        if (!pinnedOff && typeof llmaCodeMode !== 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode) return true;
+        if (llmaChatBringsCodeTools()) return true;
         if (typeof llmaEffectiveToolsEnabled !== 'function' || !llmaEffectiveToolsEnabled()) return false;
         if (typeof llmaPickerTools === 'function' && llmaPickerTools().length > 0) return true;
         return typeof llmaPromptAssets !== 'undefined' && llmaPromptAssets.pickerItems().some(i => i.kind === 'skill');
     }
 
     function llmaUpdateToolApprovalAvailability() {
-        llmaUpdateToolAccess();
+        llmaUpdateToolsToggleBtn();
         const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
         // A chat that offers no tools runs Ask, Auto or Plan alike, so there is nothing to grey out.
         const noTools = model?.supports_tools === false && llmaToolsOfferedHere();

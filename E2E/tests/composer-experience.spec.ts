@@ -45,3 +45,25 @@ test('the access panel distinguishes the model route from tool access and return
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
 });
+
+test('the first click turns Code tools off even if the assistant disables its own tools', async ({ llm }) => {
+    await llm.route('**/API/LLMAssistantGetAssistants', async route => {
+        let response = await route.fetch();
+        let body = await response.json();
+        for (let assistant of body.assistants) {
+            assistant._effectiveToolsEnabled = false;
+            assistant.toolsEnabled = false;
+        }
+        await route.fulfill({ response, json: body });
+    });
+    await llm.evaluate(() => (window as any).llmaLoadAssistants());
+    let toggle = llm.locator('#llma-tools-toggle-btn');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await llm.locator('label[for="llma-mode-code"]').click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(llm.locator('#llma-tool-access')).toHaveAttribute('title', /Code tools/);
+    await expect(llm.locator('#llma-tool-access')).not.toHaveAttribute('title', /Web Search/);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(llm.locator('#llma-tool-access')).toHaveText('Tools off');
+});
