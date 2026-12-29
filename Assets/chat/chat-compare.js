@@ -367,6 +367,7 @@
         };
 
         const takenUp = llmaActions.turnWatcher(wsPayload.threadId);
+        const toolWarning = llmaTurnToolWarnings(wsPayload.threadId);
         let refusalDelivered = false;
         const deliverRefusal = (error, data) => {
             if (!refusalDelivered && data?.refused && opts.refused) {
@@ -384,10 +385,7 @@
                     return;
                 }
                 takenUp(data);
-                if (data.toolsUnsupported) {
-                    llmaWarnToolsUnsupported(wsPayload.threadId, data.toolsUnsupported);
-                    return;
-                }
+                if (toolWarning(data)) return;
                 // Every compare event is lane-tagged; route to the right column. Default to lane 0 for safety.
                 const lane = (typeof data.lane === 'number' && data.lane >= 0 && data.lane < ctls.length) ? data.lane : 0;
                 const ctl = ctls[lane];

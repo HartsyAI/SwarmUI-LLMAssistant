@@ -304,8 +304,9 @@ public static class ToolTurnRunner
             await sink.ReasoningEnd();
         }
         CloseRound();
-        // A call the loop never ran (the round limit's last call, or a stop) gets a result: the client closes its bubble, and a later
+        // A call the loop never ran gets a result: the client closes its bubble, and a later
         // turn never sees an orphan tool use.
+        bool unoffered = !runsTools && !linked.IsCancellationRequested && stopReason is null or "tool_call";
         foreach (JObject entry in toolEvents.OfType<JObject>().Where(e => e["result"] is null or { Type: JTokenType.Null }))
         {
             JObject stub = new()
@@ -314,7 +315,9 @@ public static class ToolTurnRunner
                 // No result of its own: the chat then offers no manual Retry, as the call may never have been allowed to run.
                 ["unfinished"] = true,
                 ["error"] = failure is not null ? "The turn failed before this tool could run."
-                    : truncated ? "The round limit was reached before this tool could run." : "The turn was stopped before this tool finished.",
+                    : truncated ? "The round limit was reached before this tool could run."
+                    : unoffered ? "The model requested a tool, but no tools were offered for this turn. Nothing ran. Check Settings > Tools and the chat's Tools switch."
+                    : "The turn was stopped before this tool finished.",
             };
             entry["result"] = stub;
             await sink.ToolNotRun(new JObject { ["id"] = entry["id"]?.ToString(), ["name"] = entry["name"]?.ToString(), ["result"] = stub });

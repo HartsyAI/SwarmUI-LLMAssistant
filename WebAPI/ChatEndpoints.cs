@@ -1584,6 +1584,10 @@ public static class ChatEndpoints
         CancelToolTurnOnClose(socket, cts, enabledTools.Count > 0);
         try
         {
+            if (!cts.IsCancellationRequested && CodeModeService.MissingCodeTools(toolsOn, thread, session.User, enabledTools))
+            {
+                await SendJsonLane(socket, sendLock, 0, new JObject { ["codeToolsMissing"] = true });
+            }
             await Task.WhenAll(Enumerable.Range(0, lanes.Count).Select(RunLane));
         }
         finally

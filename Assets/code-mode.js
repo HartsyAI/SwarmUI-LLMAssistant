@@ -386,6 +386,12 @@ class LLMACodeMode {
             // The server has changed this chat even if a later refresh fails: keep the visible mode honest immediately.
             if (wasActive && version == llmaThreadNavigationVersion && LLMAState.activeThreadId == threadId) {
                 if (llmaThreadSelectMode) llmaToggleThreadSelectMode(false);
+                // A mode change drops the saved scope. Do not reuse the previous mode's
+                // permission while the updated thread and its folders are being fetched.
+                if (confirmedMode != this.savedMode) {
+                    this.invalidateWorkspace();
+                    this.scopeToken = null;
+                }
                 this.mode = this.savedMode = confirmedMode;
                 llmaLibrary.onModeChanged();
                 this.apply();
@@ -467,6 +473,7 @@ class LLMACodeMode {
     /** Require confirmation before binding a chat to its currently available roots. */
     async bindLegacyWorkspace(thread) {
         let threadId = thread.id;
+        let version = this.scopeVersion;
         let workspace = thread.workspace || 'user:default';
         this.workspaceUnconfirmed.add(threadId);
         llmaLeafCoordinator.unconfirmed.add(threadId);
@@ -493,11 +500,12 @@ class LLMACodeMode {
             return;
         }
         let reply = await llmaUserAction(() => llmaRequest('LLMAssistantBindLegacyWorkspace', { threadId, expectedWorkspace: workspace, expectedCandidateScope: thread.scopeCandidate }), translate('Could not confirm the workspace'));
-        if (!reply?.success || !reply.thread?.scopeToken || LLMAState.activeThreadId != threadId) return;
+        if (!reply?.success || !reply.thread?.scopeToken || LLMAState.activeThreadId != threadId || version != this.scopeVersion || !this.isCode) return;
         this.scopeToken = reply.thread.scopeToken;
         this.workspaceUnconfirmed.delete(threadId);
         llmaLeafCoordinator.unconfirmed.delete(threadId);
         this.syncWorkspaceControls();
+        if (this.tab == 'files') this.renderFiles();
         this.refreshChanges(threadId);
         return true;
     }
@@ -1163,7 +1171,7 @@ class LLMACodeMode {
     async refreshChanges(threadId) {
         let version = ++this.changeVersion;
         threadId = threadId || LLMAState.activeThreadId;
-        if (!threadId || !this.canUse) {
+        if (!threadId || !this.canUse || (this.isCode && !this.scopeToken)) {
             this.changes = [];
             return;
         }
@@ -1217,6 +1225,10 @@ class LLMACodeMode {
     renderChanges() {
         let body = document.getElementById('llma-code-body');
         if (!body) {
+            return;
+        }
+        if (LLMAState.activeThreadId && !this.scopeToken) {
+            body.innerHTML = `<div class="text-muted p-2">${translate('Confirm this chat’s workspace to view its changes.')}</div>`;
             return;
         }
         let head = this.changeSource == 'head';
@@ -1757,6 +1769,10 @@ class LLMACodeMode {
         }
         if (!LLMAState.activeThreadId) {
             body.innerHTML = `<div class="text-muted p-2">${translate('Send a message to start the session. Its files show here.')}</div>`;
+            return;
+        }
+        if (!this.scopeToken) {
+            body.innerHTML = `<div class="text-muted p-2">${translate('Confirm this chat’s workspace to view its files.')}</div>`;
             return;
         }
         body.innerHTML = '<div class="llma-code-instructions"></div><input type="search" class="form-control form-control-sm llma-filter" /><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
