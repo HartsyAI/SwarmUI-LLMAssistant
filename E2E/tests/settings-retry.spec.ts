@@ -1,7 +1,7 @@
 import { test, expect, api, reopen } from './fixtures';
 
 test('personal settings do not offer shared edits when shared write permission is absent', async ({ llm }) => {
-    for (let routeName of ['GetAssistants', 'GetImageDefaults', 'GetContextProfile']) {
+    for (let routeName of ['GetAssistants', 'GetTools', 'GetImageDefaults', 'GetContextProfile']) {
         await llm.route('**/API/LLMAssistant' + routeName, async route => {
             let response = await route.fetch();
             await route.fulfill({ response, json: { ...await response.json(), canWriteShared: false } });
@@ -18,6 +18,40 @@ test('personal settings do not offer shared edits when shared write permission i
     await llm.locator('.llma-modal-tab[data-tab="assistants"]').click();
     await llm.locator('#llma-create-asst-btn').click();
     await expect(llm.locator('#llma-asst-scope-shared')).toBeHidden();
+});
+
+test('personal reset waits for the last submitted cost change', async ({ llm }) => {
+    let routeName = '**/API/LLMAssistantSaveUsageSettings';
+    let release!: () => void;
+    let blocked = new Promise<void>(resolve => release = resolve);
+    let finished: string[] = [];
+    await llm.route(routeName, async route => {
+        await blocked;
+        finished.push('costs');
+        let { prices, currency, budget } = route.request().postDataJSON();
+        await route.fulfill({ json: { success: true, usage: { prices, currency, budget } } });
+    });
+    await llm.route('**/API/LLMAssistantResetSettings', async route => {
+        finished.push('reset');
+        await route.fulfill({ json: { success: true } });
+    });
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="usage"]').click();
+    await llm.locator('#llma-usage-costs summary').click();
+    let sent = llm.waitForRequest(routeName);
+    try {
+        await llm.locator('#llma-usage-budget-daily').fill('18');
+        await llm.locator('#llma-usage-save').click();
+        await sent;
+        await llm.locator('.llma-modal-tab[data-tab="general"]').click();
+        await llm.locator('.llma-reset-area > summary').click();
+        llm.once('dialog', dialog => dialog.accept());
+        await llm.locator('#llma-settings-reset').click();
+    }
+    finally {
+        release();
+    }
+    await expect.poll(() => finished).toEqual(['costs', 'reset']);
 });
 
 test('refresh keeps image drafts, and retry only submits the settings that failed', async ({ llm }) => {

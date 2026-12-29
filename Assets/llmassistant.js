@@ -1532,6 +1532,8 @@ function llmaSetupSettingsPage() {
         try {
             if (!shared) {
                 await Promise.all([llmaFlushCompanionChanges(), llmaPromptStyles.pendingStyleChange]);
+                // A second price revision may start as soon as the preceding write settles.
+                while (llmaUsageSettings.pendingSave) await llmaUsageSettings.pendingSave.result;
             }
             let reply = await llmaUserAction(() => llmaRequest('LLMAssistantResetSettings', { scope: shared ? 'shared' : 'personal' }), translate('Reset failed'));
             if (!reply?.success) return;

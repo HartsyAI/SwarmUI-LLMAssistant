@@ -304,6 +304,11 @@ async function llmaSetupToolConfigPanel(toolId, session) {
         limit.placeholder = `${translate('Default:')} ${LLMA_TOOL_DEFAULT_RATE_LIMITS[toolId]}${translate('/hour')}`;
     }
     try {
+        // SetToolConfig replaces the whole block. A reopened editor must start from the last write.
+        while (llmaToolEditorWrites.has(toolId)) {
+            await llmaToolEditorWrites.get(toolId);
+            if (session !== llmaToolSession || !llmaToolEditorIsOpen()) return;
+        }
         let [reply, catalog] = await Promise.all([
             llmaRequest('LLMAssistantGetToolConfig', { toolId }),
             needsPresets ? llmaRequest('LLMAssistantGetImagePresets', {}) : null

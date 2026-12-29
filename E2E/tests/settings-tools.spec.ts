@@ -83,46 +83,68 @@ test('unavailable configuration is read-only and never cleared by a tool save', 
 });
 
 test('a delayed save preserves submission order and later edits across editor sessions', async ({ llm }) => {
+    let edit = llm.locator('.llma-tool-list-item[data-tool-id="generate_image"] .llma-tool-edit');
+    let preset = llm.locator('#llma-config-default-preset');
+    let limit = llm.locator('#llma-config-rate-limit');
     let release!: () => void;
     let hold = new Promise<void>(resolve => { release = resolve; });
-    let persisted = 7;
-    let writes: number[] = [];
-    await llm.route(GET_CONFIG, route => route.fulfill({ json: { success: true, config: { rateLimitPerHour: persisted } } }));
+    let finish!: () => void;
+    let secondSave = new Promise<void>(resolve => { finish = resolve; });
+    let persisted = { defaultPreset: 'Original', rateLimitPerHour: 7 };
+    let writes: (typeof persisted)[] = [];
+    await llm.route('**/API/LLMAssistantGetImagePresets', route => route.fulfill({
+        json: { success: true, presets: [{ title: 'Original' }, { title: 'Updated' }] }
+    }));
+    await llm.route(GET_CONFIG, route => route.fulfill({ json: { success: true, config: persisted } }));
     await llm.route(SAVE_TOOL, async route => {
         await hold;
         await route.fulfill({ json: { success: true } });
     });
-    await llm.route(SAVE_CONFIG, route => {
-        persisted = JSON.parse(route.request().postDataJSON().config).rateLimitPerHour;
+    await llm.route(SAVE_CONFIG, async route => {
+        persisted = JSON.parse(route.request().postDataJSON().config);
         writes.push(persisted);
+        if (writes.length == 2) await secondSave;
         return route.fulfill({ json: { success: true } });
     });
     try {
-        await llm.locator(editHttp).click();
+        await edit.click();
         await llm.locator('#llma-tool-description').fill('Updated description');
-        await llm.locator('#llma-config-rate-limit').fill('15');
+        await preset.selectOption('Updated');
+        await limit.fill('15');
         let started = llm.waitForRequest(SAVE_TOOL);
         await llm.locator('#llma-tool-save').click();
         await started;
         llm.once('dialog', dialog => dialog.accept());
-        await llm.locator(editHttp).click();
-        await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('7');
-        await llm.locator('#llma-config-rate-limit').fill('28');
-        await llm.locator('#llma-tool-save').click();
-        await expect(llm.locator('#llma-tool-save')).toBeDisabled();
-        await llm.locator('#llma-config-rate-limit').fill('32');
+        await edit.click();
+        await expect(preset).toBeDisabled();
+        await expect(limit).toBeDisabled();
         expect(writes).toEqual([]);
     }
     finally {
         release();
     }
-    await expect.poll(() => writes).toEqual([15, 28]);
+    try {
+        await expect(preset).toHaveValue('Updated');
+        await expect(limit).toHaveValue('15');
+        await limit.fill('28');
+        await llm.locator('#llma-tool-save').click();
+        await expect.poll(() => writes).toEqual([
+            { defaultPreset: 'Updated', rateLimitPerHour: 15 },
+            { defaultPreset: 'Updated', rateLimitPerHour: 28 }
+        ]);
+        await expect(llm.locator('#llma-tool-save')).toBeDisabled();
+        await limit.fill('32');
+    }
+    finally {
+        finish();
+    }
     await expect(llm.locator('#llma-tool-save')).toBeEnabled();
     await expect(llm.locator('#llma-tool-editor')).toBeVisible();
-    await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('32');
+    await expect(limit).toHaveValue('32');
     llm.once('dialog', dialog => dialog.accept());
-    await llm.locator(editHttp).click();
-    await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('28');
+    await edit.click();
+    await expect(preset).toHaveValue('Updated');
+    await expect(limit).toHaveValue('28');
 });
 
 test('failed account config remains editable and retry skips the saved tool definition', async ({ llm }) => {
