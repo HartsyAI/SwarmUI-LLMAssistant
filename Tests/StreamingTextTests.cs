@@ -5,12 +5,148 @@ using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
+using SwarmUI.Backends;
 using Xunit;
 
 namespace Hartsy.Extensions.LLMAssistant.Tests;
 
 public sealed class StreamingTextTests
 {
+    [Fact]
+    public void LocalGenerationClaimsDeferMemoryCleanupAndUpdateReleaseTime()
+    {
+        HartsyLocalLLMProvider provider = new() { Status = BackendStatus.RUNNING };
+        BackendHandler.BackendData data = new() { AbstractBackend = provider };
+        int unloaded = 0;
+        bool Unload()
+        {
+            unloaded++;
+            return true;
+        }
+
+        using (var first = new HartsyLocalLLMProvider.GenerationClaim(data))
+        {
+            using (var second = new HartsyLocalLLMProvider.GenerationClaim(data))
+            {
+                Assert.Equal(2, data.Usages);
+                Assert.True(data.CheckIsInUseAtAll);
+                Assert.False(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+            }
+            Assert.Equal(1, data.Usages);
+            Assert.False(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+            data.TimeLastRelease = -1;
+        }
+
+        Assert.Equal(0, data.Usages);
+        Assert.True(data.TimeLastRelease >= 0);
+        Assert.True(HartsyLocalLLMProvider.FreeIdleMemory(data, Unload));
+        Assert.Equal(1, unloaded);
+    }
+
+    private const string NativeMistralParams = """
+        {
+          "dim": 32, "hidden_dim": 64, "vocab_size": 256,
+          "max_position_embeddings": 512, "n_layers": 5,
+          "n_heads": 4, "n_kv_heads": 1, "head_dim": 8, "norm_eps": 0.00001,
+          "layer_naming_convention": "megatron", "nope": "nope",
+          "ffn_type": "squared_relu", "squared_relu_tanh_clamp_scale": 16,
+          "hybrid_layer_pattern": "M-*EM",
+          "dsa": {"n_heads": 2, "head_dim": 8, "topk": 32, "sharing": "off,off,full,off,off"},
+          "gdp": {
+            "n_qk_heads": 2, "n_v_heads": 2, "qk_head_dim": 8, "v_head_dim": 4,
+            "conv_kernel_size": 4, "num_householder": 3, "output_gate": "mamba2",
+            "decay": {"activation": "softplus", "lower_bound": null}
+          },
+          "moe": {
+            "num_experts": 16, "num_experts_per_tok": 3, "expert_hidden_dim": 64, "expert_latent_dim": 32,
+            "routed_scale": 3.16, "renorm_strategy": "NORMALIZED_SIGMOID", "experts_fake_quant": "mxfp4",
+            "router_bias_space": "score"
+          },
+          "residual": {"wide_residual": {"num_residuals": 3, "retention": {"max_forget": 0.1}}}
+        }
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeMistralRequiresCpuOptInAndRoutesTheRecognizedCheckpoint(bool indexed)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string dir = root.CreateSubdirectory("release").FullName;
+            string weight = Path.Combine(dir, "Mistral5-Nano.safetensors");
+            string tokenizer = Path.Combine(dir, "tekken.json");
+            string parameters = Path.Combine(dir, "params.json");
+            File.WriteAllBytes(weight, new byte[12]);
+            File.WriteAllText(parameters, NativeMistralParams);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllText(tokenizer, "{}");
+            if (indexed)
+            {
+                File.WriteAllBytes(Path.Combine(dir, "part2.safetensors"), new byte[8]);
+                File.WriteAllText(Path.Combine(dir, "consolidated.safetensors.index.json"), """
+                    {"weight_map":{"embed":"Mistral5-Nano.safetensors","head":"part2.safetensors"}}
+                    """);
+            }
+
+            Assert.Empty(LocalModelDiscovery.Scan([root.FullName]));
+            var entry = Assert.Single(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            Assert.Equal("release", entry.Id);
+            Assert.Equal(indexed ? dir : weight, entry.FullPath);
+            Assert.Equal(entry.Id, LocalModelDiscovery.IdFor(entry.FullPath, [root.FullName]));
+            Assert.Equal(LocalModelDiscovery.Mistral5Family, entry.Checkpoint.Family);
+            Assert.Equal(512, entry.Checkpoint.ContextLength);
+            Assert.Equal(indexed ? 20L : 12L, entry.Checkpoint.SizeBytes);
+
+            File.WriteAllBytes(Path.Combine(dir, "stale.safetensors"), new byte[2]);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.Delete(Path.Combine(dir, "stale.safetensors"));
+            File.WriteAllText(parameters, """{"hybrid_layer_pattern":"M","gdp":{},"dsa":{}}""");
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("hy_v4_flash", "hy4-flash-int4.safetensors")]
+    [InlineData("glm_loop", "glm-5-4-mxfp8.safetensors")]
+    [InlineData("bailing_moe_v3_vl", "model.safetensors")]
+    public void SingleFileNeedsTokenizerAndNoStaleIndexOrOtherWeights(string family, string name)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string dir = root.CreateSubdirectory("release").FullName;
+            File.WriteAllText(Path.Combine(dir, "config.json"), $$"""{"model_type":"{{family}}"}""");
+            string shard = Path.Combine(dir, "model-00001-of-00002.safetensors");
+            File.WriteAllBytes(shard, new byte[12]);
+            File.WriteAllText(Path.Combine(dir, "tokenizer.json"), "{}");
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.Move(shard, Path.Combine(dir, name));
+            Assert.Empty(LocalModelDiscovery.Scan([root.FullName]));
+            var row = Assert.Single(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            Assert.Equal(family, row.Checkpoint.Family);
+            Assert.Equal(12L, row.Checkpoint.SizeBytes);
+            File.Delete(Path.Combine(dir, "tokenizer.json"));
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllText(Path.Combine(dir, "tokenizer.json"), "{}");
+            File.WriteAllBytes(Path.Combine(dir, "extra.safetensors"), new byte[10]);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+            File.WriteAllText(Path.Combine(dir, "model.safetensors.index.json"), """
+                {"weight_map":{"embed":"extra.safetensors"}}
+                """);
+            Assert.Empty(LocalModelDiscovery.ScanWithStreaming([root.FullName]));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

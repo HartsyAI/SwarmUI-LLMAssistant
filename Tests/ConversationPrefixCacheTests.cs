@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
 using Hartsy.Extensions.LLMAssistant.WebAPI;
@@ -231,7 +232,7 @@ public class ConversationPrefixCacheTests
             ]);
         ToolRegistry registry = new ToolRegistry().Add("get_time", "Gets the current time", "{}", (_, _) => Task.FromResult("{\"time\":\"noon\"}"));
 
-        await foreach (TextChunk _ in ToolLoop.RunAsync(fake, new ModelSpec { Requested = Model, Modality = Modality.Text }, request, registry))
+        await foreach (TextChunk _ in ToolLoop.RunAsync(fake, new DispatchModelSpec { Requested = Model, Modality = Modality.Text }, request, registry))
         {
         }
 

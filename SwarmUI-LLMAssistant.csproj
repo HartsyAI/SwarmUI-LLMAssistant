@@ -47,6 +47,7 @@
   <!-- Time zones for schedules. NodaTime carries the IANA zone data itself: SwarmUI runs with invariant globalization, under which Windows cannot look up an IANA name such as Europe/Paris
        (which is what a browser reports) in the operating system's zones. -->
   <ItemGroup>
+    <PackageReference Include="Hartsy.ModelSpec" Version="[0.1.0-alpha.4]" />
     <PackageReference Include="NodaTime" Version="3.2.1" />
   </ItemGroup>
 

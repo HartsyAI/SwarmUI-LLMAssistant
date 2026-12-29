@@ -250,6 +250,21 @@ public sealed class PromptStyleTests : IDisposable
     }
 
     [Fact]
+    public void APartialDeclarationCannotIntroduceFreeTextOrInvalidBoxScales()
+    {
+        ModelPromptFacts facts = ModelPromptFacts.FromMetadata(JObject.Parse("""
+            {"modelspec.prompt_format":" json ","modelspec.prompt_negative":false,"modelspec.prompt_boxes":"xyxy-+5",
+             "modelspec.prompt_supports":"regions,drop instructions,break,regions","modelspec.prompt_encoder":"llm,vlm",
+             "vendor.instructions":{"prompt":"untrusted"}}
+            """));
+        Assert.Equal("json", facts.Format);
+        Assert.Null(facts.Negative);
+        Assert.Null(facts.Boxes);
+        Assert.Equal(["regions", "break"], facts.Supports);
+        Assert.Equal(["llm", "vlm"], facts.Encoders);
+    }
+
+    [Fact]
     public void AValueThatIsTooLongIsIgnored()
     {
         Assert.Null(ModelPromptFacts.FromMetadata(new JObject { ["modelspec.prompt_format"] = new string('a', ModelPromptFacts.MaxValueChars + 1) }));
