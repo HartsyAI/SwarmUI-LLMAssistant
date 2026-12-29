@@ -56,18 +56,21 @@ test('a delayed save protects edits back to the original text and kind', async (
     let text = llm.locator('.llma-memory-edit-text');
     let kind = llm.locator('.llma-memory-edit-kind');
     let saved = 'Sketching a golden mountain.';
+    let save = llm.locator('.llma-memory-edit-save');
     await text.fill(saved);
     await kind.selectOption('project');
     let started = llm.waitForRequest(path);
     try {
-        await llm.locator('.llma-memory-edit-save').click();
+        await save.click();
         await started;
         await text.fill(original);
         await kind.selectOption('fact');
+        await expect(save).toBeDisabled();
     } finally {
         release();
     }
     await expect(text).toHaveJSProperty('defaultValue', saved);
+    await expect(save).toBeEnabled();
     await expect(text).toHaveValue(original);
     await expect(kind).toHaveValue('fact');
     let close = llm.locator('#llma-settings-close');

@@ -47,6 +47,8 @@ class LLMAMemorySettings {
         this.editing = '';
         /** Invalidate an outstanding full-text fetch when its editor is dismissed or replaced. */
         this.editSeq = 0;
+        /** Serialize saves for a note even if its editor is closed and reopened. */
+        this.savingNotes = new Set();
         /** Where the next page of notes starts (empty on the last page), how many notes match the search and filter, and how many there are in all: the server filters, searches and pages. */
         this.cursor = '';
         this.matched = 0;
@@ -667,7 +669,7 @@ class LLMAMemorySettings {
         return `<li class="list-group-item bg-transparent llma-memory-note llma-memory-editing" data-note-id="${escapeHtml(note.id)}">`
             + `<textarea class="form-control mb-2 llma-memory-edit-text" rows="3" maxlength="${this.limits.maxNoteChars || 2000}" aria-label="${escapeHtml(translate('Note text'))}">${escapeHtml(note.text)}</textarea>`
             + `<div class="d-flex gap-2 align-items-center flex-wrap">${kindField}`
-            + `<button type="button" class="basic-button btn-primary llma-memory-edit-save">${translate('Save')}</button>`
+            + `<button type="button" class="basic-button btn-primary llma-memory-edit-save"${this.savingNotes.has(note.id) ? ' disabled' : ''}>${translate('Save')}</button>`
             + `<button type="button" class="basic-button llma-memory-edit-cancel">${translate('Cancel')}</button>`
             + `<span class="small text-danger llma-memory-edit-error" role="alert"></span></div></li>`;
     }
@@ -748,6 +750,9 @@ class LLMAMemorySettings {
 
     /** Saves the text and kind from the editor. */
     async saveEdit(id, row) {
+        if (this.savingNotes.has(id)) {
+            return;
+        }
         let input = row.querySelector('.llma-memory-edit-text');
         let selector = row.querySelector('.llma-memory-edit-kind');
         let text = input.value;
@@ -761,7 +766,19 @@ class LLMAMemorySettings {
         if (kind) {
             change.kind = kind;
         }
-        let ok = await this.updateNote(change, error);
+        this.savingNotes.add(id);
+        row.querySelector('.llma-memory-edit-save').disabled = true;
+        let ok;
+        try {
+            ok = await this.updateNote(change, error);
+        }
+        finally {
+            this.savingNotes.delete(id);
+            let save = document.querySelector('#llma-memory-list .llma-memory-edit-save');
+            if (this.editing == id && save) {
+                save.disabled = false;
+            }
+        }
         if (!ok || !row.isConnected) {
             return;
         }

@@ -13,6 +13,7 @@ test('overlapping workspace changes leave the picker and server on the last choi
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     let release!: () => void;
     let gate = new Promise<void>(resolve => { release = resolve; });
+    let panelReads: string[] = [];
     await llm.route('**/API/LLMAssistantSetThreadWorkspace', async route => {
         let response = await route.fetch();
         await gate;
@@ -27,6 +28,13 @@ test('overlapping workspace changes leave the picker and server on the last choi
             select.dispatchEvent(new Event('change', { bubbles: true }));
         });
         await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe(made.id);
+        // Reads against the transient folder take server leases that can block the second choice.
+        llm.on('request', request => {
+            if (/\/API\/LLMAssistantListWorkspace(Files|Changes)$/.test(request.url())) {
+                let body = request.postDataJSON();
+                if (body.threadId == threadId) panelReads.push(body.expectedWorkspace);
+            }
+        });
     }
     finally {
         release();
@@ -34,6 +42,8 @@ test('overlapping workspace changes leave the picker and server on the last choi
     await expect(picker).toBeEnabled();
     await expect(picker).toHaveValue('user:default');
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:default');
+    await expect.poll(() => panelReads).toContain('user:default');
+    expect(panelReads).not.toContain(made.id);
 });
 
 test('context exposes budget and editable notes for this thread', async ({ llm }) => {

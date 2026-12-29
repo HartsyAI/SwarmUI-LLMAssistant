@@ -60,8 +60,8 @@ class LLMACodeProjects {
         let refresh = project.project && LLMAState.activeThreadId && llmaCodeMode.project?.id == project.project.id
             ? `<button type="button" class="llma-project-refresh" title="${llmaEscapeHtml(translate('Refresh this chat’s project'))}">↻</button>` : '';
         return `<section class="llma-project-section" data-project-key="${id}" data-workspace-id="${llmaEscapeHtml(project.workspaceId || '')}"><div class="llma-project-header">`
-            + `<button type="button" class="llma-project-toggle" aria-expanded="${expanded}" aria-label="${llmaEscapeHtml(translate(expanded ? 'Collapse project' : 'Expand project') + ' ' + project.label)}">`
-            + `${expanded ? '▾' : '▸'} <svg class="llma-folder-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="llma-project-name">${label}</span> <small>${project.threads.length}</small></button>${refresh}${edit}${newChat}</div>`;
+            + `<button type="button" class="llma-project-toggle" aria-expanded="${expanded}" title="${llmaEscapeHtml(translate(expanded ? 'Collapse project' : 'Expand project'))}">`
+            + `<span aria-hidden="true">${expanded ? '▾' : '▸'}</span> <svg class="llma-folder-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="llma-project-name">${label}</span> <small>${project.threads.length}</small></button>${refresh}${edit}${newChat}</div>`;
     }
 
     /** Start a project draft only after the existing navigation safeguards succeed. */

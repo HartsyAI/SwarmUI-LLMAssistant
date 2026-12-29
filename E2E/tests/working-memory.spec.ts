@@ -268,7 +268,13 @@ test('working memory is sent with every reply and survives two compactions, with
         turn('plan the work', [{ name: 'code_todo', arguments: { todos: [{ content: TASK, status: 'in_progress' }] } }], 'Planned.'),
         ...['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'].map(word => ({ match: `step ${word}`, rounds: [{ text: `Did step ${word}.` }] })),
     ]));
-    await exchangeWith(llm, 'plan the work', 'Planned.');
+    // The assistant's code tools require explicit approval of the test chat's workspace.
+    let scope = llm.waitForEvent('dialog');
+    let first = exchangeWith(llm, 'plan the work', 'Planned.');
+    let dialog = await scope;
+    expect(dialog.message()).toContain('Confirm the exact folders');
+    await dialog.accept();
+    await first;
     const threadId = await chatId(llm);
 
     // The working memory the user sets: a goal and a constraint, read back the way the model is told it.
