@@ -21,8 +21,26 @@ internal sealed class LocalModelCatalog
         {
             lock (Entries)
             {
+                // A prior root may have only part one. Redirecting this set's other ids to it would load the wrong file.
+                if (entry.PartIds?.Any(ById.ContainsKey) == true)
+                {
+                    foreach (string file in entry.Parts)
+                    {
+                        Entry separate = new(Path.GetFileName(file), file, Parts: entry.Parts, SeparateId: true);
+                        Entries.Add(separate);
+                        ById.TryAdd(separate.Id, separate);
+                    }
+                    return;
+                }
                 Entries.Add(entry);
                 ById.TryAdd(entry.Id, entry);
+                if (entry.PartIds is not null)
+                {
+                    foreach (string id in entry.PartIds)
+                    {
+                        ById.TryAdd(id, entry);
+                    }
+                }
             }
         }
 
@@ -52,7 +70,7 @@ internal sealed class LocalModelCatalog
                 {
                     // Accept an absolute path only if the scanner actually found it.
                     string path = Path.TrimEndingDirectorySeparator(id.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar));
-                    return Entries.FirstOrDefault(e => e.FullPath.Equals(path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+                    return Entries.FirstOrDefault(e => e.MatchesPath(path));
                 }
                 return ById.GetValueOrDefault(id.Replace('\\', '/').TrimEnd('/'));
             }
@@ -68,7 +86,8 @@ internal sealed class LocalModelCatalog
                 while (i < Entries.Count)
                 {
                     Entry e = Entries[i++];
-                    if (!string.IsNullOrEmpty(search) && !e.Id.Contains(search, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(search) && !e.Id.Contains(search, StringComparison.OrdinalIgnoreCase)
+                        && e.PartIds?.Any(id => id.Contains(search, StringComparison.OrdinalIgnoreCase)) != true)
                     {
                         continue;
                     }

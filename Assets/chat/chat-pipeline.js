@@ -395,9 +395,27 @@
     /** The tool warning last shown: its chat, the models it names and when its toast goes. */
     let llmaLastToolWarning = { threadId: null, models: [], until: 0 };
 
+    /** A turn can offer non-workspace tools to a model without native tool support. Keep both
+     *  explanations in the single toast, without carrying the workspace warning to another turn. */
+    function llmaTurnToolWarnings(threadId) {
+        let missing = '';
+        return data => {
+            if (data.codeToolsMissing) {
+                missing = translate('No code tools are available for this turn. Check the workspace tools in Settings > Tools.');
+                llmaShowToast(missing, 'warning');
+                return true;
+            }
+            if (data.toolsUnsupported) {
+                llmaWarnToolsUnsupported(threadId, data.toolsUnsupported, missing);
+                return true;
+            }
+            return false;
+        };
+    }
+
     /** Says once per chat and model that a reply offers tools to a model whose backend says it has no tool calling of its own. A warning still on screen for the same chat (the other lane of a compare turn) is
      *  shown again naming both, since a new toast takes the old one's place. */
-    function llmaWarnToolsUnsupported(threadId, model) {
+    function llmaWarnToolsUnsupported(threadId, model, missing = '') {
         let key = `${threadId} ${model}`;
         if (llmaToolWarningsShown.has(key)) {
             return;
@@ -405,7 +423,8 @@
         llmaToolWarningsShown.add(key);
         let still = llmaLastToolWarning.threadId == threadId && Date.now() < llmaLastToolWarning.until ? llmaLastToolWarning.models : [];
         llmaLastToolWarning = { threadId: threadId, models: still.concat(model), until: Date.now() + LLMA_CONSTANTS.TOAST_DURATION_MS };
-        llmaShowToast(`${llmaLastToolWarning.models.join(', ')}: ${translate('No built-in tool support, so the tools offered may go unused.')}`, 'info');
+        let unsupported = `${llmaLastToolWarning.models.join(', ')}: ${translate('No built-in tool support, so the tools offered may go unused.')}`;
+        llmaShowToast(missing ? `${missing} ${unsupported}` : unsupported, missing ? 'warning' : 'info');
     }
 
     /** Takes a message the server did not store, and what hangs under it, off the chat, and shows the branch ending at leafId. */
@@ -505,6 +524,7 @@
         LLMAState._streamingRenderer = renderer;
 
         const takenUp = llmaActions.turnWatcher(payload.threadId);
+        const toolWarning = llmaTurnToolWarnings(payload.threadId);
         let refusalDelivered = false;
         const deliverRefusal = (message, data) => {
             if (!refusalDelivered && data?.refused && opts.refused) {
@@ -563,10 +583,7 @@
                     }
                     return;
                 }
-                if (data.toolsUnsupported) {
-                    llmaWarnToolsUnsupported(payload.threadId, data.toolsUnsupported);
-                    return;
-                }
+                if (toolWarning(data)) return;
                 // The automatic memory extractor saved something after this reply (see MemoryExtractionService): a small notice with Undo, nothing more.
                 if (data.memoryChanges) {
                     if (typeof LLMAMemoryNotice !== 'undefined') LLMAMemoryNotice.show(data.memoryChanges);
@@ -865,6 +882,7 @@
     window.llmaDropUnstored   = llmaDropUnstored;
     window.llmaTakeBack       = llmaTakeBack;
     window.llmaPutBackText    = llmaPutBackText;
+    window.llmaTurnToolWarnings = llmaTurnToolWarnings;
     window.llmaWarnToolsUnsupported = llmaWarnToolsUnsupported;
     window.llmaBuildPayload   = llmaBuildPayload;
     window.llmaStreamResponse = llmaStreamResponse;

@@ -64,6 +64,8 @@ public class LLMModelInfo
 {
     /// <summary>Stable model id used to select this model in requests.</summary>
     public string Id;
+    /// <summary>Catalog-confirmed GGUF part names sharing this local model id. Never server paths.</summary>
+    internal string[] GgufPartIds;
     /// <summary>Human-facing model name, falls back to <see cref="Id"/> if unset.</summary>
     public string Name;
     /// <summary>Owning provider id (eg <c>"hartsy-local"</c>).</summary>
@@ -99,6 +101,10 @@ public class LLMModelInfo
             ["backend_id"] = BackendId,
             ["is_loaded"] = IsLoaded
         };
+        if (GgufPartIds is { Length: > 0 })
+        {
+            obj["gguf_parts"] = new JArray(GgufPartIds);
+        }
         if (SizeBytes >= 0)
         {
             obj["size_bytes"] = SizeBytes;

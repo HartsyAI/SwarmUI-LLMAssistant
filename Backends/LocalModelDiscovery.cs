@@ -1,8 +1,13 @@
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using HartsyInference.Core.Runtime;
+using HartsyInference.LLM.Models.Mistral5;
 using HartsyInference.LLM.Models.MossVl;
 using HartsyInference.ModelAssets.Checkpoints;
+using HartsyInference.ModelAssets.Gguf;
 using SwarmUI.Utils;
 
 namespace Hartsy.Extensions.LLMAssistant.Backends;
@@ -14,6 +19,9 @@ internal static class LocalModelDiscovery
 {
     /// <summary>The deepest folder level searched below a model folder, so a stray huge tree is not walked end to end.</summary>
     private const int MaxDepth = 5;
+
+    internal const string Mistral5Family = "mistral5";
+    private const string Mistral5Index = "consolidated.safetensors.index.json";
 
     /// <summary>A checkpoint folder listed as a chat model.</summary>
     /// <param name="Id">The model id: the folder's path relative to its model folder, with <c>/</c> separators.</param>
@@ -33,8 +41,41 @@ internal static class LocalModelDiscovery
     /// implementation detail (a text-only conversion, no tokenizer), never chat models.</summary>
     internal const string QuantCacheFolder = "_gguf-cache";
 
-    /// <summary>A selectable file or checkpoint. GGUF headers are opened only when details are requested.</summary>
-    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null);
+    /// <summary>A verified GGUF split shares one id unless that would change filename precedence between roots.</summary>
+    internal sealed record Entry(string Id, string FullPath, CheckpointModel Checkpoint = null, string[] Parts = null, bool SeparateId = false)
+    {
+        internal string[] PartIds { get; } = SeparateId ? null : Parts?.Select(p => Path.GetFileName(p)).ToArray();
+
+        internal bool MatchesPath(string path)
+        {
+            StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return FullPath.Equals(path, comparison) || (PartIds is not null && Parts.Any(p => p.Equals(path, comparison)));
+        }
+
+        internal bool MatchesId(string id) => Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+            || PartIds?.Contains(id, StringComparer.OrdinalIgnoreCase) == true;
+
+        internal long GgufSizeBytes() => Parts is null ? LinkedFileLength.Of(FullPath) : Parts.Sum(LinkedFileLength.Of);
+    }
+
+    private static readonly Regex SplitName = new(@"\A(.+)-([0-9]{5})-of-([0-9]{5})\.gguf\z", RegexOptions.CultureInvariant);
+
+    /// <summary>Only probe complete filename sets. The engine checks every split.no, count and tensor index.
+    /// Keep separate entries on failure so the loader can report missing or invalid parts on selection.</summary>
+    private static bool IsSplit(string first, int count)
+    {
+        try
+        {
+            using GgufLoader loader = new();
+            loader.Load(first, reuseHeaders: true);
+            return loader.Metadata.GetInteger("split.count") == count;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Logs.Debug($"[LocalModelDiscovery] Could not confirm split GGUF '{first}': {ex.Message}");
+            return false;
+        }
+    }
 
     internal static IEnumerable<string> EnumerateGgufFiles(string folder) =>
         Scan([folder]).Where(e => e.Checkpoint is null).Select(e => e.FullPath);
@@ -43,7 +84,7 @@ internal static class LocalModelDiscovery
         Scan(folders).Where(e => e.Checkpoint is not null).Select(e => e.Checkpoint);
 
     /// <summary>Walk each target once. Keep the user's logical path for model ids, but descend from the resolved
-    /// directory so a junction to an ancestor cannot grow the path forever. Never buffer a directory's files.</summary>
+    /// directory so a junction to an ancestor cannot grow the path forever. Buffer only potential split names per directory.</summary>
     internal static IEnumerable<Entry> Scan(IEnumerable<string> folders, CancellationToken ct = default, Action<string> skipped = null)
         => ScanFolders(folders, ct, skipped, streaming: false);
 
@@ -80,7 +121,8 @@ internal static class LocalModelDiscovery
                     skipped?.Invoke($"{path}: {ex.Message}");
                     continue;
                 }
-                bool config = false, gguf = false;
+                bool config = false, nativeParams = false, gguf = false;
+                Dictionary<(string Stem, int Count), List<string>> splits = [];
                 using (children)
                 {
                     while (true)
@@ -113,29 +155,70 @@ internal static class LocalModelDiscovery
                             gguf = true;
                             if (!item.Name.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
                             {
-                                yield return new(item.Name, Path.Combine(path, item.Name));
+                                string file = Path.Combine(path, item.Name);
+                                Match match = SplitName.Match(item.Name);
+                                if (match.Success)
+                                {
+                                    int index = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+                                    int count = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+                                    if (count > 1 && index > 0 && index <= count)
+                                    {
+                                        var key = (match.Groups[1].Value, count);
+                                        if (!splits.TryGetValue(key, out List<string> parts))
+                                        {
+                                            splits[key] = parts = [];
+                                        }
+                                        parts.Add(file);
+                                        continue;
+                                    }
+                                }
+                                yield return new(item.Name, file);
                             }
                         }
                         else if (item.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase))
                         {
                             config = true;
                         }
+                        else if (item.Name.Equals("params.json", StringComparison.OrdinalIgnoreCase))
+                        {
+                            nativeParams = true;
+                        }
+                    }
+                }
+                foreach (var (key, parts) in splits)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    parts.Sort(StringComparer.Ordinal);
+                    if (parts.Count == key.Count && IsSplit(parts[0], key.Count))
+                    {
+                        yield return new(Path.GetFileName(parts[0]), parts[0], Parts: [.. parts]);
+                        continue;
+                    }
+                    foreach (string file in parts)
+                    {
+                        yield return new(Path.GetFileName(file), file);
                     }
                 }
                 // The depth limit applies to checkpoint probes only, never to GGUF discovery.
-                if (config && next.Depth <= MaxDepth)
+                bool native = streaming && nativeParams;
+                if ((config || native) && next.Depth <= MaxDepth)
                 {
                     CheckpointModel checkpoint = null;
                     try
                     {
-                        HfCheckpointInfo info = HfCheckpointDirectory.TryProbe(path);
+                        HfCheckpointInfo info = config ? HfCheckpointDirectory.TryProbe(path) : null;
                         if (info is not null && (info.ModelType == MossVlConfig.ModelType || (streaming && StreamingText.IsSupported(info))))
                         {
-                            if (!gguf)
-                            {
-                                checkpoint = Describe(root, info);
-                            }
-                            else if (WarnedAmbiguousFolders.TryAdd(path, 0))
+                            checkpoint = Describe(root, info);
+                        }
+                        else if (native)
+                        {
+                            checkpoint = DescribeMistral5(root, path);
+                        }
+                        if (checkpoint is not null && gguf)
+                        {
+                            checkpoint = null;
+                            if (WarnedAmbiguousFolders.TryAdd(path, 0))
                             {
                                 Logs.Warning($"[LLMAssistant] '{path}' holds both a GGUF and a checkpoint. Keep them in separate folders. Only the GGUF is listed.");
                             }
@@ -156,12 +239,55 @@ internal static class LocalModelDiscovery
 
     private static bool IsFileError(Exception ex) => ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException;
 
+    /// <summary>Native Mistral folders carry params and Tekken. Indexless packs must reach the engine as a file path.</summary>
+    private static CheckpointModel DescribeMistral5(string root, string path)
+    {
+        if (!File.Exists(Path.Combine(path, "tekken.json"))) return null;
+        string[] weights = Directory.GetFiles(path, "*.safetensors");
+        string index = Path.Combine(path, Mistral5Index);
+        bool indexed = File.Exists(index);
+        if (indexed ? !MatchesNativeIndex(index, weights) : weights.Length != 1 || ShardSetDiscovery.Resolve(weights[0]).Count != 1)
+        {
+            return null;
+        }
+
+        Mistral5Config config = Mistral5Config.Parse(File.ReadAllText(Path.Combine(path, "params.json")));
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string id = Path.GetRelativePath(root, full).Replace('\\', '/');
+        return new CheckpointModel(id, Path.GetFileName(full), indexed ? full : Path.GetFullPath(weights[0]),
+            WeightSize(weights), config.UsesFp8Projections ? "FP8 + MXFP4" : "MXFP4", config.ContextLength, Mistral5Family);
+    }
+
+    private static bool MatchesNativeIndex(string index, string[] files)
+    {
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllBytes(index));
+        if (!TryGetObject(json.RootElement, "weight_map", out JsonElement map)) return false;
+        HashSet<string> indexed = new(StringComparer.Ordinal);
+        foreach (JsonProperty tensor in map.EnumerateObject())
+        {
+            if (tensor.Value.ValueKind != JsonValueKind.String || tensor.Value.GetString() is not string file) return false;
+            indexed.Add(file);
+        }
+        return indexed.Count > 0 && indexed.SetEquals(files.Select(Path.GetFileName));
+    }
+
     private static CheckpointModel Describe(string root, HfCheckpointInfo info)
     {
         string full = Path.GetFullPath(info.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string id = Path.GetRelativePath(root, full).Replace('\\', '/');
+        (string quantization, int context) = ReadConfig(info.ConfigPath);
+        if (info.ModelType != MossVlConfig.ModelType)
+        {
+            (quantization, context) = StreamingText.Describe(info, context);
+        }
+        return new CheckpointModel(id, Path.GetFileName(full), full, WeightSize(Directory.EnumerateFiles(full, "*.safetensors")),
+            quantization, context, info.ModelType);
+    }
+
+    private static long WeightSize(IEnumerable<string> files)
+    {
         long size = 0;
-        foreach (string shard in Directory.EnumerateFiles(full, "*.safetensors"))
+        foreach (string shard in files)
         {
             try
             {
@@ -173,12 +299,7 @@ internal static class LocalModelDiscovery
                 Logs.Debug($"[LocalModelDiscovery] Could not stat '{shard}': {ex.Message}");
             }
         }
-        (string quantization, int context) = ReadConfig(info.ConfigPath);
-        if (info.ModelType != MossVlConfig.ModelType)
-        {
-            (quantization, context) = StreamingText.Describe(info, context);
-        }
-        return new CheckpointModel(id, Path.GetFileName(full), full, size, quantization, context, info.ModelType);
+        return size;
     }
 
     /// <summary>The weights label and context length from a checkpoint's <c>config.json</c>; ("BF16", -1) when it says neither.</summary>
@@ -242,7 +363,13 @@ internal static class LocalModelDiscovery
             {
                 continue;
             }
-            return File.Exists(full) ? Path.GetFileName(full) : relative.Replace('\\', '/');
+            if (File.Exists(full))
+            {
+                return full.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                    ? (Path.GetDirectoryName(relative) ?? ".").Replace('\\', '/')
+                    : Path.GetFileName(full);
+            }
+            return relative.Replace('\\', '/');
         }
         return null;
     }

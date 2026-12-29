@@ -77,6 +77,7 @@
      *  device/backend the device becomes a <select> (pick where this lane runs for the next send); with a
      *  single device it's a static badge. `device` is the device that this column ran on (or will run on). */
     function llmaLaneHeadHtml(model, device, lane) {
+        model = llmaCanonicalModelId(model);
         const name = llmaModelName(model);
         const dev = device || llmaGetModelDevice(model) || 'cloud';
         let full = dev && dev != 'cloud' ? `${name} · ${llmaDeviceLabel(dev)}` : name;
@@ -158,13 +159,14 @@
         const laneA = sibs.find(s => (s.lane ?? 0) === 0) || sibs[0];
         const laneB = sibs.find(s => (s.lane ?? 0) === 1) || sibs[1];
         // Lane A is the active model; lane B seeds the comparison pill.
-        if (laneA && laneA.meta && laneA.meta.model) { LLMAState.currentModel = laneA.meta.model; }
-        if (laneB && laneB.meta && laneB.meta.model) { LLMAState.compareModelB = laneB.meta.model; }
+        if (laneA?.meta?.model) { LLMAState.currentModel = llmaCanonicalModelId(laneA.meta.model); }
+        if (laneB?.meta?.model) { LLMAState.compareModelB = llmaCanonicalModelId(laneB.meta.model); }
         // Even a listed local model can be a name-only row. Request both selections together
         // to restore capabilities (including video) and pick up any off-page devices.
         let restoring = [LLMAState.currentModel, LLMAState.compareModelB].some(id => {
             let row = LLMAState.availableModels.find(m => m.id == id);
-            return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged);
+            // The saved id may be a secondary GGUF shard even when the entire picker fits one page.
+            return id && (row ? row.provider == 'hartsy-local' : llmaModelPages.paged || String(id).toLowerCase().endsWith('.gguf'));
         });
         // Keep an explicit backend even while its model page is loading. Older replies only saved the device.
         LLMAState.laneBackends = LLMAState.laneBackends || {};
@@ -365,6 +367,7 @@
         };
 
         const takenUp = llmaActions.turnWatcher(wsPayload.threadId);
+        const toolWarning = llmaTurnToolWarnings(wsPayload.threadId);
         let refusalDelivered = false;
         const deliverRefusal = (error, data) => {
             if (!refusalDelivered && data?.refused && opts.refused) {
@@ -382,10 +385,7 @@
                     return;
                 }
                 takenUp(data);
-                if (data.toolsUnsupported) {
-                    llmaWarnToolsUnsupported(wsPayload.threadId, data.toolsUnsupported);
-                    return;
-                }
+                if (toolWarning(data)) return;
                 // Every compare event is lane-tagged; route to the right column. Default to lane 0 for safety.
                 const lane = (typeof data.lane === 'number' && data.lane >= 0 && data.lane < ctls.length) ? data.lane : 0;
                 const ctl = ctls[lane];
@@ -640,7 +640,7 @@
             llmaSetActiveLeaf(msgId, { focusInput: true });
         }
         const m = (LLMAState.allNodes || []).find(x => x.id === msgId);
-        const model = m && m.meta && m.meta.model;
+        const model = llmaCanonicalModelId(m?.meta?.model);
         if (model) {
             LLMAState.currentModel = model;
             const selA = document.getElementById('llma-model-select');
