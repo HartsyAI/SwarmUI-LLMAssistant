@@ -30,6 +30,8 @@ class LLMACodeMode {
         this.workspaceId = '';
         this.scopeVersion = 0;
         this.workspaceChange = null;
+        /** Only the last queued workspace choice may start panel reads. */
+        this.workspacePickSequence = 0;
         /** The chat whose workspace change is waiting for confirmation. */
         this.workspaceChangeThread = null;
         /** Control states owned temporarily by a workspace-change lock. */
@@ -868,6 +870,8 @@ class LLMACodeMode {
             return true;
         }
         let threadId = LLMAState.activeThreadId;
+        let pick = ++this.workspacePickSequence;
+        let initialScopeVersion = this.scopeVersion;
         while (this.workspaceChange) {
             await this.workspaceChange;
         }
@@ -893,6 +897,13 @@ class LLMACodeMode {
             this.fillPicker();
             this.syncWorkspaceControls();
             release();
+            // File and change listings hold server leases that would block a queued switch.
+            // If the last choice was cancelled, still draw the preceding confirmed workspace.
+            if (pick == this.workspacePickSequence && threadId == LLMAState.activeThreadId
+                && initialScopeVersion != this.scopeVersion && !this.workspaceBlocked) {
+                this.refreshChanges();
+                this.renderPanel();
+            }
         }
     }
 
@@ -1052,9 +1063,7 @@ class LLMACodeMode {
             this.changesError = null;
             this.openDiffs.clear();
             this.diffs.clear();
-            this.refreshChanges();
         }
-        this.renderPanel();
         return actual == requested && projectConfirmed;
     }
 

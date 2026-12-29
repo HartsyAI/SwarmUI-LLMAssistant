@@ -13,6 +13,7 @@ test('overlapping workspace changes leave the picker and server on the last choi
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     let release!: () => void;
     let gate = new Promise<void>(resolve => { release = resolve; });
+    let panelReads: string[] = [];
     await llm.route('**/API/LLMAssistantSetThreadWorkspace', async route => {
         let response = await route.fetch();
         await gate;
@@ -27,6 +28,13 @@ test('overlapping workspace changes leave the picker and server on the last choi
             select.dispatchEvent(new Event('change', { bubbles: true }));
         });
         await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe(made.id);
+        // Reads against the transient folder take server leases that can block the second choice.
+        llm.on('request', request => {
+            if (/\/API\/LLMAssistantListWorkspace(Files|Changes)$/.test(request.url())) {
+                let body = request.postDataJSON();
+                if (body.threadId == threadId) panelReads.push(body.expectedWorkspace);
+            }
+        });
     }
     finally {
         release();
@@ -34,6 +42,8 @@ test('overlapping workspace changes leave the picker and server on the last choi
     await expect(picker).toBeEnabled();
     await expect(picker).toHaveValue('user:default');
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:default');
+    await expect.poll(() => panelReads).toContain('user:default');
+    expect(panelReads).not.toContain(made.id);
 });
 
 test('context exposes budget and editable notes for this thread', async ({ llm }) => {
@@ -70,6 +80,35 @@ test('saving a profile only writes the edited override', async ({ llm }) => {
     await llm.locator('[data-inherit="keepRecentMessages"]').click();
     await llm.locator('.llma-profile-save').click();
     await expect.poll(async () => Object.keys((await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal || {})).toEqual([]);
+});
+
+test('Message limit search opens model settings and two window saves keep chat current', async ({ llm }) => {
+    let modelId = 'mock-model';
+    let before = (await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal;
+    let fullReads = 0;
+    try {
+        await llm.locator('#llma-settings-btn').click();
+        let search = llm.locator('#llma-settings-search');
+        await search.fill('Message limit');
+        await search.press('Enter');
+        await expect(llm.locator('#llma-profile-model')).toHaveValue(modelId);
+        llm.on('request', request => {
+            if (request.url().endsWith('/API/LLMAssistantGetSettings')) fullReads++;
+        });
+        for (let limit of [4096, 8192]) {
+            let field = llm.locator('#llma-profile-contextWindow');
+            await expect(field).toBeEnabled();
+            if (await field.inputValue() != String(limit)) {
+                await field.fill(String(limit));
+                await llm.locator('.llma-profile-save').click();
+            }
+            await expect.poll(() => llm.evaluate(() => (0, eval)('llmaContext.windowTokens()'))).toBe(limit);
+        }
+        expect(fullReads).toBe(0);
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { modelId, scope: 'personal', values: before || {} });
+    }
 });
 
 test('queue sends once after completion and restores the draft on stop', async ({ llm }) => {

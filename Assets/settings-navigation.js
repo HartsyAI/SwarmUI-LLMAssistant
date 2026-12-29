@@ -97,6 +97,10 @@ class LLMASettingsNavigation {
     select(tab, opening = false) {
         if (!tab) return;
         let same = tab.classList.contains('active');
+        if (!same && this.nav.querySelector('[data-tab="memory"].active')) {
+            if (!llmaMemorySettings.canLeaveEdit()) return;
+            llmaMemorySettings.discardEdit();
+        }
         if (!same && (llmaAsstEditorIsOpen() || llmaToolEditorIsOpen())) {
             let dirty = llmaToolEditorIsOpen() ? llmaToolDraftDirty() : llmaAssistantEditorDirty();
             if (dirty && !confirm(translate('Discard unsaved changes?'))) return;
