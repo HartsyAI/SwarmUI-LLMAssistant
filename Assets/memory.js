@@ -45,6 +45,8 @@ class LLMAMemorySettings {
         this.selected = new Set();
         /** The id of the note being edited, or ''. */
         this.editing = '';
+        /** Invalidate an outstanding full-text fetch when its editor is dismissed or replaced. */
+        this.editSeq = 0;
         /** Where the next page of notes starts (empty on the last page), how many notes match the search and filter, and how many there are in all: the server filters, searches and pages. */
         this.cursor = '';
         this.matched = 0;
@@ -378,6 +380,31 @@ class LLMAMemorySettings {
         }
     }
 
+    /** Compare the live controls to their original values, including the full text of long notes. */
+    get dirty() {
+        let row = document.querySelector('#llma-memory-list .llma-memory-editing');
+        if (!this.editing || !row) {
+            return false;
+        }
+        let text = row.querySelector('.llma-memory-edit-text');
+        let kind = row.querySelector('.llma-memory-edit-kind');
+        return text.value != text.defaultValue || !!kind && !kind.selectedOptions[0]?.defaultSelected;
+    }
+
+    /** A cancelled navigation leaves the editor and both controls untouched. */
+    canLeaveEdit() {
+        return !this.dirty || confirm(translate('Discard unsaved changes to this note?'));
+    }
+
+    /** Remove the old controls immediately so reopening never shows a discarded draft. */
+    discardEdit() {
+        this.editSeq++;
+        if (this.editing) {
+            this.editing = '';
+            this.render();
+        }
+    }
+
     /** Loads everything the tab shows and draws it. */
     async load() {
         // The extractor's settings come from their own route (LLMAssistantGetMemorySettings) and are saved by their own route; the page's copy in LLMAState.settings is only a cache of what the server last said, and is never sent back with the general settings.
@@ -426,6 +453,10 @@ class LLMAMemorySettings {
             reply = null;
         }
         if (seq !== this.loadSeq) {
+            return;
+        }
+        // A late response, including a failed refresh, must not remove a draft from the screen.
+        if (this.dirty && (!reply?.success || (!append && !reply.notes?.some(note => note.id == this.editing)))) {
             return;
         }
         if (!reply || !reply.success) {
@@ -485,11 +516,21 @@ class LLMAMemorySettings {
         }
         this.wired = true;
         document.getElementById('llma-memory-search').addEventListener('input', (e) => {
+            if (!this.canLeaveEdit()) {
+                e.target.value = this.query;
+                return;
+            }
+            this.discardEdit();
             this.query = e.target.value;
             clearTimeout(this.searchTimer);
             this.searchTimer = setTimeout(() => this.loadNotes(), 250);
         });
         document.getElementById('llma-memory-kind-filter').addEventListener('change', (e) => {
+            if (!this.canLeaveEdit()) {
+                e.target.value = this.kindFilter;
+                return;
+            }
+            this.discardEdit();
             this.kindFilter = e.target.value;
             this.loadNotes();
         });
@@ -534,8 +575,11 @@ class LLMAMemorySettings {
         });
         list.addEventListener('keydown', (e) => {
             if (e.key == 'Escape' && this.editing) {
-                this.editing = '';
-                this.render();
+                e.preventDefault();
+                e.stopPropagation();
+                if (this.canLeaveEdit()) {
+                    this.discardEdit();
+                }
             }
         });
     }
@@ -581,9 +625,18 @@ class LLMAMemorySettings {
         if (this.cursor) {
             html += `<button type="button" class="basic-button llma-memory-more">${translate('Show more')} (${this.matched - this.notes.length})</button>`;
         }
+        // Keep the actual editor across refreshes, pinning and bulk selection, including its cursor and errors.
+        let editor = list.querySelector('.llma-memory-editing');
+        let focused = editor?.contains(document.activeElement) ? document.activeElement : null;
         list.innerHTML = html;
         this.updateSelectionUi();
-        list.querySelector('.llma-memory-edit-text')?.focus();
+        if (editor && editor.dataset.noteId == this.editing) {
+            list.querySelector('.llma-memory-editing')?.replaceWith(editor);
+            focused?.focus({ preventScroll: true });
+        }
+        else {
+            list.querySelector('.llma-memory-edit-text')?.focus();
+        }
     }
 
     /** One note's row. */
@@ -649,8 +702,7 @@ class LLMAMemorySettings {
             await this.startEdit(id);
         }
         else if (button.classList.contains('llma-memory-edit-cancel')) {
-            this.editing = '';
-            this.render();
+            this.discardEdit();
         }
         else if (button.classList.contains('llma-memory-edit-save')) {
             await this.saveEdit(id, row);
@@ -666,6 +718,11 @@ class LLMAMemorySettings {
 
     /** Opens the editor on a note, with its whole text (the list cuts long ones). */
     async startEdit(id) {
+        if (!this.canLeaveEdit()) {
+            return;
+        }
+        this.discardEdit();
+        let seq = this.editSeq;
         let note = this.notes.find(n => n.id == id);
         if (note?.truncated) {
             let reply = null;
@@ -674,6 +731,9 @@ class LLMAMemorySettings {
             }
             catch {
                 reply = null;
+            }
+            if (seq != this.editSeq || !this.notes.includes(note)) {
+                return;
             }
             if (!reply?.success) {
                 llmaShowToast(reply?.error || 'Could not open that note.', 'error');
@@ -688,8 +748,10 @@ class LLMAMemorySettings {
 
     /** Saves the text and kind from the editor. */
     async saveEdit(id, row) {
-        let text = row.querySelector('.llma-memory-edit-text').value;
-        let kind = row.querySelector('.llma-memory-edit-kind')?.value;
+        let input = row.querySelector('.llma-memory-edit-text');
+        let selector = row.querySelector('.llma-memory-edit-kind');
+        let text = input.value;
+        let kind = selector?.value;
         let error = row.querySelector('.llma-memory-edit-error');
         if (text.trim() === '') {
             error.textContent = translate('A note cannot be empty.');
@@ -700,9 +762,21 @@ class LLMAMemorySettings {
             change.kind = kind;
         }
         let ok = await this.updateNote(change, error);
-        if (ok) {
-            this.editing = '';
-            this.render();
+        if (!ok || !row.isConnected) {
+            return;
+        }
+        if (input.value == text && selector?.value == kind) {
+            this.discardEdit();
+            return;
+        }
+        // A newer edit stays visible. Compare it against what just saved, even if it matches the original.
+        input.defaultValue = text;
+        if (selector) {
+            let current = selector.value;
+            for (let option of selector.options) {
+                option.defaultSelected = option.value == kind;
+            }
+            selector.value = current;
         }
     }
 
@@ -777,6 +851,9 @@ class LLMAMemorySettings {
         }
         for (let id of ids) {
             this.selected.delete(id);
+        }
+        if (ids.includes(this.editing)) {
+            this.discardEdit();
         }
         llmaShowToast(reply.deleted == 1 ? 'Deleted 1 note.' : `Deleted ${reply.deleted} notes.`, 'success');
         await this.loadNotes();

@@ -1601,11 +1601,12 @@ function llmaToolEditorIsOpen() {
 function llmaCloseSettings() {
     const overlay = document.getElementById('llma-settings-overlay');
     if (overlay?.inert) return false;
-    if ((llmaSettingsDirty || llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty) && !confirm(translate('Discard unsaved changes?'))) {
+    if ((llmaSettingsDirty || llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty || llmaMemorySettings.dirty) && !confirm(translate('Discard unsaved changes?'))) {
         return false;
     }
     llmaSettingsDirty = false;
     llmaSettingsNavigation.close();
+    llmaMemorySettings.discardEdit();
     document.getElementById('llma-asst-editor').style.display = 'none';
     document.getElementById('llma-tool-editor').style.display = 'none';
     llmaContextProfiles.dirty = false;

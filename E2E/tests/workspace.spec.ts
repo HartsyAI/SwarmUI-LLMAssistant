@@ -72,6 +72,35 @@ test('saving a profile only writes the edited override', async ({ llm }) => {
     await expect.poll(async () => Object.keys((await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal || {})).toEqual([]);
 });
 
+test('Message limit search opens model settings and two window saves keep chat current', async ({ llm }) => {
+    let modelId = 'mock-model';
+    let before = (await api(llm, 'LLMAssistantGetContextProfile', { modelId })).personal;
+    let fullReads = 0;
+    try {
+        await llm.locator('#llma-settings-btn').click();
+        let search = llm.locator('#llma-settings-search');
+        await search.fill('Message limit');
+        await search.press('Enter');
+        await expect(llm.locator('#llma-profile-model')).toHaveValue(modelId);
+        llm.on('request', request => {
+            if (request.url().endsWith('/API/LLMAssistantGetSettings')) fullReads++;
+        });
+        for (let limit of [4096, 8192]) {
+            let field = llm.locator('#llma-profile-contextWindow');
+            await expect(field).toBeEnabled();
+            if (await field.inputValue() != String(limit)) {
+                await field.fill(String(limit));
+                await llm.locator('.llma-profile-save').click();
+            }
+            await expect.poll(() => llm.evaluate(() => (0, eval)('llmaContext.windowTokens()'))).toBe(limit);
+        }
+        expect(fullReads).toBe(0);
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { modelId, scope: 'personal', values: before || {} });
+    }
+});
+
 test('queue sends once after completion and restores the draft on stop', async ({ llm }) => {
     await setScenarios([
         { match: 'slow reply', rounds: [{ delayMs: 4500, text: 'Finished first.' }] },

@@ -669,6 +669,15 @@ class LLMAContextProfiles {
             editor.querySelector('button').onclick = () => this.select(advanced);
             return;
         }
+        // This response has already passed the selection and request checks. Update only
+        // this model, so no late full-settings fetch can undo a newer save or another edit.
+        if (LLMAState.settings) {
+            let overrides = { ...reply.shared, ...reply.personal };
+            let profiles = { ...LLMAState.settings.modelContext, [modelId]: overrides };
+            if (!Object.keys(overrides).length) delete profiles[modelId];
+            LLMAState.settings.modelContext = profiles;
+            llmaContext.updateBar();
+        }
         this.data = reply;
         this.loadLayer(reply.canWriteShared ? this.scope : 'personal');
         this.render(advanced);
@@ -865,8 +874,7 @@ class LLMAContextProfiles {
             }
             this.dirty = false;
             llmaShowToast(reset ? translate('Context profile reset.') : translate('Context profile saved.'), 'success');
-            await Promise.all([this.select(details.open), llmaLoadSettings()]);
-            llmaContext.updateBar();
+            await this.select(details.open);
         }
         finally {
             form.disabled = false;

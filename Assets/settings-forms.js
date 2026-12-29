@@ -18,7 +18,7 @@ class LLMASettingsForms {
         ]);
         this.fill('llma-settings-context-form', [
             this.group('llma_general_context', 'Chat history', 'These defaults apply unless a model or chat has its own settings.', [
-                this.number('llma-s-context-window', 'Context Window', 'The token limit for a request and its reply. Leave this at 0 to use the model’s reported limit.', defaults.contextWindow, 0, 2000000, 1024),
+                this.number('llma-s-context-window', 'Context Window', 'Guides how much chat history to keep. Use 0 for the model’s reported limit. Set a working window for a specific model to reserve space for the full reply.', defaults.contextWindow, 0, 2000000, 1024),
                 this.number('llma-s-context', 'Message limit', 'Maximum recent conversation messages, including the current message. A saved summary may also be sent. Set 0 for no message count limit. The token budget still applies.', defaults.maxContextMessages, 0, 200, 1),
                 this.checkbox('llma-s-auto-compact', 'Shorten Long Chats', 'Automatically summarize older messages near the token limit. You can also type /compact in a chat.', defaults.autoCompact),
                 this.slider('llma-s-compact-threshold', 'Shorten At', 'The share of the context window to use before summarizing. For example, 0.8 means 80%.', defaults.compactThreshold, 0.5, 0.95, 0.05)
