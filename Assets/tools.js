@@ -168,7 +168,9 @@ function llmaRenderToolList() {
 }
 
 // -- Tool Editor --
-let llmaToolBaseline = new Map();
+let llmaToolSession = null;
+// A reopened editor may submit while the previous session is still writing this tool.
+let llmaToolEditorWrites = new Map();
 
 /** Ignore test arguments, which never form part of a saved tool. */
 function llmaToolFieldValue(field) {
@@ -176,8 +178,8 @@ function llmaToolFieldValue(field) {
 }
 
 function llmaToolDraftDirty() {
-    if (!llmaToolEditorIsOpen()) return false;
-    for (let [field, original] of llmaToolBaseline) {
+    if (!llmaToolEditorIsOpen() || !llmaToolSession) return false;
+    for (let [field, original] of llmaToolSession.baseline) {
         if (llmaToolFieldValue(field) !== original) return true;
     }
     return false;
@@ -185,6 +187,7 @@ function llmaToolDraftDirty() {
 
 function llmaDiscardToolEditor() {
     if (llmaToolDraftDirty() && !confirm(translate('Discard unsaved changes?'))) return false;
+    llmaToolSession = null;
     document.getElementById('llma-tool-editor').style.display = 'none';
     return true;
 }
@@ -198,6 +201,8 @@ function llmaShowToolEditor(tool) {
     if (!editor || !llmaDiscardToolEditor()) return;
     editor.style.display = '';
     llmaEditingToolId = tool ? tool.id : null;
+    let session = llmaToolSession = { baseline: new Map(), configFields: [], saving: false };
+    document.getElementById('llma-tool-save').disabled = false;
 
     const title = document.getElementById('llma-tool-editor-title');
     // Reassigned every time the editor opens — translate() directly, never class="translate".
@@ -263,11 +268,10 @@ function llmaShowToolEditor(tool) {
 
     // Per-user tool config (eg generate_image's default preset, file_write's extra extensions).
     // Only meaningful for built-in tools that opt in via LLMA_TOOLS_WITH_CONFIG.
-    llmaSetupToolConfigPanel(tool);
-    llmaToolBaseline.clear();
+    llmaSetupToolConfigPanel(tool?.id, session);
     for (let field of editor.querySelectorAll('input, select, textarea')) {
         if (field.id != 'llma-tool-test-args' && !field.closest('.llma-tool-config-section')) {
-            llmaToolBaseline.set(field, llmaToolFieldValue(field));
+            session.baseline.set(field, llmaToolFieldValue(field));
         }
     }
     title.tabIndex = -1;
@@ -275,138 +279,89 @@ function llmaShowToolEditor(tool) {
     editor.scrollIntoView({ block: 'start' });
 }
 
-// -- Per-tool config panel --
-// Shows the right config block(s) for the tool being edited and loads their current values.
-function llmaSetupToolConfigPanel(tool) {
-    const section = document.getElementById('llma-tool-config-section');
-    if (!section) return;
-    // Hide every config block first.
-    section.querySelectorAll('.llma-tool-config-block').forEach(el => el.style.display = 'none');
-    const hasSpecificConfig = tool && LLMA_TOOLS_WITH_CONFIG.has(tool.id);
-    const hasRateLimit = tool && tool.id in LLMA_TOOL_DEFAULT_RATE_LIMITS;
-    if (!hasSpecificConfig && !hasRateLimit) {
-        section.style.display = 'none';
-        return;
-    }
-    section.style.display = '';
-    if (hasSpecificConfig) {
-        const block = document.getElementById(`llma-tool-config-${tool.id}`);
-        if (block) {
-            block.style.display = '';
-            if (tool.id === 'generate_image') {
-                llmaPopulateImagePresetConfig();
-            } else if (tool.id === 'file_write') {
-                llmaPopulateFileWriteConfig();
-            }
+/** Load all configuration for this editor together. SetToolConfig replaces the whole block. */
+async function llmaSetupToolConfigPanel(toolId, session) {
+    let section = document.getElementById('llma-tool-config-section');
+    let preset = document.getElementById('llma-config-default-preset');
+    let extensions = document.getElementById('llma-config-extra-extensions');
+    let limit = document.getElementById('llma-config-rate-limit');
+    for (let block of section.querySelectorAll('.llma-tool-config-block')) {
+        let show = block.id == 'llma-tool-config-ratelimit' ? Object.hasOwn(LLMA_TOOL_DEFAULT_RATE_LIMITS, toolId)
+            : block.id == 'llma-tool-config-' + toolId;
+        block.style.display = show ? '' : 'none';
+        if (show) {
+            let field = block.querySelector('input, select');
+            field.disabled = true;
+            field.value = '';
+            session.configFields.push(field);
         }
     }
-    if (hasRateLimit) {
-        const rlBlock = document.getElementById('llma-tool-config-ratelimit');
-        if (rlBlock) {
-            rlBlock.style.display = '';
-            llmaPopulateRateLimitConfig(tool.id);
-        }
+    section.style.display = session.configFields.length ? '' : 'none';
+    if (!session.configFields.length) return;
+    let needsPresets = session.configFields.includes(preset);
+    if (needsPresets) preset.replaceChildren(new Option(translate('Loading…'), ''));
+    if (session.configFields.includes(limit)) {
+        limit.placeholder = `${translate('Default:')} ${LLMA_TOOL_DEFAULT_RATE_LIMITS[toolId]}${translate('/hour')}`;
     }
-}
-
-async function llmaPopulateImagePresetConfig() {
-    const sel = document.getElementById('llma-config-default-preset');
-    if (!sel) return;
-    sel.innerHTML = `<option value="">${translate('Loading…')}</option>`;
     try {
-        const [presetsRes, configRes] = await Promise.all([
-            llmaRequest('LLMAssistantGetImagePresets', {}),
-            llmaRequest('LLMAssistantGetToolConfig', { toolId: 'generate_image' }),
+        let [reply, catalog] = await Promise.all([
+            llmaRequest('LLMAssistantGetToolConfig', { toolId }),
+            needsPresets ? llmaRequest('LLMAssistantGetImagePresets', {}) : null
         ]);
-        const presets = Array.isArray(presetsRes?.presets) ? presetsRes.presets : [];
-        const current = configRes?.config?.defaultPreset || '';
-        sel.innerHTML = '';
-        const noneOpt = document.createElement('option');
-        noneOpt.value = '';
-        noneOpt.textContent = presets.length
-            ? translate('(none — let the LLM pick or error if it doesn\'t)')
-            : translate('(no presets saved — create one on the Generate tab first)');
-        sel.appendChild(noneOpt);
-        for (const p of presets) {
-            const opt = document.createElement('option');
-            opt.value = p.title;
-            // p.title / p.description are user-created preset data — never translated.
-            opt.textContent = p.description ? `${p.title} — ${p.description}` : p.title;
-            if (p.title === current) opt.selected = true;
-            sel.appendChild(opt);
+        if (session !== llmaToolSession || !llmaToolEditorIsOpen()) return;
+        if (!reply?.success || !reply.config || (needsPresets && !Array.isArray(catalog?.presets))) {
+            throw new Error('Missing tool configuration');
         }
-    } catch {
-        sel.innerHTML = `<option value="">${translate('(failed to load presets)')}</option>`;
-    }
-    if (llmaEditingToolId == 'generate_image') llmaToolBaseline.set(sel, sel.value);
-}
-
-async function llmaPopulateFileWriteConfig() {
-    const input = document.getElementById('llma-config-extra-extensions');
-    if (!input) return;
-    input.value = '';
-    try {
-        const res = await llmaRequest('LLMAssistantGetToolConfig', { toolId: 'file_write' });
-        const extras = res?.config?.extraExtensions;
-        if (Array.isArray(extras)) {
-            input.value = extras.join(', ');
+        session.config = reply.config;
+        if (needsPresets) {
+            let saved = reply.config.defaultPreset || '';
+            preset.replaceChildren(new Option(translate('(none)'), ''));
+            for (let item of catalog.presets) {
+                preset.add(new Option(item.description ? `${item.title} — ${item.description}` : item.title, item.title));
+            }
+            if (saved && !catalog.presets.some(p => p.title == saved)) preset.add(new Option(saved, saved));
+            preset.value = saved;
         }
-    } catch { /* leave empty */ }
-    if (llmaEditingToolId == 'file_write') llmaToolBaseline.set(input, input.value);
-}
-
-async function llmaPopulateRateLimitConfig(toolId) {
-    const input = document.getElementById('llma-config-rate-limit');
-    if (!input) return;
-    input.value = '';
-    // Static "Default:"/"/hour" fragments translated separately from the dynamic number between them.
-    input.placeholder = `${translate('Default:')} ${LLMA_TOOL_DEFAULT_RATE_LIMITS[toolId] ?? '?'}${translate('/hour')}`;
-    try {
-        const res = await llmaRequest('LLMAssistantGetToolConfig', { toolId });
-        if (toolId != llmaEditingToolId) return;
-        const val = res?.config?.rateLimitPerHour;
-        if (typeof val === 'number') input.value = String(val);
-    } catch { /* leave blank — falls back to the default shown in the placeholder */ }
-    if (toolId == llmaEditingToolId) llmaToolBaseline.set(input, input.value);
-}
-
-// Reads the current values out of the visible config block(s) and sends them to the server.
-// Returns true on success, false on any error (caller decides whether to surface a toast).
-async function llmaSaveCurrentToolConfig(toolId) {
-    const hasSpecificConfig = LLMA_TOOLS_WITH_CONFIG.has(toolId);
-    const hasRateLimit = toolId in LLMA_TOOL_DEFAULT_RATE_LIMITS;
-    if (!toolId || (!hasSpecificConfig && !hasRateLimit)) return true;
-    let config = {};
-    if (toolId === 'generate_image') {
-        const sel = document.getElementById('llma-config-default-preset');
-        const val = sel?.value?.trim() || '';
-        if (val) config.defaultPreset = val;
-    } else if (toolId === 'file_write') {
-        const input = document.getElementById('llma-config-extra-extensions');
-        const raw = input?.value || '';
-        const exts = raw.split(',').map(s => s.trim().replace(/^\./, '')).filter(Boolean);
-        if (exts.length) config.extraExtensions = exts;
-    }
-    if (hasRateLimit) {
-        const rlInput = document.getElementById('llma-config-rate-limit');
-        const rawVal = rlInput?.value?.trim() || '';
-        if (rawVal !== '') {
-            const n = parseInt(rawVal, 10);
-            if (!isNaN(n) && n >= 0) config.rateLimitPerHour = n;
+        if (session.configFields.includes(extensions)) extensions.value = reply.config.extraExtensions?.join(', ') || '';
+        if (session.configFields.includes(limit)) limit.value = reply.config.rateLimitPerHour ?? '';
+        for (let field of session.configFields) {
+            session.baseline.set(field, field.value);
+            field.disabled = false;
         }
     }
-    try {
-        const res = await llmaRequest('LLMAssistantSetToolConfig', {
-            toolId,
-            config: JSON.stringify(config),
-        });
-        return res?.success !== false;
-    } catch {
-        return false;
+    catch {
+        if (session !== llmaToolSession || !llmaToolEditorIsOpen()) return;
+        if (needsPresets) preset.replaceChildren(new Option(translate('(unavailable)'), ''));
+        llmaShowToast('Could not load tool configuration. Reopen this tool to retry.', 'error');
     }
+}
+
+/** Preserve unrelated configuration keys and capture edits before any request can switch the editor. */
+function llmaToolConfigSnapshot(session, submitted) {
+    let config = { ...session.config };
+    let changed = false;
+    for (let field of session.configFields) {
+        if (!submitted.has(field) || submitted.get(field) === session.baseline.get(field)) continue;
+        changed = true;
+        let value = submitted.get(field).trim();
+        if (field.id == 'llma-config-default-preset') {
+            if (value) config.defaultPreset = value;
+            else delete config.defaultPreset;
+        }
+        else if (field.id == 'llma-config-extra-extensions') {
+            let extras = value.split(',').map(s => s.trim().replace(/^\./, '')).filter(Boolean);
+            if (extras.length) config.extraExtensions = extras;
+            else delete config.extraExtensions;
+        }
+        else if (value) config.rateLimitPerHour = Number(value);
+        else delete config.rateLimitPerHour;
+    }
+    return changed ? config : null;
 }
 
 async function llmaSaveToolFromEditor() {
+    let session = llmaToolSession;
+    if (!session || session.saving) return;
     const id = document.getElementById('llma-tool-id')?.value?.trim();
     const name = document.getElementById('llma-tool-name')?.value?.trim();
     const description = document.getElementById('llma-tool-description')?.value?.trim();
@@ -443,20 +398,55 @@ async function llmaSaveToolFromEditor() {
     // Built-in tools stay in the shared layer regardless of UI state.
     const scope = (wantsShared || tool.isBuiltIn) ? 'shared' : 'personal';
 
+    let submitted = new Map();
+    let saveDefinition = !llmaEditingToolId;
+    for (let [field, original] of session.baseline) {
+        if (!field.reportValidity()) return;
+        let value = llmaToolFieldValue(field);
+        submitted.set(field, value);
+        if (value !== original && !session.configFields.includes(field)) saveDefinition = true;
+    }
+    let config = llmaToolConfigSnapshot(session, submitted);
+    let save = document.getElementById('llma-tool-save');
+    session.saving = true;
+    save.disabled = true;
+    let previous = llmaToolEditorWrites.get(id);
+    let release;
+    let finished = new Promise(resolve => { release = resolve; });
+    llmaToolEditorWrites.set(id, finished);
+    let definitionSaved = false;
     try {
-        const result = await llmaRequest('LLMAssistantSaveTool', { tool: JSON.stringify(tool), scope });
-        if (result && result.success === false) {
-            llmaShowToast(result.error || 'Failed to save tool', 'error');
-            return;
+        if (previous) await previous;
+        if (saveDefinition) {
+            let result = await llmaRequest('LLMAssistantSaveTool', { tool: JSON.stringify(tool), scope });
+            if (!result?.success) {
+                llmaShowToast(result?.error || 'Failed to save tool', 'error');
+                return;
+            }
+            definitionSaved = true;
+            for (let [field, value] of submitted) {
+                if (!session.configFields.includes(field)) session.baseline.set(field, value);
+            }
         }
-        // Persist the per-user tool config block alongside the tool def.
-        // Failure here doesn't roll back the tool save — surface a softer warning instead.
-        const cfgOk = await llmaSaveCurrentToolConfig(id);
-        document.getElementById('llma-tool-editor').style.display = 'none';
-        await llmaLoadTools();
-        llmaShowToast(cfgOk ? 'Tool saved' : 'Tool saved, but config failed to save', cfgOk ? 'success' : 'warning');
+        if (config) {
+            let result = await llmaRequest('LLMAssistantSetToolConfig', { toolId: id, config: JSON.stringify(config) });
+            if (!result?.success) throw new Error('Tool configuration was not saved');
+            session.config = config;
+            for (let field of session.configFields) session.baseline.set(field, submitted.get(field));
+        }
+        if (session === llmaToolSession && !llmaToolDraftDirty()) {
+            llmaDiscardToolEditor();
+        }
+        llmaShowToast('Tool saved', 'success');
     } catch {
-        llmaShowToast('Failed to save tool', 'error');
+        llmaShowToast(definitionSaved ? 'Tool saved, but its configuration was not saved.' : 'Failed to save tool', 'error');
+    }
+    finally {
+        release();
+        if (llmaToolEditorWrites.get(id) === finished) llmaToolEditorWrites.delete(id);
+        session.saving = false;
+        if (session === llmaToolSession) save.disabled = false;
+        if (definitionSaved) await llmaLoadTools();
     }
 }
 
@@ -631,6 +621,9 @@ function llmaBuildAssistantToolConfigInner(toolId, config) {
 
 async function llmaPopulateAssistantPresetSelect(sel, currentValue) {
     sel.innerHTML = `<option value="">${translate('(use account default)')}</option>`;
+    // Save and the initial dirty snapshot must see the override even before the catalog arrives.
+    let current = currentValue ? new Option(currentValue, currentValue, true, true) : null;
+    if (current) sel.add(current);
     try {
         const res = await llmaRequest('LLMAssistantGetImagePresets', {});
         const presets = Array.isArray(res?.presets) ? res.presets : [];
@@ -638,10 +631,10 @@ async function llmaPopulateAssistantPresetSelect(sel, currentValue) {
             const opt = document.createElement('option');
             opt.value = p.title;
             opt.textContent = p.description ? `${p.title} — ${p.description}` : p.title;
-            if (p.title === currentValue) opt.selected = true;
-            sel.appendChild(opt);
+            if (current && p.title == currentValue) current.textContent = opt.textContent;
+            else sel.appendChild(opt);
         }
-    } catch { /* leave with the empty option */ }
+    } catch { /* Keep the saved override, even if its preset is no longer available. */ }
 }
 
 // Snapshots whatever's currently typed into the per-assistant config forms, so re-renders

@@ -94,6 +94,34 @@ test('"Edit prices" on a reply opens the table with a row for its model', async 
     await expect(chip(llm)).toHaveText('Input + output: 1,200 tok · 0.0040 USD');
 });
 
+test('a delayed price save preserves newer edits until they are saved', async ({ llm }) => {
+    await openUsageTab(llm);
+    let path = '**/API/LLMAssistantSaveUsageSettings';
+    let release!: () => void;
+    let pending = new Promise<void>(resolve => release = resolve);
+    await llm.route(path, async route => {
+        await pending;
+        await route.continue();
+    }, { times: 1 });
+    let daily = llm.locator('#llma-usage-budget-daily');
+    let request = llm.waitForRequest(path);
+    try {
+        await daily.fill('12');
+        await llm.locator('#llma-usage-save').click();
+        await request;
+        await daily.fill('24');
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('#llma-usage-status')).toContainText('New edits are still unsaved');
+    await expect(daily).toHaveValue('24');
+    expect((await api(llm, 'LLMAssistantGetUsageSettings')).usage.budget.daily).toBe(12);
+    await llm.locator('#llma-settings-save').click();
+    await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
+    expect((await api(llm, 'LLMAssistantGetUsageSettings')).usage.budget.daily).toBe(24);
+});
+
 test('a half-filled price is refused and the dialog stays open', async ({ llm }) => {
     await openUsageTab(llm);
     await llm.locator('#llma-usage-add').click();

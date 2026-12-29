@@ -2216,13 +2216,30 @@ async function llmaSaveAssistantFromEditor() {
     let assistant = payload.assistant;
     if (!assistant.name) { llmaShowToast('Name is required', 'error'); return; }
     if (session.upload) {
-        llmaShowToast('Wait for the avatar upload to finish or choose another image.', 'warning');
+        llmaShowToast('Wait for the avatar preview to finish.', 'warning');
         return;
     }
 
     let submitted = JSON.stringify(payload);
     session.saving = true;
     try {
+        // The upload endpoint replaces the file at its storage key. Never write to the
+        // current avatar's key, even if saving the assistant fails after the upload.
+        let avatar = session.avatarDraft;
+        if (avatar) {
+            if (!avatar.url) {
+                let result = await llmaRequest('LLMAssistantUploadAssistantAvatar', {
+                    assistantId: avatar.key, imageData: avatar.data
+                });
+                if (!result?.success || !result.url) {
+                    llmaShowToast(result?.error || 'Avatar upload failed', 'error');
+                    return;
+                }
+                avatar.url = result.url;
+            }
+            if (session !== llmaAssistantEditorSession || !llmaAsstEditorIsOpen()) return;
+            assistant.avatar = avatar.url;
+        }
         const result = await llmaRequest('LLMAssistantSaveAssistant', payload);
         if (result && result.success === false) {
             llmaShowToast(result.error || 'Failed to save assistant', 'error');
@@ -2292,28 +2309,29 @@ function llmaSetupAvatarUpload() {
             if (!session || !fileInput.files?.length) return;
             let file = fileInput.files[0];
             fileInput.value = '';
-            let upload = session.upload = { assistantId: llmaEditingAsstId };
+            if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+                llmaShowToast('Choose a PNG, JPEG, WebP or GIF up to 2 MB.', 'error');
+                return;
+            }
+            let upload = session.upload = { key: 'avatar-' + llmaGenerateId() };
             let current = () => llmaAssistantEditorSession === session && session.upload === upload;
             let preview = document.getElementById('llma-avatar-preview');
             try {
                 let dataUrl = await llmaFileToBase64(file);
                 if (!current()) return;
-                let result = await llmaRequest('LLMAssistantUploadAssistantAvatar', {
-                    assistantId: upload.assistantId,
-                    imageData: dataUrl
-                });
-                if (!current()) return;
-                if (!result?.success || !result.url) {
-                    llmaShowToast(result?.error || 'Avatar upload failed', 'error');
-                    return;
-                }
+                // Keep the preview local to this draft. Discarding it must never change a file.
+                upload.data = dataUrl;
+                session.avatarDraft = upload;
                 if (preview) {
-                    preview.innerHTML = `<img src="${llmaEscapeHtml(result.url)}" alt="${llmaEscapeHtml(translate('Avatar'))}">`;
-                    preview.dataset.avatarData = result.url;
+                    let img = document.createElement('img');
+                    img.src = dataUrl;
+                    img.alt = translate('Avatar');
+                    preview.replaceChildren(img);
+                    preview.dataset.avatarData = upload.key;
                 }
             }
             catch (ex) {
-                if (current()) llmaShowToast('Avatar upload failed', 'error');
+                if (current()) llmaShowToast('Could not read the avatar image.', 'error');
             }
             finally {
                 if (current()) session.upload = null;

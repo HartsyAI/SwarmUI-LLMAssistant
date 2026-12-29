@@ -47,3 +47,118 @@ test('switching tools prompts only for an edited draft and lets the user keep it
     await llm.locator('#llma-tool-cancel').click();
     await expect(llm.locator('#llma-tool-editor')).toBeHidden();
 });
+
+const GET_CONFIG = '**/API/LLMAssistantGetToolConfig';
+const SAVE_CONFIG = '**/API/LLMAssistantSetToolConfig';
+const SAVE_TOOL = '**/API/LLMAssistantSaveTool';
+const editHttp = '.llma-tool-list-item[data-tool-id="http_request"] .llma-tool-edit';
+
+test('unavailable configuration is read-only and never cleared by a tool save', async ({ llm }) => {
+    let release!: () => void;
+    let hold = new Promise<void>(resolve => { release = resolve; });
+    let writes = 0;
+    await llm.route(GET_CONFIG, async route => {
+        await hold;
+        await route.fulfill({ json: { success: false } });
+    });
+    await llm.route(SAVE_TOOL, route => route.fulfill({ json: { success: true } }));
+    await llm.route(SAVE_CONFIG, route => {
+        writes++;
+        return route.fulfill({ json: { success: true } });
+    });
+    let limit = llm.locator('#llma-config-rate-limit');
+    try {
+        await llm.locator(editHttp).click();
+        await expect(limit).toBeDisabled();
+    }
+    finally {
+        release();
+    }
+    await expect(llm.locator('.llma-toast.error')).toContainText('Could not load tool configuration');
+    await expect(limit).toBeDisabled();
+    await llm.locator('#llma-tool-description').fill('Updated description');
+    await llm.locator('#llma-tool-save').click();
+    await expect(llm.locator('#llma-tool-editor')).toBeHidden();
+    expect(writes).toBe(0);
+});
+
+test('a delayed save preserves submission order and later edits across editor sessions', async ({ llm }) => {
+    let release!: () => void;
+    let hold = new Promise<void>(resolve => { release = resolve; });
+    let persisted = 7;
+    let writes: number[] = [];
+    await llm.route(GET_CONFIG, route => route.fulfill({ json: { success: true, config: { rateLimitPerHour: persisted } } }));
+    await llm.route(SAVE_TOOL, async route => {
+        await hold;
+        await route.fulfill({ json: { success: true } });
+    });
+    await llm.route(SAVE_CONFIG, route => {
+        persisted = JSON.parse(route.request().postDataJSON().config).rateLimitPerHour;
+        writes.push(persisted);
+        return route.fulfill({ json: { success: true } });
+    });
+    try {
+        await llm.locator(editHttp).click();
+        await llm.locator('#llma-tool-description').fill('Updated description');
+        await llm.locator('#llma-config-rate-limit').fill('15');
+        let started = llm.waitForRequest(SAVE_TOOL);
+        await llm.locator('#llma-tool-save').click();
+        await started;
+        llm.once('dialog', dialog => dialog.accept());
+        await llm.locator(editHttp).click();
+        await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('7');
+        await llm.locator('#llma-config-rate-limit').fill('28');
+        await llm.locator('#llma-tool-save').click();
+        await expect(llm.locator('#llma-tool-save')).toBeDisabled();
+        await llm.locator('#llma-config-rate-limit').fill('32');
+        expect(writes).toEqual([]);
+    }
+    finally {
+        release();
+    }
+    await expect.poll(() => writes).toEqual([15, 28]);
+    await expect(llm.locator('#llma-tool-save')).toBeEnabled();
+    await expect(llm.locator('#llma-tool-editor')).toBeVisible();
+    await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('32');
+    llm.once('dialog', dialog => dialog.accept());
+    await llm.locator(editHttp).click();
+    await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('28');
+});
+
+test('failed account config remains editable and retry skips the saved tool definition', async ({ llm }) => {
+    let definitions = 0;
+    let attempts = 0;
+    await llm.route(GET_CONFIG, route => route.fulfill({ json: { success: true, config: {} } }));
+    await llm.route(SAVE_TOOL, route => {
+        definitions++;
+        return route.fulfill({ json: { success: true } });
+    });
+    await llm.route(SAVE_CONFIG, route => route.fulfill({ json: { success: ++attempts > 1 } }));
+    await llm.locator(editHttp).click();
+    await llm.locator('#llma-tool-description').fill('Updated description');
+    await llm.locator('#llma-config-rate-limit').fill('0');
+    await llm.locator('#llma-tool-save').click();
+    await expect(llm.locator('.llma-toast.error')).toContainText('configuration was not saved');
+    await expect(llm.locator('#llma-config-rate-limit')).toHaveValue('0');
+    await llm.locator('#llma-tool-save').click();
+    await expect(llm.locator('#llma-tool-editor')).toBeHidden();
+    expect(definitions).toBe(1);
+    expect(attempts).toBe(2);
+});
+
+test('a saved assistant preset stays selected while its catalog loads or fails', async ({ llm }) => {
+    let available = true;
+    await llm.route('**/API/LLMAssistantGetImagePresets', route => route.fulfill({
+        json: available ? { success: true, presets: [{ title: 'Saved' }, { title: 'Other' }] } : { success: false }
+    }));
+    for (available of [true, false]) {
+        let values = await llm.evaluate(`(async () => {
+            let select = document.createElement('select');
+            let loading = llmaPopulateAssistantPresetSelect(select, 'Saved');
+            let initial = select.value;
+            await loading;
+            return [initial, select.value, [...select.options].filter(o => o.value == 'Saved').length];
+        })()`);
+        expect(values).toEqual(['Saved', 'Saved', 1]);
+    }
+});

@@ -1,4 +1,9 @@
-import { test, expect } from './fixtures';
+import { test, expect, api } from './fixtures';
+
+const png = {
+    name: 'test.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC7sAAAAASUVORK5CYII=', 'base64')
+};
 
 test.beforeEach(async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
@@ -90,9 +95,10 @@ test('a late avatar upload cannot change another assistant', async ({ llm }) => 
         await route.fulfill({ json: { success: true, url: '/unexpected-avatar.png' } });
     });
     let request = llm.waitForRequest(upload);
-    await llm.locator('#llma-avatar-file').setInputFiles({
-        name: 'test.png', mimeType: 'image/png', buffer: Buffer.from('mock PNG')
-    });
+    await llm.locator('#llma-asst-name').fill('First draft');
+    await llm.locator('#llma-avatar-file').setInputFiles(png);
+    await expect(llm.locator('#llma-avatar-preview img')).toHaveAttribute('src', /^data:/);
+    await llm.locator('#llma-asst-save').click();
     await request;
     let response = llm.waitForResponse(upload);
     try {
@@ -106,4 +112,41 @@ test('a late avatar upload cannot change another assistant', async ({ llm }) => 
     await expect(llm.locator('#llma-avatar-preview img')).toHaveCount(0);
     await llm.locator('#llma-asst-cancel').click();
     await expect(llm.locator('#llma-asst-editor')).toBeHidden();
+});
+
+test('discarding an avatar replacement leaves the saved image intact', async ({ llm }) => {
+    let name = 'Avatar test ' + Date.now();
+    let file = llm.locator('#llma-avatar-file');
+    let preview = llm.locator('#llma-avatar-preview img');
+    let uploads = 0;
+    llm.on('request', request => {
+        if (request.url().endsWith('/API/LLMAssistantUploadAssistantAvatar')) uploads++;
+    });
+    await llm.locator('#llma-asst-name').fill(name);
+    await file.setInputFiles(png);
+    await expect(preview).toHaveAttribute('src', /^data:/);
+    expect(uploads).toBe(0);
+    let saved = llm.waitForRequest('**/API/LLMAssistantSaveAssistant');
+    await llm.locator('#llma-asst-save').click();
+    let { assistant, scope } = (await saved).postDataJSON();
+    try {
+        expect(uploads).toBe(1);
+        expect(assistant.avatar).not.toContain('data:');
+        let edit = llm.locator(`#llma-assistant-list .llma-list-edit[data-asst-id="${assistant.id}"]`);
+        await edit.click();
+        await expect(preview).toHaveAttribute('src', assistant.avatar);
+        await file.setInputFiles({ ...png, buffer: Buffer.concat([png.buffer, Buffer.from('replacement')]) });
+        await expect(preview).toHaveAttribute('src', /^data:/);
+        llm.once('dialog', dialog => dialog.accept());
+        await llm.locator('#llma-asst-cancel').click();
+        await edit.click();
+        await expect(preview).toHaveAttribute('src', assistant.avatar);
+        expect(uploads).toBe(1);
+        let response = await llm.request.get(assistant.avatar);
+        expect(response.ok()).toBe(true);
+        expect((await response.body()).equals(png.buffer)).toBe(true);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: assistant.id, scope });
+    }
 });

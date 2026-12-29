@@ -216,7 +216,8 @@ export async function startStack({ isolated = false, multiUser = isolated } = {}
     if (!fs.existsSync(swarmDll)) {
         throw new Error(`SwarmUI is not built: ${swarmDll} is missing. Build SwarmUI first (dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release).`);
     }
-    let runDir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'llma-e2e-isolated-data-')) : path.join(e2eDir, '.run');
+    // Windows TEMP may contain an 8.3 alias. Use the same long root as Swarm's output path check.
+    let runDir = isolated ? fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'llma-e2e-isolated-data-'))) : path.join(e2eDir, '.run');
     if (!isolated) fs.rmSync(runDir, { recursive: true, force: true });
     fs.mkdirSync(runDir, { recursive: true });
 
