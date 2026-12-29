@@ -82,7 +82,7 @@ async function llmaInit() {
     if (typeof llmaSetupScroll === 'function') llmaSetupScroll();
     if (typeof llmaSetupFindBar === 'function') llmaSetupFindBar();
     if (typeof llmaSetupBulkBar === 'function') llmaSetupBulkBar();
-    llmaSetupSettingsModal();
+    llmaSetupSettingsPage();
     llmaSetupHooksTab();
     llmaSetupMcpTab();
     llmaSetupSkillsTab();
@@ -674,9 +674,13 @@ function llmaSetupParamsPopover() {
 
     let cleanup = null;
     let changed = new Set();
-    for (let key of ['temperature', 'max-tokens', 'top-p']) {
+    for (let key of ['temperature', 'max-tokens', 'top-p', 'context', 'loops']) {
         document.getElementById('llma-p-' + key)?.addEventListener('input', () => changed.add(key));
     }
+    document.getElementById('llma-open-defaults')?.addEventListener('click', () => {
+        llmaOpenSettings();
+        document.querySelector('.llma-modal-tab[data-tab="general"]').click();
+    });
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
         llmaCloseAllPopovers(popover);
@@ -709,19 +713,14 @@ function llmaSetupParamsPopover() {
 
     if (apply) {
         apply.addEventListener('click', () => {
-            let readNumber = id => {
-                let value = parseFloat(document.getElementById(id)?.value);
-                return Number.isFinite(value) ? value : undefined;
-            };
             let previous = LLMAState.activeThreadId ? LLMAState.threadParams[LLMAState.activeThreadId] : LLMAState.draftParams;
-            let params = {
-                temperature:        changed.has('temperature') ? readNumber('llma-p-temperature') : previous?.temperature,
-                maxTokens:          changed.has('max-tokens') ? parseInt(document.getElementById('llma-p-max-tokens')?.value, 10) || undefined : previous?.maxTokens,
-                topP:               changed.has('top-p') ? readNumber('llma-p-top-p') : previous?.topP,
-                maxContextMessages: parseInt(document.getElementById('llma-p-context')?.value, 10) || 0,
-                // Clamped to the input's range; unset (0) leaves the saved and backend defaults in force and shows them next time.
-                loops:              llmaReadBoundedInt('llma-p-loops') || undefined,
-            };
+            let params = { ...previous };
+            // Preserve the assistant's values for every untouched field, including the advanced controls.
+            if (changed.has('temperature')) params.temperature = llmaReadBoundedNumber('llma-p-temperature');
+            if (changed.has('max-tokens')) params.maxTokens = llmaReadBoundedInt('llma-p-max-tokens') || undefined;
+            if (changed.has('top-p')) params.topP = llmaReadBoundedNumber('llma-p-top-p');
+            if (changed.has('context')) params.maxContextMessages = llmaReadBoundedInt('llma-p-context') || undefined;
+            if (changed.has('loops')) params.loops = llmaReadBoundedInt('llma-p-loops') || undefined;
             if (LLMAState.activeThreadId) {
                 LLMAState.threadParams[LLMAState.activeThreadId] = params;
             } else {
@@ -1423,14 +1422,17 @@ function llmaRenderWelcomeAssistants() {
     });
 }
 
-// -- Settings Modal --
-let LLMA_SETTINGS_SAVE_TABS = ['general', 'companion'];
+// -- Assistant preferences and management --
+let LLMA_SETTINGS_SAVE_TABS = ['general', 'attachments', 'images', 'companion'];
 let llmaSettingsBaseline = {};
 let llmaSettingsDirty = false;
 
 /** Capture the rendered values, since some inherited values have no literal saved counterpart. */
 function llmaStartSettingsDraft() {
     llmaWriteSettingsToModal();
+    llmaSettingsForms.refresh();
+    llmaImageTools.clear();
+    llmaCoreBridge.renderSettingsLinks();
     llmaSettingsBaseline = llmaReadSettingsFromModal();
     llmaSettingsDirty = false;
 }
@@ -1440,42 +1442,27 @@ function llmaUpdateSettingsFooter() {
     let tab = document.querySelector('.llma-modal-tab.active')?.dataset.tab;
     let footer = document.querySelector('.llma-settings-footer');
     let save = document.getElementById('llma-settings-save');
-    let reset = document.getElementById('llma-settings-reset');
-    if (!footer || !save || !reset) {
-        return;
-    }
-    let canSave = LLMA_SETTINGS_SAVE_TABS.includes(tab) || llmaSettingsDirty || llmaUsageSettings.dirty;
-    let canReset = tab == 'general';
-    save.style.display = canSave ? '' : 'none';
-    reset.style.display = canReset ? '' : 'none';
-    document.getElementById('llma-settings-reset-shared').style.display = canReset && LLMAState.canWriteShared ? '' : 'none';
-    footer.style.display = canSave || canReset ? '' : 'none';
+    if (!footer || !save) return;
+    let changed = llmaSettingsDirty || llmaUsageSettings.dirty;
+    let canSave = LLMA_SETTINGS_SAVE_TABS.includes(tab) || changed;
+    document.getElementById('llma-settings-reset-shared').style.display = LLMAState.canWriteShared ? '' : 'none';
+    let status = document.getElementById('llma-preferences-status');
+    let label = llmaImageTools.sharedChanged ? 'Includes a server limit for everyone'
+        : changed ? 'Unsaved preferences' : 'My preferences';
+    status.textContent = translate(label);
+    footer.style.display = canSave ? '' : 'none';
 }
 
-/** Scrolls the tab strip, where it is one scrolling row (narrow or short screens), so the tab showing is in view. */
-function llmaRevealSettingsTab() {
-    let tab = document.querySelector('.llma-modal-tab.active');
-    if (!tab) {
-        return;
-    }
-    let strip = tab.parentElement;
-    // Layout positions rather than on-screen boxes: the dialog's opening animation scales those.
-    let left = tab.offsetLeft - strip.offsetLeft;
-    if (left < strip.scrollLeft || left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-        strip.scrollLeft = left - (strip.clientWidth - tab.offsetWidth) / 2;
-    }
-}
-
-function llmaSetupSettingsModal() {
+function llmaSetupSettingsPage() {
     const overlay  = document.getElementById('llma-settings-overlay');
     const close    = document.getElementById('llma-settings-close');
     const save     = document.getElementById('llma-settings-save');
     const resetBtn = document.getElementById('llma-settings-reset');
 
     if (close)   close.addEventListener('click', llmaCloseSettings);
-    if (overlay) overlay.addEventListener('click', (e) => { if (e.target === overlay) llmaCloseSettings(); });
+    llmaSettingsNavigation.setup(overlay);
 
-    for (let id of ['llma-settings-general-form', 'llma-settings-companion-form']) {
+    for (let id of ['llma-settings-general-form', 'llma-settings-companion-form', 'llma-settings-context-form', 'llma-settings-attachments-form', 'llma-settings-images-form']) {
         let form = document.getElementById(id);
         for (let event of ['input', 'change']) {
             form?.addEventListener(event, () => {
@@ -1532,7 +1519,6 @@ function llmaSetupSettingsModal() {
             llmaApplySettingsToState();
             llmaUsageSettings.discard();
             llmaContextProfiles.dirty = false;
-            llmaImageTools.load();
             llmaRenderAssistantList();
             if (LLMAState.activeAssistantId) llmaRenderAssistantPanel(LLMAState.activeAssistantId);
             llmaRenderWelcomeAssistants();
@@ -1546,61 +1532,6 @@ function llmaSetupSettingsModal() {
     resetBtn?.addEventListener('click', () => resetDefaults(false));
     document.getElementById('llma-settings-reset-shared')?.addEventListener('click', () => resetDefaults(true));
 
-    // A grouped shortcut to the same tabs, especially on a short or narrow display.
-    let jump = document.getElementById('llma-settings-jump');
-    let groups = [
-        ['Chat', ['general', 'models', 'assistants', 'prompt-styles']],
-        ['Automation', ['tools', 'skills', 'hooks', 'mcp', 'schedules']],
-        ['Context and activity', ['knowledge', 'memory', 'usage', 'companion']]
-    ];
-    for (let [label, ids] of groups) {
-        let group = document.createElement('optgroup');
-        group.label = translate(label);
-        for (let id of ids) {
-            let tab = document.querySelector(`.llma-modal-tab[data-tab="${id}"]`);
-            if (tab) {
-                group.appendChild(new Option(tab.textContent, id));
-            }
-        }
-        jump.appendChild(group);
-    }
-    jump.onchange = () => document.querySelector(`.llma-modal-tab[data-tab="${jump.value}"]`)?.click();
-
-    // Tab switching
-    document.querySelectorAll('.llma-modal-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-            if (!tab.classList.contains('active') && (llmaAsstEditorIsOpen() || llmaToolEditorIsOpen())) {
-                if (!confirm(translate('Discard unsaved changes?'))) {
-                    jump.value = document.querySelector('.llma-modal-tab.active').dataset.tab;
-                    return;
-                }
-                document.getElementById('llma-asst-editor').style.display = 'none';
-                document.getElementById('llma-tool-editor').style.display = 'none';
-            }
-            document.querySelectorAll('.llma-modal-tab').forEach(t => {
-                t.classList.remove('active');
-                t.setAttribute('aria-selected', 'false');
-            });
-            jump.value = tab.dataset.tab;
-            tab.classList.add('active');
-            tab.setAttribute('aria-selected', 'true');
-            document.querySelectorAll('.llma-modal-panel').forEach(p => { p.style.display = 'none'; });
-            const panel = document.getElementById(`llma-settings-${tab.dataset.tab}`);
-            if (panel) panel.style.display = '';
-            if (tab.dataset.tab === 'tools') llmaLoadTools();
-            if (tab.dataset.tab === 'hooks') llmaHooks.load();
-            if (tab.dataset.tab === 'mcp') llmaMcp.load();
-            if (tab.dataset.tab === 'skills') llmaSkillsSettings.load();
-            if (tab.dataset.tab === 'prompt-styles') llmaPromptStyles.load();
-            if (tab.dataset.tab === 'schedules') llmaSchedulesSettings.load();
-            if (tab.dataset.tab === 'knowledge') llmaKnowledgeSettings.load();
-            if (tab.dataset.tab === 'memory') llmaMemorySettings.load();
-            if (tab.dataset.tab === 'usage') llmaUsageSettings.load();
-            if (tab.dataset.tab === 'models' && typeof llmaContextProfiles != 'undefined') llmaContextProfiles.load();
-            llmaUpdateSettingsFooter();
-            llmaRevealSettingsTab();
-        });
-    });
 
     // Assistant editor buttons
     document.getElementById('llma-create-asst-btn')?.addEventListener('click', llmaOpenCreateEditor);
@@ -1658,52 +1589,31 @@ function llmaOpenSettings() {
     if (!overlay || overlay.style.display != 'none') return;
     llmaStartSettingsDraft();
     llmaRenderAssistantList();
-    if (typeof llmaImageTools != 'undefined') {
-        llmaImageTools.load();
-    }
-    // The dialog keeps the tab it was left on, so the Usage tab is drawn again when it is the one showing.
-    if (document.getElementById('llma-settings-usage').style.display != 'none') {
-        llmaUsageSettings.load();
-    }
-    if (document.getElementById('llma-settings-schedules').style.display != 'none') {
-        llmaSchedulesSettings.load();
-    }
-    if (document.getElementById('llma-settings-models').style.display != 'none') {
-        llmaContextProfiles.load();
-    }
-    overlay.style.display = '';
-    llmaUpdateSettingsFooter();
-    llmaRevealSettingsTab();
-    llmaInstallFocusTrap(overlay);
-    setTimeout(() => document.getElementById('llma-settings-close')?.focus(), LLMA_CONSTANTS.MODAL_FOCUS_DELAY_MS);
+    llmaContextProfiles.model = null;
+    llmaSettingsNavigation.open();
 }
 
-// True only while the sub-editor is actually visible on screen — its own inline `display` can stay
-// non-'none' while an ancestor tab panel is hidden (switching tabs doesn't touch it), so a raw
-// style.display check would false-positive there. offsetParent is the reliable "is it on screen" test
-// (same idiom the focus trap above already uses).
+/** The mobile section list temporarily hides the active editor without discarding its draft. */
 function llmaAsstEditorIsOpen() {
-    const editor = document.getElementById('llma-asst-editor');
-    return !!editor && editor.offsetParent !== null;
+    return document.getElementById('llma-settings-assistants')?.style.display != 'none'
+        && document.getElementById('llma-asst-editor')?.style.display != 'none';
 }
 
 function llmaToolEditorIsOpen() {
-    const editor = document.getElementById('llma-tool-editor');
-    return !!editor && editor.offsetParent !== null;
+    return document.getElementById('llma-settings-tools')?.style.display != 'none'
+        && document.getElementById('llma-tool-editor')?.style.display != 'none';
 }
 
-// Every way to leave Settings (the × button, clicking the backdrop, "Save & Close", Escape) funnels
-// through here — a single choke point, so the discard guard below covers all of them at once.
-// Returns false if the user backed out of discarding (callers should skip any "saved"/"closed" toast).
+/** All exits, including core links and Escape, must keep unsaved work unless the user agrees. */
 function llmaCloseSettings() {
     const overlay = document.getElementById('llma-settings-overlay');
     if (overlay?.inert) return false;
-    if ((llmaSettingsDirty || llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty) && !confirm(translate('Discard unsaved changes?'))) {
+    if ((llmaSettingsDirty || llmaAsstEditorIsOpen() || llmaToolEditorIsOpen() || llmaUsageSettings.dirty || llmaContextProfiles.dirty || llmaMemorySettings.dirty) && !confirm(translate('Discard unsaved changes?'))) {
         return false;
     }
     llmaSettingsDirty = false;
-    if (overlay) overlay.style.display = 'none';
-    llmaRemoveFocusTrap(overlay);
+    llmaSettingsNavigation.close();
+    llmaMemorySettings.discardEdit();
     document.getElementById('llma-asst-editor').style.display = 'none';
     document.getElementById('llma-tool-editor').style.display = 'none';
     llmaContextProfiles.dirty = false;
@@ -2499,6 +2409,13 @@ function llmaModKey(e) {
 function llmaSetupKeyboardShortcuts() {
     document.addEventListener('keydown', (e) => {
         if (!llmaIsTabActive()) return;
+        if (document.getElementById('llma-settings-overlay')?.style.display != 'none' && e.key != 'Escape') {
+            if (llmaModKey(e) && e.key.toLowerCase() == 'k') {
+                e.preventDefault();
+                llmaSettingsNavigation.focusSearch();
+            }
+            return;
+        }
         const tag = document.activeElement?.tagName;
         const inEditable = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable;
 
@@ -2563,7 +2480,7 @@ function llmaSetupKeyboardShortcuts() {
                 return;
             }
             if (document.getElementById('llma-settings-overlay')?.style.display !== 'none') {
-                llmaCloseSettings();
+                llmaSettingsNavigation.back();
             }
         }
     });

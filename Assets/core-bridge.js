@@ -20,6 +20,77 @@ class LLMACoreBridge {
         document.getElementById('serverbackendstabbutton')?.click();
     }
 
+    /** Link to the owner of each setting. Core's permission helper is permissive before it has loaded. */
+    renderSettingsLinks() {
+        let host = document.getElementById('llma-core-settings-links');
+        if (!host) {
+            return;
+        }
+        host.replaceChildren();
+        host.hidden = true;
+        if (typeof permissions == 'undefined' || !permissions.hasLoaded) {
+            return;
+        }
+        let destinations = [
+            {
+                id: 'api-keys', label: translate('API keys'), title: translate('User > User Info > API Keys'),
+                tab: 'usersettingstabbutton', page: 'userinfotabbutton', target: 'api_keys_table',
+                allowed: () => permissions.hasPermission('user_tab,read_user_settings,edit_user_settings')
+            },
+            {
+                id: 'backends', label: translate('Server backends'), title: translate('Server > Backends'),
+                tab: 'servertabbutton', page: 'serverbackendstabbutton',
+                allowed: () => permissions.hasPermission('view_server_tab,view_backends_list')
+                    && (permissions.hasPermission('add_remove_backends') || permissions.hasPermission('edit_backends'))
+            },
+            {
+                id: 'appearance', label: translate('Theme & appearance'), title: translate('User > User Settings > Theme'),
+                tab: 'usersettingstabbutton', page: 'userconfigtabbutton', target: 'usersettings_ui.theme',
+                allowed: () => permissions.hasPermission('user_tab,read_user_settings,edit_user_settings')
+            }
+        ];
+        for (let item of destinations) {
+            let available = () => permissions.hasLoaded && item.allowed() && document.getElementById(item.tab)
+                && document.getElementById(item.page) && (item.id != 'api-keys' || document.getElementById(item.target));
+            if (!available()) {
+                continue;
+            }
+            let button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'basic-button llma-core-settings-link';
+            button.dataset.destination = item.id;
+            button.textContent = item.label;
+            button.title = item.title;
+            button.addEventListener('click', () => {
+                if (!available()) {
+                    this.renderSettingsLinks();
+                    return;
+                }
+                if (!llmaCloseSettings()) {
+                    return;
+                }
+                if (item.id == 'backends') {
+                    this.openServerBackends();
+                }
+                else {
+                    document.getElementById(item.tab).click();
+                    document.getElementById(item.page).click();
+                }
+                document.getElementById(item.page).focus({ preventScroll: true });
+                if (item.target) {
+                    requestAnimationFrame(() => {
+                        let target = document.getElementById(item.target);
+                        if (target) {
+                            (target.closest('.card') || target).scrollIntoView({ block: 'start' });
+                        }
+                    });
+                }
+            });
+            host.append(button);
+        }
+        host.hidden = !host.childElementCount;
+    }
+
     /** Calls the listener whenever core shows a newly generated image. Safe to call early: it retries until core's function exists. */
     onImageGenerated(listener) {
         this.imageListeners.push(listener);

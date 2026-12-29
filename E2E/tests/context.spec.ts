@@ -16,11 +16,22 @@ function summarizer(text: string, delayMs = 0) {
     return { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text, delayMs }] };
 }
 
-/** Sets the Context settings through the dialog. Defaults are restored by the `afterEach` below. */
-async function setContext(page: Page, options: { window?: number; auto?: boolean; threshold?: number }) {
+/** Open the all-model defaults without toggling an already open section on repeated visits. */
+async function openDefaults(page: Page) {
     await page.locator('#llma-settings-btn').click();
     await expect(page.locator('#llma-settings-overlay')).toBeVisible();
-    await page.locator('.llma-modal-tab[data-tab="general"]').click();
+    await page.locator('.llma-modal-tab[data-tab="models"]').click();
+    if (!await page.locator('#llma-settings-context-form').isVisible()) {
+        await page.locator('#llma-context-defaults > summary').click();
+    }
+}
+
+/** Sets the Context settings through the dialog. Defaults are restored by the `afterEach` below. */
+async function setContext(page: Page, options: { window?: number; auto?: boolean; threshold?: number; messages?: number }) {
+    await openDefaults(page);
+    if (options.messages !== undefined) {
+        await page.locator('#llma-s-context').fill(String(options.messages));
+    }
     if (options.window !== undefined) {
         await page.locator('#llma-s-context-window').fill(String(options.window));
     }
@@ -118,6 +129,7 @@ test('model working window applies with shortening off and warns when old turns 
     test.setTimeout(120_000);
     await setContext(llm, { auto: false });
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="general"]').click();
     await llm.locator('#llma-s-max-tokens').fill('256');
     await llm.locator('#llma-settings-save').click();
     await llm.locator('#llma-settings-btn').click();
@@ -155,11 +167,13 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
     }
     await setContext(llm, { auto: true });
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="general"]').click();
     await llm.locator('#llma-s-max-tokens').fill('256');
     await llm.locator('.llma-modal-tab[data-tab="models"]').click();
     await llm.locator('#llma-profile-model').selectOption('mock-model');
     await llm.locator('#llma-profile-contextWindow').fill('4096');
     await llm.locator('.llma-profile-save').click();
+    await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
     await llm.locator('#llma-settings-save').click();
     await send(llm, 'finish bounded');
     await expect(lastAssistant(llm).locator('.llma-load-status-text')).toHaveText('Shortening the chat so the reply fits…');
@@ -193,11 +207,13 @@ test('auto-shortening recovers a long chat after a trimmed reply reports low usa
         await exchangeWith(llm, 'history turn ' + i + ' ' + 'x'.repeat(5000), 'history reply ' + i);
     }
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="general"]').click();
     await llm.locator('#llma-s-max-tokens').fill('256');
     await llm.locator('.llma-modal-tab[data-tab="models"]').click();
     await llm.locator('#llma-profile-model').selectOption('mock-model');
     await llm.locator('#llma-profile-contextWindow').fill('8192');
     await llm.locator('.llma-profile-save').click();
+    await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
     await llm.locator('#llma-settings-save').click();
     await exchangeWith(llm, 'trimmed turn', 'Trimmed reply.');
     let [trimmed] = await requestsFor('trimmed turn');
@@ -214,9 +230,9 @@ test('auto-shortening recovers a long chat after a trimmed reply reports low usa
 
 test('a deliberate message limit alone does not trigger automatic shortening', async ({ llm }) => {
     test.setTimeout(120_000);
-    await setContext(llm, { auto: true, window: 8192 });
+    await setContext(llm, { auto: true, window: 8192, messages: 2 });
     await llm.locator('#llma-settings-btn').click();
-    await llm.locator('#llma-s-context').fill('2');
+    await llm.locator('.llma-modal-tab[data-tab="general"]').click();
     await llm.locator('#llma-s-max-tokens').fill('256');
     await llm.locator('#llma-settings-save').click();
     await setScenarios([
@@ -456,11 +472,86 @@ test('a summary stops applying when a message it covers is edited, or the chat i
 });
 
 test('the Context group is in settings, built from core inputs', async ({ llm }) => {
-    await llm.locator('#llma-settings-btn').click();
+    await openDefaults(llm);
     let group = llm.locator('#input_group_content_llma_general_context');
     await expect(group).toBeVisible();
-    await expect(group.locator('.auto-input')).toHaveCount(3);
+    await expect(group.locator('.auto-input')).toHaveCount(4);
     await expect(group.locator('#llma-s-auto-compact')).toBeChecked();
     await expect(group.locator('#llma-s-compact-threshold_rangeslider')).toHaveValue('0.8');
     await expect(group.locator('#llma-s-context-window')).toHaveValue('0');
+    await expect(group.locator('#llma-s-context')).toBeVisible();
+    await group.locator('#llma-s-auto-compact').uncheck();
+    await expect(group.locator('#llma-s-compact-threshold')).toBeHidden();
+    await group.locator('#llma-s-auto-compact').check();
+    await expect(group.locator('#llma-s-compact-threshold')).toBeVisible();
+    await llm.locator('#llma-settings-close').click();
+});
+
+test('model overrides show their source and protect unsaved changes across model and scope changes', async ({ llm }) => {
+    let modelId = 'mock-model';
+    let shared = { autoCompact: false, contextWindow: 3072 };
+    expect((await api(llm, 'LLMAssistantSaveContextProfile', { modelId, scope: 'shared', values: shared })).success).toBe(true);
+    await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    let model = llm.locator('#llma-profile-model');
+    let scope = llm.locator('#llma-profile-scope');
+    let window = llm.locator('#llma-profile-contextWindow');
+    let save = llm.locator('.llma-profile-save');
+    await expect(scope).toHaveValue('personal');
+    await expect(window).toHaveValue('3072');
+    await expect(window).toHaveAccessibleDescription(/Inherited.*Shared model/);
+    await expect(llm.locator('#llma-profile-compactThreshold')).toBeHidden();
+    await expect(llm.locator('#llma-profile-keepRecentMessages')).toBeHidden();
+    await expect(save).toBeDisabled();
+    await llm.locator('#llma-profile-autoCompact').check();
+    await expect(llm.locator('#llma-profile-compactThreshold')).toBeVisible();
+    await window.fill('2048');
+    llm.once('dialog', dialog => dialog.dismiss());
+    await model.selectOption('mock-model-b');
+    await expect(model).toHaveValue(modelId);
+    llm.once('dialog', dialog => dialog.dismiss());
+    await scope.selectOption('shared');
+    await expect(scope).toHaveValue('personal');
+    await expect(window).toHaveValue('2048');
+    await llm.locator('[data-inherit="contextWindow"]').click();
+    await expect(window).toHaveValue('3072');
+    await save.click();
+    await expect(llm.locator('.llma-toast')).toContainText('Context profile saved');
+    await expect(llm.locator('[data-inherit="autoCompact"]')).toBeVisible();
+    let profile = await api(llm, 'LLMAssistantGetContextProfile', { modelId });
+    expect(profile.personal).toEqual({ autoCompact: true });
+    expect(profile.shared).toEqual(shared);
+    await scope.selectOption('shared');
+    await expect(llm.locator('#llma-profile-autoCompact')).not.toBeChecked();
+    await expect(llm.locator('#llma-profile-autoCompact-source')).toContainText('Yours: On');
+    await llm.locator('#llma-settings-close').click();
+});
+
+test('a slow profile response cannot replace a different model or its draft', async ({ llm }) => {
+    let profilePath = '**/API/LLMAssistantGetContextProfile';
+    let release!: () => void;
+    let paused = new Promise<void>(resolve => { release = resolve; });
+    await llm.route(profilePath, async route => {
+        await paused;
+        await route.continue();
+    }, { times: 1 });
+    await llm.locator('#llma-settings-btn').click();
+    let pending = llm.waitForRequest(profilePath);
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    let first = await pending;
+    let model = llm.locator('#llma-profile-model');
+    let field = llm.locator('#llma-profile-contextWindow');
+    try {
+        await model.selectOption('mock-model-b');
+        await field.fill('8192');
+    } finally {
+        release();
+    }
+    await (await first.response())!.finished();
+    await expect(model).toHaveValue('mock-model-b');
+    await expect(field).toHaveValue('8192');
+    await expect(llm.locator('.llma-profile-save')).toBeEnabled();
+    llm.once('dialog', dialog => dialog.accept());
+    await llm.locator('#llma-settings-close').click();
+    await expect(llm.locator('#llma-model-select')).toHaveValue('mock-model');
 });

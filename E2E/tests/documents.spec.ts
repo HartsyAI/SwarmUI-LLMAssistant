@@ -428,8 +428,9 @@ test('an exported chat that had a file is still guarded after import', async ({ 
     expect(JSON.stringify(saved.messages)).not.toContain('"documents"');
 });
 
-test('the document caps are on the General settings tab and are saved', async ({ llm }) => {
+test('document limits are saved in Attachments', async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="attachments"]').click();
     await expect(llm.locator('#llma-s-doc-max-mb')).toHaveValue('10');
     await llm.locator('#llma-s-doc-max-pages').fill('7');
     await llm.locator('#llma-settings-save').click();

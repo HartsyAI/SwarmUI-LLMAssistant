@@ -11,6 +11,8 @@ test.afterEach(async ({ llm }) => {
 test('separate chat histories and working memories stay in their own model requests', async ({ llm }) => {
     toolsWereOn = await switchOffBuiltInTools(llm);
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-context-defaults > summary').click();
     await llm.locator('#llma-s-context-window').fill('16000');
     await llm.locator('#llma-settings-save').click();
     let tag = Date.now().toString();

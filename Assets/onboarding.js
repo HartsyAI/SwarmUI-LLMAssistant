@@ -129,7 +129,7 @@ class LLMAOnboarding {
         let held = box.contains(document.activeElement) ? document.activeElement.id : (document.activeElement == document.body ? this.pressed : null);
         let scrolled = box.querySelector('.llma-onboarding-body')?.scrollTop || 0;
         let html = `<div class="llma-onboarding-body"><h2 class="llma-onboarding-title" id="llma-onboarding-title">${translate('Getting started')}</h2>`
-            + `<p class="text-muted">${translate('A quick look at what is ready. You can skip this and look around at any time; Settings > General brings it back.')}</p>`;
+            + `<p class="text-muted">${translate('You can skip this guide and reopen it later from Settings > Chat defaults.')}</p>`;
         if (!report) {
             html += this.result
                 ? `${this.result}<button type="button" class="basic-button mb-3" id="llma-onboarding-recheck">${translate('Check again')}</button>`

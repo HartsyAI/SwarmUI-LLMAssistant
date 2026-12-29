@@ -134,6 +134,7 @@ test('Enter to Send changes the composer and zero-valued Companion preferences p
 
 test('admins have distinct personal and shared reset controls on General', async ({ llm }) => {
     await openSettings(llm);
+    await llm.locator('.llma-reset-area > summary').click();
     await expect(llm.locator('#llma-settings-reset')).toBeVisible();
     let shared = llm.locator('#llma-settings-reset-shared');
     await expect(shared).toBeVisible();

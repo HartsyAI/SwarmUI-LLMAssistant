@@ -10,6 +10,7 @@ for (let compare of [false, true]) {
         await expect(lastAssistant(llm)).toContainText('First reply.');
         let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
         await llm.locator('#llma-params-btn').click();
+        await llm.locator('#llma-quick-more > summary').click();
         await llm.locator('#llma-p-context').fill('2');
         await llm.locator('#llma-params-apply').click();
         if (compare) {

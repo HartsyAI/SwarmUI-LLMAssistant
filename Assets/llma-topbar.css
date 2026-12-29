@@ -309,7 +309,25 @@
 }
 
 /* Params popover */
-.llma-params-popover { min-width: 230px; }
+.llma-params-popover {
+    width: min(305px, calc(100vw - 24px));
+    padding: 14px;
+    max-height: calc(100dvh - 148px);
+    overflow-y: auto;
+}
+.llma-params-popover .text-muted { font-size: .8rem; margin-bottom: .6rem; }
+.llma-defaults-link {
+    border: 0;
+    color: var(--text);
+    font-size: .83rem;
+    background: transparent;
+    padding: .5rem 0 0;
+    text-decoration: underline;
+    text-underline-offset: .2rem;
+}
+@media (max-width: 760px) {
+    .llma-params-popover { position: fixed; top: min(105px, 22dvh); right: 12px; }
+}
 .llma-params-grid { display: flex; flex-direction: column; gap: 10px; }
 .llma-params-actions { display: flex; gap: 6px; margin-top: 6px; }
 .llma-params-actions .basic-button { flex: 1; font-size: 12px; padding: 5px 8px; }
