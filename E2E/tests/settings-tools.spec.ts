@@ -91,6 +91,13 @@ test('a delayed save preserves submission order and later edits across editor se
     let finish!: () => void;
     let secondSave = new Promise<void>(resolve => { finish = resolve; });
     let persisted = { defaultPreset: 'Original', rateLimitPerHour: 7 };
+    let definitions: boolean[] = [];
+    await llm.route('**/API/LLMAssistantGetTools', async route => {
+        let response = await route.fetch();
+        let catalog = await response.json();
+        if (definitions.length) catalog.tools.find((tool: any) => tool.id == 'generate_image').enabled = definitions.at(-1);
+        await route.fulfill({ response, json: catalog });
+    });
     let writes: (typeof persisted)[] = [];
     await llm.route('**/API/LLMAssistantGetImagePresets', route => route.fulfill({
         json: { success: true, presets: [{ title: 'Original' }, { title: 'Updated' }] }
@@ -98,6 +105,7 @@ test('a delayed save preserves submission order and later edits across editor se
     await llm.route(GET_CONFIG, route => route.fulfill({ json: { success: true, config: persisted } }));
     await llm.route(SAVE_TOOL, async route => {
         await hold;
+        definitions.push(JSON.parse(route.request().postDataJSON().tool).enabled);
         await route.fulfill({ json: { success: true } });
     });
     await llm.route(SAVE_CONFIG, async route => {
@@ -109,21 +117,23 @@ test('a delayed save preserves submission order and later edits across editor se
     try {
         await edit.click();
         await llm.locator('#llma-tool-description').fill('Updated description');
+        await llm.locator('#llma-tool-enabled').uncheck();
         await preset.selectOption('Updated');
         await limit.fill('15');
         let started = llm.waitForRequest(SAVE_TOOL);
         await llm.locator('#llma-tool-save').click();
         await started;
-        llm.once('dialog', dialog => dialog.accept());
-        await edit.click();
-        await expect(preset).toBeDisabled();
-        await expect(limit).toBeDisabled();
+        await expect(edit).toBeDisabled();
         expect(writes).toEqual([]);
     }
     finally {
         release();
     }
     try {
+        await expect(edit).toBeEnabled();
+        await edit.click();
+        await expect(llm.locator('#llma-tool-enabled')).not.toBeChecked();
+        await llm.locator('#llma-tool-description').fill('Second description');
         await expect(preset).toHaveValue('Updated');
         await expect(limit).toHaveValue('15');
         await limit.fill('28');
@@ -133,6 +143,7 @@ test('a delayed save preserves submission order and later edits across editor se
             { defaultPreset: 'Updated', rateLimitPerHour: 28 }
         ]);
         await expect(llm.locator('#llma-tool-save')).toBeDisabled();
+        expect(definitions).toEqual([false, false]);
         await limit.fill('32');
     }
     finally {

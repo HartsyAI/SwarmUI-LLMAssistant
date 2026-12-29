@@ -137,6 +137,7 @@ function llmaRenderToolList() {
     }
     container.innerHTML = html;
     llmaFilterToolList();
+    llmaUpdateToolRowLocks();
 
     container.querySelectorAll('.llma-tool-enable').forEach(el => {
         el.addEventListener('change', () => {
@@ -169,8 +170,18 @@ function llmaRenderToolList() {
 
 // -- Tool Editor --
 let llmaToolSession = null;
-// A reopened editor may submit while the previous session is still writing this tool.
+// A tool remains busy until both writes and the definition refresh have completed.
 let llmaToolEditorWrites = new Map();
+
+/** Do not reopen, toggle or delete a tool using a pre-save copy of its definition. */
+function llmaUpdateToolRowLocks() {
+    for (let row of document.querySelectorAll('#llma-tool-list .llma-tool-list-item')) {
+        let busy = llmaToolEditorWrites.has(row.dataset.toolId);
+        for (let action of row.querySelectorAll('.llma-tool-list-actions [data-tool-id]')) {
+            action.disabled = busy;
+        }
+    }
+}
 
 /** Ignore test arguments, which never form part of a saved tool. */
 function llmaToolFieldValue(field) {
@@ -304,11 +315,6 @@ async function llmaSetupToolConfigPanel(toolId, session) {
         limit.placeholder = `${translate('Default:')} ${LLMA_TOOL_DEFAULT_RATE_LIMITS[toolId]}${translate('/hour')}`;
     }
     try {
-        // SetToolConfig replaces the whole block. A reopened editor must start from the last write.
-        while (llmaToolEditorWrites.has(toolId)) {
-            await llmaToolEditorWrites.get(toolId);
-            if (session !== llmaToolSession || !llmaToolEditorIsOpen()) return;
-        }
         let [reply, catalog] = await Promise.all([
             llmaRequest('LLMAssistantGetToolConfig', { toolId }),
             needsPresets ? llmaRequest('LLMAssistantGetImagePresets', {}) : null
@@ -419,6 +425,7 @@ async function llmaSaveToolFromEditor() {
     let release;
     let finished = new Promise(resolve => { release = resolve; });
     llmaToolEditorWrites.set(id, finished);
+    llmaUpdateToolRowLocks();
     let definitionSaved = false;
     try {
         if (previous) await previous;
@@ -429,6 +436,7 @@ async function llmaSaveToolFromEditor() {
                 return;
             }
             definitionSaved = true;
+            llmaToolToggleVersion++;
             for (let [field, value] of submitted) {
                 if (!session.configFields.includes(field)) session.baseline.set(field, value);
             }
@@ -447,11 +455,16 @@ async function llmaSaveToolFromEditor() {
         llmaShowToast(definitionSaved ? 'Tool saved, but its configuration was not saved.' : 'Failed to save tool', 'error');
     }
     finally {
-        release();
-        if (llmaToolEditorWrites.get(id) === finished) llmaToolEditorWrites.delete(id);
-        session.saving = false;
-        if (session === llmaToolSession) save.disabled = false;
-        if (definitionSaved) await llmaLoadTools();
+        try {
+            if (definitionSaved) await llmaLoadTools();
+        }
+        finally {
+            release();
+            if (llmaToolEditorWrites.get(id) === finished) llmaToolEditorWrites.delete(id);
+            llmaUpdateToolRowLocks();
+            session.saving = false;
+            if (session === llmaToolSession) save.disabled = false;
+        }
     }
 }
 
