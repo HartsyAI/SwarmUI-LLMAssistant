@@ -263,6 +263,8 @@ The frame goes to the selected local backend on your Swarm server, which might b
 
 ## First-run guide and starter set <a id="onboarding"></a>
 
+When a model is ready, choose **Start chatting** or pick **Write an image prompt** or **Start a story**. Examples put editable text into the message box and leave existing drafts alone. Only Send submits your draft. Expand **Setup details** to check the backend again, or **Optional starter set** to add examples. If setup is incomplete, the checklist opens automatically.
+
 **The guide** opens by itself over an empty chat for a new user: one who has never dismissed it, sent a message or been seen with chats. It says what is ready, with the same numbers as the [setup check](#headless): a running **LLM backend**, a **chat model** to pick, the **tools** you can use, and **embeddings** (optional). With no backend it says to add one under `Server > Backends` and has a button that opens that page (a user who may not add backends is told to ask an administrator). It recommends no engine or provider.
 - **It blocks nothing.** The message box, chat list and settings stay usable, and the assistant gallery and chats with messages hide it. **Skip for now** closes it, **Start chatting** (shown once a message can be sent), the first reply you ask for (a message, an edit or a regenerate) or the first tool you run in a chat finishes it; **Check again** asks the backends for their models again after you changed something.
 - **Per user, and kept on the server** (`new`, `pending`, `skipped` or `completed`), apart from your settings, so a settings reset does not bring it back. A new user who already has chats is saved as `completed`, so deleting them all does not start a first run. `Settings > General` > **Show the guide again** runs it for anyone.
@@ -393,6 +395,16 @@ Choose **Instructions** below the message box. **Last prepared request** shows t
 
 Choose **Edit assistant** to change the current assistant. **Chat** covers ordinary messages including attachments. A matching model override (including one inherited from a parent) replaces the default. The editor identifies the winning rule. **Preview effective prompt** includes unsaved changes. **Test with current model** sends a single sample with the selected task, effective prompt, parameters, tool definitions and, for the current assistant, the history that fits. It never runs a tool or saves the sample.
 
+### What goes to the model
+
+Select the route and tool status below the message box to see where the chat goes. **Local model** runs on the SwarmUI server. **Local API** connects to an API on that server, which can forward requests. **Network API** uses a non-loopback address. **Route unknown** means the route could not be confirmed. The separate tool indicator describes potential external access. The wrench switches tool calling for this chat.
+
+Open **Instructions** and expand **Estimated context including reply** to see the estimated token costs and the order, roles and sizes of messages in the prepared request. A preview can change if the chat is shortened before sending. This view does not repeat attachment data or raw tool results. Model formatting, images and additional tool rounds can affect actual usage.
+
+**Settings > Models > Smart Tool Selection** is optional and off by default. In an ordinary chat, recognizable English keywords and tool names can narrow the built-in tools offered to the model. For example, a question about SwarmUI backends can keep the docs tool while omitting web search. See **Tools omitted for this request** under Instructions. Turn the option off to offer the full enabled set again. Custom tools, explicit slash tool requests, Code mode and unrecognized requests keep their existing behavior. Selection never grants access to a disabled tool.
+
+With automatic shortening enabled and no manual context window, the local backend can use a loaded model's current cache size as a temporary target after image generation or a memory-related upload retry. It protects the recent turns and reply allowance. A cold model or ambiguous placement uses the normal window. Older image data that the local provider cannot consume is skipped. Under context pressure, compatible APIs retain recent attachments and the latest user image batch. The saved conversation is unchanged by this filtering.
+
 ### Thinking and reasoning
 
 Open **Thinking** beside **Instructions**. Auto follows backend defaults. On and Off request a change when supported. A local model can also accept an effort level when On. Local templates vary. For an OpenAI-compatible server that explicitly accepts a thinking switch, set **Server > Backends > Thinking Control** to the appropriate protocol, either `chat_template_kwargs.enable_thinking` or `reasoning_effort` (high or none). Leave it disabled for servers without that support. The mode is remembered in this browser, and local effort resets on reload.
@@ -424,6 +436,8 @@ The built-in **Swarmie** assistant is a SwarmUI-savvy helper that answers how-to
 ---
 
 ## Tool calling
+
+Select **Tools** above the access summary and search by name. Type **folder** to find **List Files** in assistants that have it enabled. Select a tool to review its arguments, then choose **Run tool**. Search text stays in the browser, separate from your draft. The slash shortcut in the message box still works.
 
 The model can call tools, get real results back, and keep going, up to **8 rounds** per user turn before the loop is cut off with `truncated: true`. Every chat turn runs through one loop, and the model's tool calls go through the same permission, rate limit and audit checks whichever provider served the turn.
 
