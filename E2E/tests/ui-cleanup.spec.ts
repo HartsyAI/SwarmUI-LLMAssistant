@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, api, reopen, setMode, useDocumentCaps } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, api, reopen, setMode, useDocumentCaps, reopenInTheme, setSwarmTheme } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,16 @@ for (let size of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }, { 
         await openSettings(llm);
         for (let name of ['general', 'tools', 'companion']) {
             await tab(llm, name).click();
-            await expect(llm.locator(name == 'companion' ? '#llma-settings-save' : '#llma-settings-reset')).toBeInViewport({ ratio: 1 });
+            if (name == 'general') {
+                await expect(llm.locator('#llma-settings-reset')).toBeInViewport({ ratio: 1 });
+                await expect(llm.locator('#llma-settings-reset-shared')).toBeInViewport({ ratio: 1 });
+            }
+            if (name == 'tools') {
+                await expect(llm.locator('.llma-settings-footer')).toBeHidden();
+            }
+            else {
+                await expect(llm.locator('#llma-settings-save')).toBeInViewport({ ratio: 1 });
+            }
             await expect(llm.locator('#llma-settings-close')).toBeInViewport({ ratio: 1 });
             await expect(tab(llm, name)).toBeInViewport({ ratio: 0.9 });
         }
@@ -75,12 +84,8 @@ test('on a phone the settings tabs are one row that scrolls, and the tab showing
     await expect(tab(llm, 'companion')).toBeInViewport({ ratio: 1 });
 });
 
-// Who may write the shared settings resets those (their own stay); anyone else resets their own. Each shows where it changes something.
+// Reset always lives on General. Only users with shared write access have the additional shared reset.
 const SAVE_ON = ['general', 'companion'];
-const RESET_ON = {
-    shared: ['general', 'assistants', 'tools', 'hooks', 'mcp'],
-    own: ['general', 'assistants', 'tools', 'hooks', 'skills', 'prompt-styles', 'usage', 'companion']
-};
 const TABS = ['general', 'assistants', 'tools', 'hooks', 'mcp', 'skills', 'prompt-styles', 'schedules', 'knowledge', 'memory', 'usage', 'companion'];
 
 for (let layer of ['shared', 'own'] as const) {
@@ -96,13 +101,16 @@ for (let layer of ['shared', 'own'] as const) {
         await openSettings(llm);
         let save = llm.locator('#llma-settings-save');
         let reset = llm.locator('#llma-settings-reset');
-        await expect(reset).toHaveText(layer == 'own' ? 'Reset My Defaults' : 'Reset Shared Defaults');
+        let sharedReset = llm.locator('#llma-settings-reset-shared');
+        await expect(reset).toHaveText('Reset My Defaults');
+        if (layer == 'shared') await expect(sharedReset).toHaveText('Reset Shared Defaults');
         for (let name of TABS) {
             await tab(llm, name).click();
             let saves = SAVE_ON.includes(name);
-            let resets = RESET_ON[layer].includes(name);
+            let resets = name == 'general';
             await expect(save, `Save & Close on ${name}`).toBeVisible({ visible: saves });
-            await expect(reset, `Reset on ${name}`).toBeVisible({ visible: resets });
+            await expect(reset, `Personal reset on ${name}`).toBeVisible({ visible: resets });
+            await expect(sharedReset, `Shared reset on ${name}`).toBeVisible({ visible: resets && layer == 'shared' });
             await expect(llm.locator('.llma-settings-footer'), `footer on ${name}`).toBeVisible({ visible: saves || resets });
         }
     });
@@ -587,10 +595,8 @@ test('only real memory failures are called that, and system memory is told from 
 
 for (let theme of ['modern_dark', 'modern_light']) {
     test(`form controls take the theme's colours in ${theme}`, async ({ llm }) => {
-        expect((await api(llm, 'ChangeUserSettings', { settings: { theme } })).success).toBe(true);
         try {
-            await reopen(llm);
-            await expect(llm.locator(`link.theme_sheet_header[href*="${theme}.css"]`)).toBeAttached({ timeout: 30_000 });
+            await reopenInTheme(llm, theme);
             let wrong = () => llm.evaluate(() => {
                 let probe = document.createElement('div');
                 probe.style.cssText = 'background-color: var(--background-soft); color: var(--text)';
@@ -618,7 +624,7 @@ for (let theme of ['modern_dark', 'modern_light']) {
             await expect.poll(wrong).toEqual([]);
         }
         finally {
-            await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+            await setSwarmTheme(llm, 'modern_dark');
         }
     });
 }

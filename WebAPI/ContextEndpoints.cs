@@ -95,25 +95,23 @@ public static class ContextEndpoints
         {
             return Fail("modelId is required.");
         }
-        string scope = rawInput["scope"]?.ToString();
-        bool shared = string.Equals(scope, SettingsService.ScopeShared, StringComparison.OrdinalIgnoreCase);
+        if (!SettingsEndpoints.TryReadScope(rawInput, out bool shared))
+        {
+            return Fail("scope must be personal or shared.");
+        }
         if (shared && session.User?.HasPermission(LLMAssistantAPI.PermSharedWrite) != true)
         {
             return Fail("Shared writes require llm_shared_write permission.");
         }
-        JObject clean = ContextProfileService.CleanEntry(rawInput["values"] as JObject);
-        if (shared)
+        if (rawInput["values"] is not JObject supplied)
         {
-            JObject current = SettingsService.GetSettings();
-            SetModelEntry(current, modelId, clean.Count > 0 ? clean : null);
-            SettingsService.ReplaceSharedSettings(current);
-            AuditLogService.RecordSharedWrite("update", "modelContext", session.User, new JObject { ["model"] = modelId });
+            return Fail("values must be a model settings object.");
         }
-        else
+        JObject clean = ContextProfileService.CleanEntry(supplied);
+        bool changed = StoreModelEntry(session.User, shared, modelId, clean.Count > 0 ? clean : null);
+        if (shared && changed)
         {
-            JObject current = SettingsService.GetUserSettings(session.User);
-            SetModelEntry(current, modelId, clean.Count > 0 ? clean : null);
-            SettingsService.ReplaceUserSettings(session.User, current);
+            AuditLogService.RecordSharedWrite("update", "modelContext", session.User, new JObject { ["model"] = modelId });
         }
         JObject settings = SettingsService.GetMergedSettings(session.User);
         ModelContextProfile profile = ContextProfileService.Resolve(modelId, settings);
@@ -135,26 +133,18 @@ public static class ContextEndpoints
         {
             return Fail("modelId is required.");
         }
-        string scope = rawInput["scope"]?.ToString();
-        bool shared = string.Equals(scope, SettingsService.ScopeShared, StringComparison.OrdinalIgnoreCase);
+        if (!SettingsEndpoints.TryReadScope(rawInput, out bool shared))
+        {
+            return Fail("scope must be personal or shared.");
+        }
         if (shared && session.User?.HasPermission(LLMAssistantAPI.PermSharedWrite) != true)
         {
             return Fail("Shared writes require llm_shared_write permission.");
         }
-        if (shared)
+        bool changed = StoreModelEntry(session.User, shared, modelId, null);
+        if (shared && changed)
         {
-            JObject current = SettingsService.GetSettings();
-            if (RemoveModelEntry(current, modelId))
-            {
-                SettingsService.ReplaceSharedSettings(current);
-                AuditLogService.RecordSharedWrite("reset", "modelContext", session.User, new JObject { ["model"] = modelId });
-            }
-        }
-        else
-        {
-            JObject current = SettingsService.GetUserSettings(session.User);
-            RemoveModelEntry(current, modelId);
-            SettingsService.ReplaceUserSettings(session.User, current);
+            AuditLogService.RecordSharedWrite("reset", "modelContext", session.User, new JObject { ["model"] = modelId });
         }
         return new JObject { ["success"] = true, ["model"] = modelId, ["scope"] = shared ? SettingsService.ScopeShared : SettingsService.ScopePersonal };
     }
@@ -351,14 +341,40 @@ public static class ContextEndpoints
         return new JObject { ["success"] = true, ["compactionId"] = compactionId };
     }
 
+    /// <summary>Hold the same lock as other settings writes for the entire read, update and save.
+    /// Otherwise a simultaneous preferences save can disappear when this layer is replaced.</summary>
+    private static bool StoreModelEntry(User user, bool shared, string modelId, JObject clean)
+    {
+        lock (SettingsService.SettingsLock)
+        {
+            JObject settings = shared ? SettingsService.GetSettings() : SettingsService.GetUserSettings(user);
+            if (!SetModelEntry(settings, modelId, clean))
+            {
+                return false;
+            }
+            if (shared)
+            {
+                SettingsService.ReplaceSharedSettings(settings);
+            }
+            else
+            {
+                SettingsService.ReplaceUserSettings(user, settings);
+            }
+            return true;
+        }
+    }
+
     /// <summary>Writes <paramref name="clean"/> (a sanitized entry, or null to remove) as <paramref name="modelId"/>'s entry under
     /// <see cref="ContextProfileService.ModelsKey"/> in the settings layer <paramref name="settings"/>.</summary>
-    private static void SetModelEntry(JObject settings, string modelId, JObject clean)
+    internal static bool SetModelEntry(JObject settings, string modelId, JObject clean)
     {
         JObject models = settings[ContextProfileService.ModelsKey] as JObject ?? [];
         if (clean is null)
         {
-            models.Remove(modelId);
+            if (!models.Remove(modelId))
+            {
+                return false;
+            }
         }
         else
         {
@@ -371,20 +387,6 @@ public static class ContextEndpoints
         else
         {
             settings[ContextProfileService.ModelsKey] = models;
-        }
-    }
-
-    /// <summary>Removes <paramref name="modelId"/>'s entry from the layer's <see cref="ContextProfileService.ModelsKey"/>. True when one was there.</summary>
-    private static bool RemoveModelEntry(JObject settings, string modelId)
-    {
-        if (settings[ContextProfileService.ModelsKey] is not JObject models || !models.ContainsKey(modelId))
-        {
-            return false;
-        }
-        models.Remove(modelId);
-        if (models.Count == 0)
-        {
-            settings.Remove(ContextProfileService.ModelsKey);
         }
         return true;
     }

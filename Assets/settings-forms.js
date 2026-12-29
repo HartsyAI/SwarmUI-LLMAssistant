@@ -7,15 +7,15 @@ class LLMASettingsForms {
 
     /** Builds every form once. Safe to call again: a form that already has content is left alone. */
     build() {
+        let defaults = LLMA_DEFAULT_SETTINGS.parameters;
         this.fill('llma-settings-general-form', [
             this.group('llma_general_generation', 'Generation', 'How replies are generated. A chat can override these from the sliders button in its top bar, and an assistant can override them too.', [
-                this.slider('llma-s-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', 0.8, 0, 2, 0.05),
+                this.slider('llma-s-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', defaults.temperature, 0, 2, 0.05),
                 this.number('llma-s-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
-                this.slider('llma-s-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0, 1, 0.05),
+                this.slider('llma-s-top-p', 'Top P', 'Consider the most likely words until they reach this share of the probability. Choose a value above zero, up to 1.', defaults.topP, 0.05, 1, 0.05),
                 this.number('llma-s-seed', 'Seed', 'Makes replies repeatable on providers that support it. -1 means random.', -1, -1, 2147483647, 1),
                 this.number('llma-s-context', 'Context Messages', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. 0 sets no message count limit; the token budget may still shorten the history.', 0, 0, 200, 1),
                 this.number('llma-s-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory, 1 to 4. 0 means not set. Other models ignore it.', 0, 0, 4, 1),
-                this.checkbox('llma-s-stream', 'Stream', 'Show a reply as it is written instead of all at once.', true),
                 this.slider('llma-s-image-max', 'Vision Image Max Size', 'Longest edge, in pixels, an attached image is shrunk to before it is sent. Lower means fewer vision tokens.', 1536, 256, 2048, 128)
             ]),
             this.group('llma_general_context', 'Context', 'How a long chat is kept within the model\'s memory. When it grows near the limit, the start of it is replaced by a short summary the model writes, so the chat can go on.', [
@@ -30,7 +30,7 @@ class LLMASettingsForms {
             ]),
             this.group('llma_general_interface', 'Interface', 'Place LLM model files in Models/llm/. Configure an LLM backend under Server > Backends.', [
                 this.checkbox('llma-s-markdown', 'Markdown Rendering', 'Render replies as formatted text.', true),
-                this.checkbox('llma-s-enter-send', 'Enter to Send', 'Enter sends the message and Shift+Enter makes a new line. Off swaps them. Ctrl+Enter always sends.', true),
+                this.checkbox('llma-s-enter-send', 'Enter to Send', 'When on, Enter sends and Shift+Enter starts a new line. When off, Enter starts a new line. Use Ctrl+Enter or Cmd+Enter to send.', true),
                 this.checkbox('llma-s-show-tokens', 'Show Token Count', 'Show token counts and costs above the chat and under replies.', true)
             ])
         ]);
@@ -62,9 +62,9 @@ class LLMASettingsForms {
             ])
         ]);
         this.fill('llma-params-form', [
-            this.slider('llma-p-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', 0.8, 0, 2, 0.05),
+            this.slider('llma-p-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', defaults.temperature, 0, 2, 0.05),
             this.number('llma-p-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
-            this.slider('llma-p-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0.05, 1, 0.05),
+            this.slider('llma-p-top-p', 'Top P', 'Consider the most likely words until they reach this share of the probability. Choose a value above zero, up to 1.', defaults.topP, 0.05, 1, 0.05),
             this.number('llma-p-context', 'Message limit', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. This is not a token limit. 0 uses the general Context Messages setting. The token budget may still shorten the history; configure it under Settings > Models > Working Context Window.', 0, 0, 200, 1),
             this.number('llma-p-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory. 0 means not set. Other models ignore it.', 0, 0, 4, 1)
         ]);
