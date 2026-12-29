@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Requests;
@@ -12,7 +13,7 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <c>ToolTurnRunner</c> drives for every chat and voice turn.</summary>
 public class ToolLoopIntegrationTests
 {
-    private static ModelSpec Spec() => new() { Requested = "fake-model", Modality = Modality.Text };
+    private static DispatchModelSpec Spec() => new() { Requested = "fake-model", Modality = Modality.Text };
 
     private static TextRequest Request() => new() { Messages = [new TextMessage { Role = TextRole.User, Content = "what time is it?" }] };
 

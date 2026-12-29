@@ -1,3 +1,4 @@
+using Hartsy.ModelSpec;
 using Newtonsoft.Json.Linq;
 
 namespace Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
@@ -13,14 +14,16 @@ namespace Hartsy.Extensions.LLMAssistant.Services.PromptStyles;
 public sealed record ModelPromptFacts(string Format, string Negative, string[] Supports, string Boxes, string[] Encoders)
 {
     /// <summary>The header keys this reads.</summary>
-    public const string KeyFormat = "modelspec.prompt_format", KeyNegative = "modelspec.prompt_negative", KeySupports = "modelspec.prompt_supports", KeyBoxes = "modelspec.prompt_boxes",
-        KeyEncoder = "modelspec.prompt_encoder";
+    public const string KeyFormat = MetadataKeys.PromptFormat, KeyNegative = MetadataKeys.NegativeMode, KeySupports = MetadataKeys.PromptCapability,
+        KeyBoxes = MetadataKeys.BoxOrder, KeyEncoder = MetadataKeys.TextEncoder;
+
+    private static readonly string[] PromptKeys = [KeyFormat, KeyNegative, KeySupports, KeyBoxes, KeyEncoder];
 
     /// <summary>The text encoder kinds a file may name.</summary>
     public static readonly string[] KnownEncoders = ["clip", "t5", "llm", "vlm"];
 
     /// <summary>The longest value read from one key.</summary>
-    public const int MaxValueChars = 200;
+    public const int MaxValueChars = MetadataKeys.MaxPromptChars;
 
     /// <summary>Reads the facts from a header's <c>__metadata__</c> map, or returns null when it has none of the keys (or is null).</summary>
     public static ModelPromptFacts FromMetadata(JObject metadata)
@@ -29,62 +32,31 @@ public sealed record ModelPromptFacts(string Format, string Negative, string[] S
         {
             return null;
         }
-        string format = Pick(Get(metadata, KeyFormat), PromptStyle.FormatText, PromptStyle.FormatTags, PromptStyle.FormatJson);
-        string negative = Pick(Get(metadata, KeyNegative), PromptStyle.NegativeNone, PromptStyle.NegativeSeparate, PromptStyle.NegativeInline);
-        string[] supports = List(Get(metadata, KeySupports), PromptStyle.KnownSupports);
-        string[] encoders = List(Get(metadata, KeyEncoder), KnownEncoders);
-        string boxes = ParseBoxes(Get(metadata, KeyBoxes));
-        if (format is null && negative is null && supports is null && boxes is null && encoders is null)
+        // A header may also contain a large thumbnail or private vendor metadata.
+        Dictionary<string, string> declarations = new(StringComparer.Ordinal);
+        foreach (string key in PromptKeys)
+        {
+            if (metadata[key] is JValue { Type: JTokenType.String, Value: string text } && text.Trim() is { Length: <= MaxValueChars } value)
+            {
+                declarations[key] = value;
+            }
+        }
+        if (declarations.Count == 0)
         {
             return null;
         }
-        return new ModelPromptFacts(format, negative, supports, boxes, encoders);
+        PromptFacts facts = ModelSpecDocument.FromHeader(declarations).Prompt;
+        if (facts.Format is null && facts.Negative is null && facts.Supports is null && facts.Boxes is null && facts.Encoders is null)
+        {
+            return null;
+        }
+        // The extension's existing style documents and HTTP responses use lower-case strings.
+        return new ModelPromptFacts(facts.Format?.ToString().ToLowerInvariant(), facts.Negative?.ToString().ToLowerInvariant(),
+            facts.Supports?.Select(item => item == PromptCapability.TextRendering ? "text-rendering" : item.ToString().ToLowerInvariant()).ToArray(),
+            facts.Boxes is null ? null : declarations[KeyBoxes].ToLowerInvariant(),
+            facts.Encoders?.Select(item => item.ToString().ToLowerInvariant()).ToArray());
     }
 
     /// <summary>Whether the model's header says it takes <paramref name="capability"/> (an entry of <see cref="PromptStyle.KnownSupports"/>). False when the header does not say.</summary>
     public bool Has(string capability) => Supports is not null && Supports.Contains(capability, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>A key's string value, trimmed and length-capped, or null when missing or not a string.</summary>
-    private static string Get(JObject metadata, string key)
-    {
-        if (!metadata.TryGetValue(key, out JToken token) || token.Type != JTokenType.String)
-        {
-            return null;
-        }
-        string value = token.Value<string>()?.Trim();
-        return value is null || value.Length > MaxValueChars ? null : value;
-    }
-
-    /// <summary>The value when it is one of <paramref name="allowed"/> (case-insensitive), lowercased; else null.</summary>
-    private static string Pick(string value, params string[] allowed)
-    {
-        string lower = value?.ToLowerInvariant();
-        return lower is not null && allowed.Contains(lower) ? lower : null;
-    }
-
-    /// <summary>The comma-separated entries of <paramref name="value"/> that are in <paramref name="allowed"/>, in order without repeats; null when the key was absent. Unknown entries are dropped.</summary>
-    private static string[] List(string value, string[] allowed)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-        return [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(v => v.ToLowerInvariant()).Where(allowed.Contains).Distinct()];
-    }
-
-    /// <summary>A box form <c>yxyx-1000</c> or <c>xyxy-1</c> (axis order, a dash, a positive whole scale), lowercased; else null.</summary>
-    private static string ParseBoxes(string value)
-    {
-        string lower = value?.ToLowerInvariant();
-        if (lower is null)
-        {
-            return null;
-        }
-        int dash = lower.IndexOf('-');
-        if (dash <= 0 || lower[..dash] is not ("yxyx" or "xyxy") || !int.TryParse(lower[(dash + 1)..], out int scale) || scale <= 0)
-        {
-            return null;
-        }
-        return lower;
-    }
 }

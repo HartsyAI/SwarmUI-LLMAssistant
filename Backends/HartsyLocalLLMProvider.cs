@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
@@ -657,12 +658,12 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     {
         string model = JObject.Parse(requestJson)["model"]?.ToString();
         string dir = ResolveDecisionRelease(model, ModelFolders()) ?? await EnsureDecisionReleaseAsync(model, ct);
-        ModelSpec spec = new() { Requested = model, Modality = Modality.Decision, LocalPath = dir };
+        DispatchModelSpec spec = new() { Requested = model, Modality = Modality.Decision, LocalPath = dir };
         return await Engine.Decisions.DecideAsync(spec, requestJson, ct);
     }
 
     /// <summary>Resolve and prepare the chat request before asking the engine to release idle models.</summary>
-    private async Task<(ModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
+    private async Task<(DispatchModelSpec Spec, TextRequest Request, string DeviceKey)> ResolveSpecAndRequestAsync(ExtendedLLMInput input, CancellationToken ct)
     {
         string primary = PrimaryDeviceKey();
         string deviceKey = LocalMemory.RequestDevice(Settings, primary, input.Device);
@@ -676,7 +677,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         {
             throw new SwarmReadableErrorException(reason);
         }
-        ModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
+        DispatchModelSpec spec = new() { Requested = input.Model, Modality = Modality.Text, LocalPath = path };
         TextRequest request = await BuildRequestAsync(input, deviceKey, path, ct);
         int evictBelowGb = Settings.EvictBelowGb;
         if (entry.Checkpoint is { Family: not MossVlConfig.ModelType } streamed)
@@ -703,7 +704,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     public override async IAsyncEnumerable<TextChunk> StreamAsync(ExtendedLLMInput input, [EnumeratorCancellation] CancellationToken ct)
     {
         using GenerationClaim claim = new(AbstractBackendData);
-        (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
+        (DispatchModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await foreach (TextChunk chunk in Engine.Text.StreamAsync(spec, request, ct).WithCancellation(ct))
         {
             if (chunk.Kind == TextChunkKind.StopReason && chunk.Stop == StopReason.Error)
@@ -719,7 +720,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     public override async Task GenerateLive(ExtendedLLMInput input, string batchId, Func<JObject, Task> onChunk, CancellationToken ct)
     {
         using GenerationClaim claim = new(AbstractBackendData);
-        (ModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
+        (DispatchModelSpec spec, TextRequest request, string deviceKey) = await ResolveSpecAndRequestAsync(input, ct);
         await ForwardEngineStreamAsync(Engine.Text.StreamAsync(spec, request, ct), onChunk, input.Model, deviceKey);
     }
 
@@ -1238,7 +1239,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
         // ITextService.CountTokens never returns null (it falls back to a chars/4 heuristic internally when no
         // slot is loaded), so this can report a count as "exact" to LLMDispatcher even when nothing is resident.
         // Harmless: the returned number is the same estimate either way, just possibly mislabeled as exact.
-        return Engine.Text.CountTokens(new ModelSpec { Requested = "", Modality = Modality.Text }, text ?? "");
+        return Engine.Text.CountTokens(new DispatchModelSpec { Requested = "", Modality = Modality.Text }, text ?? "");
     }
 
     (int Count, bool Found) IIndexedModelProvider.Summary(string id)
@@ -1550,7 +1551,7 @@ public class HartsyLocalLLMProvider : LLMProviderBackend, IIndexedModelProvider
     }
 
     /// <summary>Let the engine measure available RAM and release only idle slots for other models.</summary>
-    internal static int MaybeEvictForLowMemory(ITextService text, int evictBelowGb, ModelSpec spec, TextRequest request,
+    internal static int MaybeEvictForLowMemory(ITextService text, int evictBelowGb, DispatchModelSpec spec, TextRequest request,
         string primary, MemoryPolicy memory, CancellationToken ct)
     {
         if (evictBelowGb <= 0 || spec.Modality != Modality.Text || string.IsNullOrWhiteSpace(spec.LocalPath))
