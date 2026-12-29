@@ -778,6 +778,16 @@ for (let compare of [false, true]) {
         await expect(llm.locator('.llma-msg-error').last()).toBeVisible({ timeout: 20_000 });
         await expect(llm.locator('#llma-send-btn')).toBeVisible();
         await expect.poll(() => lostCount(llm)).toBe(0);
+        if (compare) {
+            // Rebuilding after the earlier replies finish must not turn either failed lane into a blank answer.
+            await llm.evaluate(() => (window as any).llmaRenderMessageHistory((0, eval)('LLMAState').messages, true));
+            let errors = llm.locator('.llma-compare-row').last().locator('.llma-msg-error');
+            await expect(errors).toHaveCount(2);
+            for (let i = 0; i < 2; i++) {
+                await expect(errors.nth(i)).toBeVisible();
+                await expect(errors.nth(i)).toContainText('mock upstream failure');
+            }
+        }
     });
 }
 

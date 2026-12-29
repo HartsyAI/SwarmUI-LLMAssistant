@@ -520,10 +520,12 @@
                 const partial = !!streamedRaw || (L.node.toolCalls || []).length > 0;
                 if (partial && typeof llmaAppendErrorToBubble === 'function') llmaAppendErrorToBubble(bubble, err);
                 else if (typeof llmaShowErrorInBubble === 'function') llmaShowErrorInBubble(bubble, err);
+                // A late reply from a previous turn can rebuild both columns. Even a failure before
+                // the first token must keep its own error on the local node for that redraw.
+                L.node.meta = Object.assign({}, L.node.meta, { error: err });
                 if (partial) {
                     L.node.content = (typeof llmaStripToolTags === 'function') ? llmaStripToolTags(streamedRaw) : streamedRaw;
                     L.node.rawContent = streamedRaw;
-                    L.node.meta = Object.assign({}, L.node.meta, { error: err });
                 }
                 else {
                     llmaActions.markUnsaved(L.node);
