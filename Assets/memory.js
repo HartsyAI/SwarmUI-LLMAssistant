@@ -720,6 +720,10 @@ class LLMAMemorySettings {
 
     /** Opens the editor on a note, with its whole text (the list cuts long ones). */
     async startEdit(id) {
+        if (this.savingNotes.has(id)) {
+            llmaShowToast('Wait for this note to finish saving before editing it again.', 'info');
+            return;
+        }
         if (!this.canLeaveEdit()) {
             return;
         }
