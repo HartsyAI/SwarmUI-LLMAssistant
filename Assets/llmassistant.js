@@ -214,13 +214,13 @@ async function llmaLoadSettings() {
 }
 
 /** Persist just the user's changes. Never promote a merged server default into a personal override. */
-async function llmaSaveSettings(patch) {
+async function llmaSaveSettings(patch, failure = 'Failed to save settings') {
     if (!Object.keys(patch).length) return true;
     let saved = await llmaUserAction(async () => {
         let reply = await llmaRequest('LLMAssistantSaveSettings', { settings: JSON.stringify(patch) });
         if (!reply?.success) throw new Error(reply?.error || translate('Save failed'));
         return reply;
-    }, translate('Failed to save settings'));
+    }, translate(failure));
     if (!saved) return false;
     LLMAState.settings = llmaMergeSettings(LLMAState.settings || {}, patch);
     return true;
@@ -522,21 +522,15 @@ function llmaSetupModelSelect() {
         const model = sel.value;
         if (!model || sel.disabled) return;
         // A send while the save is in flight must use the model shown in the picker.
-        let previous = LLMAState.currentModel;
         LLMAState.currentModel = model;
         llmaModelPages.details(model);
         llmaUpdateModelStatus();
         sel.disabled = true;
         try {
-            let saved = await llmaSaveSettings({ currentModel: model });
-            if (LLMAState.currentModel != model || sel.value != model) return;
-            if (saved) {
+            // A refused preference write must never redirect a pending message to a different provider.
+            let saved = await llmaSaveSettings({ currentModel: model }, 'Model selected for this page only. Could not save the preference');
+            if (saved && LLMAState.currentModel == model && sel.value == model) {
                 llmaSetSessionState({ currentModel: model });
-            }
-            else {
-                LLMAState.currentModel = previous;
-                llmaApplyModelSelection();
-                llmaUpdateModelStatus();
             }
         }
         finally {
@@ -1517,7 +1511,10 @@ function llmaSetupSettingsModal() {
         if (overlay.inert || (shared && !LLMAState.canWriteShared)) return;
         let message = shared
             ? translate('Reset shared defaults for every user? This removes shared assistants, tool changes, instructions, hooks, MCP servers and image limits. Personal settings and allowed workspace folders are kept.')
-            : translate('Reset my personal settings? This removes my assistants, tool changes, model preferences, hooks, style overrides, prices and workspace trust. Chats, memories, documents, tasks and shared defaults are kept.');
+            : translate('Reset my personal settings? This removes my assistants, tool changes, model overrides, hooks, style overrides, prices and workspace trust. Chats, the current model selection, memories, documents, tasks and shared defaults are kept.');
+        if (llmaSettingsDirty || llmaUsageSettings.dirty || llmaContextProfiles.dirty) {
+            message += '\n\n' + translate('This will also discard unsaved edits, including personal changes.');
+        }
         if (!confirm(message)) return;
         overlay.inert = true;
         try {

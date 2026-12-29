@@ -216,12 +216,22 @@ class LLMAPromptStyles {
 
     /** Switches one chat-model style on or off for the user, then draws again. */
     async setStyleEnabled(style, on) {
-        let disabled = [...((typeof LLMAState != 'undefined' && LLMAState.settings?.promptStyles?.disabled) || [])].filter(id => id != style.id);
-        if (!on) {
-            disabled.push(style.id);
+        // This preference is one array on the wire. Each edit must start from the preceding committed array.
+        let pending = (this.pendingStyleChange || Promise.resolve()).then(async () => {
+            let disabled = (LLMAState.settings?.promptStyles?.disabled || []).filter(id => id != style.id);
+            if (!on) disabled.push(style.id);
+            await this.savePromptStyleSettings({ disabled });
+        });
+        this.pendingStyleChange = pending;
+        try {
+            await pending;
         }
-        await this.savePromptStyleSettings({ disabled: disabled });
-        this.render();
+        finally {
+            if (this.pendingStyleChange == pending) {
+                this.pendingStyleChange = null;
+                this.render();
+            }
+        }
     }
 
     /** Asks the server which style a model gets and shows the answer and the reason. */
@@ -337,7 +347,10 @@ class LLMAPromptStyles {
 
     /** Sets the switch for one way of generating ('chat' or 'generate') to 'default', 'on' or 'off' in the user's own settings. */
     async saveRewriteEntry(entryPoint, value) {
-        if (await llmaRewriteControls.saveEntryPoint(entryPoint, value) && this.switches) {
+        if (!await llmaRewriteControls.saveEntryPoint(entryPoint, value)) {
+            this.render();
+        }
+        else if (this.switches) {
             this.switches[entryPoint] = value;
         }
     }

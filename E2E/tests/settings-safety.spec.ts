@@ -97,11 +97,53 @@ test('saving zero temperature sends only the edited leaf and survives reopening'
     }
 });
 
+test('Enter to Send changes the composer and zero-valued Companion preferences persist', async ({ llm }) => {
+    let before = (await api(llm, 'LLMAssistantGetSettings')).settings;
+    try {
+        await openSettings(llm);
+        await llm.locator('#llma-s-enter-send').uncheck();
+        await llm.locator('.llma-modal-tab[data-tab="companion"]').click();
+        await llm.locator('#llma-s-companion-enabled').check();
+        await llm.locator('#llma-s-companion-chat-quiet').uncheck();
+        await llm.locator('#llma-s-companion-chat-qh').check();
+        for (let id of ['cap', 'qh-start', 'qh-end']) {
+            await llm.locator('#llma-s-companion-chat-' + id).fill('0');
+        }
+        await llm.locator('#llma-s-companion-enabled').uncheck();
+        await llm.locator('#llma-settings-save').click();
+        await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
+        let saved = (await api(llm, 'LLMAssistantGetSettings')).settings;
+        expect(saved.companion.chatter).toMatchObject({ maxPerSession: 0, quietStart: 0, quietEnd: 0 });
+        await expect(llm.locator('#llma-input-hint')).toContainText('Ctrl');
+        await expect(llm.locator('#llma-send-btn')).toHaveAttribute('aria-keyshortcuts', /Control\+Enter/);
+        let input = llm.locator('#llma-input');
+        await input.fill('First line');
+        await input.press('Enter');
+        await expect(input).toHaveValue('First line\n');
+        await input.press('Shift+Enter');
+        await expect(input).toHaveValue('First line\n\n');
+        await setScenarios([{ match: 'First line', rounds: [{ text: 'Shortcut worked.' }] }]);
+        await input.press('Control+Enter');
+        await expect(llm.locator('#llma-messages')).toContainText('Shortcut worked.');
+    } finally {
+        await api(llm, 'LLMAssistantSaveSettings', { settings: {
+            ui: { enterToSend: before.ui?.enterToSend ?? true }, companion: before.companion
+        } });
+    }
+});
+
 test('admins have distinct personal and shared reset controls on General', async ({ llm }) => {
     await openSettings(llm);
     await expect(llm.locator('#llma-settings-reset')).toBeVisible();
     let shared = llm.locator('#llma-settings-reset-shared');
     await expect(shared).toBeVisible();
+    await llm.locator('#llma-s-temperature').fill('1.75');
+    llm.once('dialog', async dialog => {
+        expect(dialog.message()).toMatch(/discard unsaved edits/i);
+        await dialog.dismiss();
+    });
+    await shared.click();
+    await expect(llm.locator('#llma-s-temperature')).toHaveValue('1.75');
     let resetPath = '**/API/LLMAssistantResetSettings';
     await llm.route(resetPath, route => route.fulfill({ json: { success: true } }));
     let confirmation = '';
@@ -128,7 +170,7 @@ test('the model picker saves only currentModel without copying inherited prefere
     expect((await api(llm, 'LLMAssistantGetSettings')).settings.currentModel).toBe('mock-model-b');
 });
 
-test('a send during a slow model save follows the visible selection and a refusal restores the picker', async ({ llm }) => {
+test('a send during a slow model save follows the visible selection even when persistence fails', async ({ llm }) => {
     let release!: () => void;
     let pending = new Promise<void>(resolve => release = resolve);
     await setScenarios([{ match: 'pending choice', rounds: [{ text: 'Received.' }] }]);
@@ -148,5 +190,45 @@ test('a send during a slow model save follows the visible selection and a refusa
         release();
     }
     await expect(picker).toBeEnabled();
-    await expect(picker).toHaveValue('mock-model');
+    await expect(picker).toHaveValue('mock-model-b');
+    await expect(llm.locator('.llma-toast.error')).toContainText('this page only');
+    expect((await api(llm, 'LLMAssistantGetSettings')).settings.currentModel).toBe('mock-model');
+});
+
+test('rapid style toggles serialize updates to the disabled list', async ({ llm }) => {
+    let before = (await api(llm, 'LLMAssistantGetSettings')).settings.promptStyles?.disabled || [];
+    let created = ['e2e-style-switch-a', 'e2e-style-switch-b'];
+    for (let id of created) {
+        let saved = await api(llm, 'LLMAssistantSavePromptStyle', {
+            id, kind: 'llm', name: id, matches: 'exact:mock-model', body: 'Fixture style.', scope: 'personal'
+        });
+        expect(saved.success, JSON.stringify(saved)).toBe(true);
+    }
+    let release!: () => void;
+    let pending = new Promise<void>(resolve => release = resolve);
+    await llm.route(savePath, async route => {
+        await pending;
+        await route.continue();
+    }, { times: 1 });
+    try {
+        await openSettings(llm);
+        await llm.locator('.llma-modal-tab[data-tab="prompt-styles"]').click();
+        let switches = llm.locator('#llma-styles-llm .llma-style-enabled:checked');
+        await expect(switches.nth(1)).toBeAttached();
+        let ids = await switches.evaluateAll(list => list.slice(0, 2).map(input => input.closest('li')!.dataset.styleId));
+        let request = llm.waitForRequest(savePath);
+        await switches.first().uncheck();
+        await request;
+        await switches.first().uncheck();
+        release();
+        await expect.poll(async () => (await api(llm, 'LLMAssistantGetSettings')).settings.promptStyles?.disabled)
+            .toEqual([...before, ...ids]);
+    } finally {
+        release();
+        await llm.unroute(savePath);
+        await api(llm, 'LLMAssistantSaveSettings', { settings: { promptStyles: { disabled: before } } });
+        for (let id of created) {
+            await api(llm, 'LLMAssistantDeletePromptStyle', { id, scope: 'personal' });
+        }
+    }
 });
