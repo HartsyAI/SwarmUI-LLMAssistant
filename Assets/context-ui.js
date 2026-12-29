@@ -590,18 +590,23 @@ class LLMAContextProfiles {
         this.data = null;
         this.draft = {};
         this.scope = 'personal';
+        this.dirty = false;
     }
 
     /** Fills the tab: the model picker and the editor for the model picked (the chat's own model first). */
     async load() {
         let host = document.getElementById('llma-model-profiles');
-        if (this.dirty && host?.querySelector('#llma-profile-editor')) {
+        if (this.model && this.dirty && host?.querySelector('#llma-profile-editor')) {
             return;
         }
         if (!host) {
             return;
         }
         let models = LLMAState.availableModels || [];
+        let previous = host.querySelector('#llma-profile-model');
+        if (previous && llmaModelSelect2Ready() && window.$(previous).data('select2')) {
+            window.$(previous).select2('destroy');
+        }
         if (models.length == 0) {
             host.innerHTML = `<div class="text-muted p-2">${translate('No models are available yet. Add an LLM backend under Server > Backends first.')}</div>`;
             return;
@@ -609,19 +614,26 @@ class LLMAContextProfiles {
         let current = LLMAState.currentModel && models.some(m => m.id == LLMAState.currentModel) ? LLMAState.currentModel : models[0].id;
         if (!this.model || !models.some(m => m.id == this.model)) {
             this.model = current;
+            this.scope = 'personal';
         }
         let options = models.map(m => `<option value="${llmaEscapeHtml(m.id)}"${m.id == this.model ? ' selected' : ''}>${llmaEscapeHtml(m.id)}</option>`).join('');
-        host.innerHTML = `<div class="d-flex align-items-center gap-2 p-2 border-bottom">`
-            + `<label class="small mb-0" for="llma-profile-model">${translate('Model')}</label>`
-            + `<select id="llma-profile-model" class="form-select form-select-sm flex-grow-1">${options}</select>`
-            + `<span class="small text-muted">${translate('Context profile: how much of the window a reply may use, and when a long chat is shortened.')}</span></div>`
-            + `<div id="llma-profile-editor"><div class="text-muted p-2">${translate('Loading…')}</div></div>`;
+        host.innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2 p-2">
+            <label class="mb-0 fw-semibold" for="llma-profile-model">${translate('Model overrides')}</label>
+            <select id="llma-profile-model" class="form-select form-select-sm flex-grow-1" style="width:15rem;min-width:0" aria-describedby="llma-profile-hint">${options}</select>
+            </div><div id="llma-profile-hint" class="small text-muted px-2">${translate('Changes apply only to this model. Choosing a model here keeps your chat model unchanged.')}</div>
+            <div id="llma-profile-editor"></div>`;
         if (llmaModelPages.paged) {
             llmaInitModelSelect2(document.getElementById('llma-profile-model'));
         }
         document.getElementById('llma-profile-model').addEventListener('change', event => {
+            if (event.target.value == this.model) {
+                return;
+            }
             if (!this.canDiscard()) {
                 event.target.value = this.model;
+                if (llmaModelPages.paged && llmaModelSelect2Ready()) {
+                    window.$(event.target).trigger('change.select2');
+                }
                 return;
             }
             this.model = event.target.value;
@@ -631,30 +643,35 @@ class LLMAContextProfiles {
     }
 
     /** Reads the picked model's profile and draws the editor. */
-    async select() {
+    async select(advanced = false) {
         let request = ++this.profileRequest;
+        let modelId = this.model;
         let editor = document.getElementById('llma-profile-editor');
-        if (!editor || !this.model) {
+        if (!editor || !modelId) {
             return;
         }
-        editor.innerHTML = `<div class="text-muted p-2">${translate('Loading…')}</div>`;
+        this.data = null;
+        this.dirty = false;
+        editor.innerHTML = `<div class="text-muted p-2" role="status">${translate('Loading…')}</div>`;
         let reply = null;
         try {
-            reply = await llmaRequest('LLMAssistantGetContextProfile', { modelId: this.model });
+            reply = await llmaRequest('LLMAssistantGetContextProfile', { modelId });
         }
         catch (ex) {
             reply = null;
         }
-        if (!editor.isConnected || request != this.profileRequest) {
+        if (!editor.isConnected || request != this.profileRequest || this.model != modelId) {
             return;
         }
-        if (!reply?.success) {
-            editor.innerHTML = `<div class="text-danger p-2">${llmaEscapeHtml(reply?.error || translate('Could not load the profile.'))}</div>`;
+        if (!reply?.success || reply.model != modelId) {
+            editor.innerHTML = `<div class="text-danger p-2" role="alert">${llmaEscapeHtml(reply?.error || translate('Could not load the profile.'))}</div>
+                <button type="button" class="basic-button btn-sm">${translate('Retry')}</button>`;
+            editor.querySelector('button').onclick = () => this.select(advanced);
             return;
         }
         this.data = reply;
         this.loadLayer(reply.canWriteShared ? this.scope : 'personal');
-        this.render();
+        this.render(advanced);
     }
 
     /** Only explicit values belong in a write. */
@@ -669,60 +686,129 @@ class LLMAContextProfiles {
         return !this.dirty || confirm(translate('Discard unsaved changes?'));
     }
 
-    /** Draws the field rows, the layer badges and the save/reset buttons. */
-    render() {
+    /** Name the value that would take effect after clearing this override. */
+    inheritedFrom(key) {
+        if (this.scope == 'personal' && this.data.shared?.[key] != null) {
+            return translate('Shared model');
+        }
+        if (key == 'contextWindow' && !this.data.inherited[this.scope].contextWindow) {
+            return translate('Model limit');
+        }
+        return ['contextWindow', 'autoCompact', 'compactThreshold'].includes(key)
+            ? translate('All models') : translate('Built-in');
+    }
+
+    /** Keep booleans and an automatic window readable in the inheritance controls. */
+    displayValue(key, value) {
+        if (typeof value == 'boolean') {
+            return value ? translate('On') : translate('Off');
+        }
+        if (key == 'contextWindow' && value == 0) {
+            return translate('Auto');
+        }
+        return String(value);
+    }
+
+    /** Keep core input controls, with a visible source and a named action to clear each override. */
+    row(field) {
+        let key = field.key;
+        let id = 'llma-profile-' + key;
+        let inherited = this.data.inherited[this.scope][key];
+        let value = this.draft[key] ?? inherited;
+        let limits = this.data.limits[key];
+        let control = limits
+            ? llmaSettingsForms.number(id, field.label, field.hint, value, limits.min, limits.max, key == 'compactThreshold' ? 0.0001 : 1)
+            : llmaSettingsForms.checkbox(id, field.label, field.hint, value);
+        let personal = this.data.personal?.[key];
+        let mine = this.scope == 'shared' && personal != null
+            ? ` · ${translate('Yours')}: ${llmaEscapeHtml(this.displayValue(key, personal))}` : '';
+        let reset = translate('Use inherited') + ' (' + this.displayValue(key, inherited) + ')';
+        return `<div data-profile-row="${key}">
+            <div class="d-flex flex-wrap align-items-center gap-2 py-1">
+                <div class="flex-grow-1" style="min-width:0">${control}</div>
+                <div class="small text-muted" id="${id}-source">
+                    <span>${translate('Inherited')} · ${this.inheritedFrom(key)}</span>
+                    <button type="button" class="basic-button btn-sm" data-inherit="${key}" aria-label="${llmaEscapeHtml(reset + ' · ' + translate(field.label))}">${llmaEscapeHtml(reset)}</button>${mine}
+                </div>
+            </div>
+        </div>`;
+    }
+
+    /** Reflect the actual override set, including returning to a previously saved value. */
+    update(editor) {
+        let saved = this.data[this.scope] || {};
+        this.dirty = Object.keys(saved).length != Object.keys(this.draft).length
+            || Object.keys(this.draft).some(key => this.draft[key] !== saved[key]);
+        for (let button of editor.querySelectorAll('[data-inherit]')) {
+            let own = Object.hasOwn(this.draft, button.dataset.inherit);
+            button.previousElementSibling.classList.toggle('d-none', own);
+            button.classList.toggle('d-none', !own);
+        }
+        // Keep manual /compact settings available even when automatic shortening is off.
+        let threshold = editor.querySelector('[data-profile-row="compactThreshold"]');
+        threshold.hidden = !editor.querySelector('#llma-profile-autoCompact').checked && threshold.querySelector('input').validity.valid;
+        editor.querySelector('.llma-profile-save').disabled = !this.dirty;
+        editor.querySelector('.llma-profile-reset').disabled = !Object.keys(saved).length;
+    }
+
+    /** Show the personal effective window separately from the layer being edited. */
+    render(advanced = false) {
         let editor = document.getElementById('llma-profile-editor');
         if (!editor || !this.data) {
             return;
         }
-        let fields = this.data.fields || [];
-        let rows = fields.map(field => {
-            let key = field.key;
-            let inherited = this.data.inherited[this.scope][key];
-            let own = Object.hasOwn(this.draft, key);
-            let value = own ? this.draft[key] : inherited;
-            let limits = this.data.limits[key];
-            let id = 'llma-profile-' + key;
-            let control = limits
-                ? llmaSettingsForms.number(id, field.label, field.hint, value, limits.min, limits.max, key == 'compactThreshold' ? 0.0001 : 1)
-                : llmaSettingsForms.checkbox(id, field.label, field.hint, value);
-            return `<div class="d-flex flex-wrap align-items-center gap-2 py-1"><div class="flex-grow-1">${control}</div>
-                <span class="small" ${own ? 'hidden' : ''}>${translate('Inherited')}</span>
-                <button type="button" class="basic-button" data-inherit="${key}" ${own ? '' : 'hidden'}>${translate('Use inherited')} (${inherited})</button></div>`;
-        }).join('');
-        let windowText = this.data.window > 0
-            ? `${this.data.window.toLocaleString()} ${translate('tokens')}${this.data.modelWindow > 0 ? ` (${translate('model says')} ${this.data.modelWindow.toLocaleString()})` : ''}`
-            : translate('unknown');
+        let basic = ['contextWindow', 'autoCompact', 'compactThreshold'];
+        let fields = this.data.fields;
+        let main = basic.map(key => this.row(fields.find(field => field.key == key))).join('');
+        let extra = fields.filter(field => !basic.includes(field.key)).map(field => this.row(field)).join('');
+        let windowText = this.data.window > 0 ? this.data.window.toLocaleString() + ' ' + translate('tokens') : translate('Unknown');
         let scopePicker = this.data.canWriteShared
-            ? `<select id="llma-profile-scope" class="form-select form-select-sm w-auto" aria-label="${translate('Settings scope')}">`
-                + `<option value="personal" selected>${translate('My settings')}</option>`
-                + `<option value="shared">${translate('Shared (all users)')}</option></select>`
-            : '';
-        editor.innerHTML = `<div class="p-2">`
-            + `<div class="d-flex flex-wrap align-items-center gap-2 pb-2 small">`
-            + `<span>${translate('Window')}: <b>${windowText}</b></span>${scopePicker}`
-            + `<span class="text-muted">${translate('Only overrides are saved. Use inherited to clear a field.')}</span></div>`
-            + rows
-            + `<div class="d-flex gap-2 pt-2">`
-            + `<button type="button" class="basic-button btn-sm llma-profile-save">${translate('Save')}</button>`
-            + `<button type="button" class="basic-button btn-sm llma-profile-reset">${translate('Reset this layer')}</button>`
-            + `</div></div>`;
+            ? `<label class="mb-0" for="llma-profile-scope">${translate('Edit for')}</label>
+                <select id="llma-profile-scope" class="form-select form-select-sm w-auto">
+                    <option value="personal">${translate('Just me')}</option>
+                    <option value="shared">${translate('Everyone')}</option>
+                </select>`
+            : `<span>${translate('Just me')}</span>`;
+        editor.innerHTML = `<fieldset class="p-2" aria-label="${translate('Model overrides')}">
+            <div class="d-flex flex-wrap align-items-center gap-2 pb-2 small">
+                ${scopePicker}
+                <span>${translate('Your saved window')}: <b>${windowText}</b></span>
+                ${this.data.modelWindow > 0 && this.data.modelWindow != this.data.window ? `<span class="text-muted">${translate('Model limit')}: ${this.data.modelWindow.toLocaleString()}</span>` : ''}
+            </div>
+            ${this.scope == 'shared' ? `<p class="small mb-2">${translate('These defaults apply to everyone. Personal model overrides still take priority.')}</p>` : ''}
+            ${main}
+            <details id="llma-profile-advanced" class="llma-reply-more" ${advanced ? 'open' : ''}>
+                <summary>${translate('Advanced model settings')}</summary>${extra}
+            </details>
+            <div class="d-flex flex-wrap gap-2 pt-2">
+                <button type="button" class="basic-button btn-sm llma-profile-save">${this.scope == 'shared' ? translate('Save shared overrides') : translate('Save my overrides')}</button>
+                <button type="button" class="basic-button btn-sm llma-profile-reset">${this.scope == 'shared' ? translate('Reset for everyone') : translate('Reset my overrides')}</button>
+            </div></fieldset>`;
+        let details = editor.querySelector('#llma-profile-advanced');
         for (let button of editor.querySelectorAll('[data-inherit]')) {
             let key = button.dataset.inherit;
             let input = document.getElementById('llma-profile-' + key);
             input.classList.add('llma-profile-field');
             input.dataset.field = key;
+            input.setAttribute('aria-describedby', input.id + '-source');
+            if (input.type == 'number') {
+                input.required = true;
+            }
             input.addEventListener('input', () => {
-                this.dirty = true;
-                button.previousElementSibling.hidden = true;
-                button.hidden = false;
                 this.draft[key] = input.type == 'checkbox' ? input.checked : input.valueAsNumber;
+                this.update(editor);
             });
             button.onclick = () => {
                 delete this.draft[key];
-                this.dirty = true;
-                this.render();
-                document.getElementById(input.id).focus();
+                let inherited = this.data.inherited[this.scope][key];
+                if (input.type == 'checkbox') {
+                    input.checked = inherited;
+                }
+                else {
+                    input.value = inherited;
+                }
+                this.update(editor);
+                input.focus();
             };
         }
         let scope = editor.querySelector('#llma-profile-scope');
@@ -734,53 +820,56 @@ class LLMAContextProfiles {
                     return;
                 }
                 this.loadLayer(scope.value);
-                this.render();
+                this.render(details.open);
+                editor.querySelector('#llma-profile-scope').focus();
             };
         }
-        editor.querySelector('.llma-profile-save').addEventListener('click', () => this.save());
-        editor.querySelector('.llma-profile-reset').addEventListener('click', () => this.reset());
+        this.update(editor);
+        editor.querySelector('.llma-profile-save').onclick = () => this.write(false);
+        editor.querySelector('.llma-profile-reset').onclick = () => this.write(true);
     }
 
-    /** Saves the draft to the chosen layer. */
-    async save() {
+    /** Save only this scope's explicit overrides. Ignore replies for a model or dialog that has since changed. */
+    async write(reset) {
+        let editor = document.getElementById('llma-profile-editor');
+        let form = editor.querySelector('fieldset');
+        let details = editor.querySelector('#llma-profile-advanced');
         let request = this.profileRequest;
-        let scope = this.scope;
-        for (let input of document.querySelectorAll('#llma-profile-editor input[type=number]')) {
-            input.required = true;
-            if (!input.reportValidity()) {
+        let payload = { modelId: this.model, scope: this.scope };
+        if (reset) {
+            let prompt = this.scope == 'shared'
+                ? translate('Remove shared overrides for {0} for everyone? Personal overrides are kept.')
+                : translate('Remove your overrides for {0} and use inherited values?');
+            if (!confirm(prompt.replace('{0}', this.model))) {
                 return;
             }
         }
-        let values = {};
-        for (let [key, value] of Object.entries(this.draft)) {
-            if (value !== null && value !== undefined && value !== '') {
-                values[key] = value;
+        else {
+            for (let input of form.querySelectorAll('input[type=number]')) {
+                if (!input.validity.valid) {
+                    if (details.contains(input)) {
+                        details.open = true;
+                    }
+                    input.reportValidity();
+                    return;
+                }
             }
+            payload.values = { ...this.draft };
         }
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantSaveContextProfile', { modelId: this.model, scope: this.scope, values: values }), translate('Could not save the profile'));
-        if (reply?.success && request == this.profileRequest && scope == this.scope && JSON.stringify(values) == JSON.stringify(this.draft)) {
+        let route = reset ? 'LLMAssistantResetContextProfile' : 'LLMAssistantSaveContextProfile';
+        form.disabled = true;
+        try {
+            let reply = await llmaUserAction(() => llmaRequest(route, payload), reset ? translate('Could not reset the profile') : translate('Could not save the profile'));
+            if (!reply?.success || !form.isConnected || request != this.profileRequest || this.model != payload.modelId || this.scope != payload.scope) {
+                return;
+            }
             this.dirty = false;
-            llmaShowToast(translate('Context profile saved.'), 'success');
-            await llmaLoadSettings();
+            llmaShowToast(reset ? translate('Context profile reset.') : translate('Context profile saved.'), 'success');
+            await Promise.all([this.select(details.open), llmaLoadSettings()]);
             llmaContext.updateBar();
-            await this.select();
         }
-    }
-
-    /** Removes this layer's entry for the model, so the layers below apply again. */
-    async reset() {
-        if (!confirm(translate('Remove this layer\'s context settings for {0}? The layers below apply again.').replace('{0}', this.model))) {
-            return;
-        }
-        let request = this.profileRequest;
-        let scope = this.scope;
-        let reply = await llmaUserAction(() => llmaRequest('LLMAssistantResetContextProfile', { modelId: this.model, scope: this.scope }), translate('Could not reset the profile'));
-        if (reply?.success && request == this.profileRequest && scope == this.scope) {
-            this.dirty = false;
-            llmaShowToast(translate('Context profile reset.'), 'success');
-            await llmaLoadSettings();
-            llmaContext.updateBar();
-            await this.select();
+        finally {
+            form.disabled = false;
         }
     }
 }

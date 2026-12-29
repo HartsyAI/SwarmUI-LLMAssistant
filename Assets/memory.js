@@ -1018,7 +1018,7 @@ class LLMAMemoryNotice {
             return false;
         }
         if (reply.refused) {
-            llmaShowToast('Memory could not be changed right now (see Settings > Memory).', 'error');
+            llmaShowToast('Memory could not be changed right now (see Settings > Saved memories).', 'error');
             return false;
         }
         if (!reply.found) {

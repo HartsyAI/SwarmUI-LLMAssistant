@@ -11,12 +11,38 @@ async function openSettings(page: any, tab = 'general') {
 test('the general settings are core input groups made of core inputs', async ({ llm }) => {
     await openSettings(llm);
     let form = llm.locator('#llma-settings-general-form');
-    await expect(form.locator('.input-group')).toHaveCount(5);
-    await expect(form.locator('.auto-slider-box')).toHaveCount(4);
-    await expect(form.locator('.auto-checkbox')).toHaveCount(4);
+    await expect(form.locator('.input-group')).toHaveCount(2);
+    await expect(form.locator('.auto-slider-box')).toHaveCount(2);
+    await expect(form.locator('.auto-checkbox')).toHaveCount(3);
     await expect(form.locator('#llma-s-stream')).toHaveCount(0);
-    // Core's tab and toggle markup, not custom classes.
-    await expect(llm.locator('.llma-modal-tabs.nav.nav-tabs .nav-link').first()).toBeVisible();
+    await expect(form.locator('#llma-s-max-tokens')).toBeVisible();
+    await expect(form.locator('#llma-s-temperature')).toBeVisible();
+    await expect(form.locator('#llma-s-seed')).toBeHidden();
+    await expect(llm.locator('.llma-modal-tabs.nav .nav-link').first()).toBeVisible();
+});
+
+test('history, attachments and generated images have separate settings', async ({ llm }) => {
+    await openSettings(llm, 'models');
+    await llm.locator('#llma-context-defaults > summary').click();
+    let context = llm.locator('#llma-settings-context-form');
+    await expect(context.locator('#llma-s-context')).toBeVisible();
+    await expect(context.locator('#llma-s-context-window')).toBeVisible();
+    let shorten = context.locator('#llma-s-auto-compact');
+    let threshold = context.locator('#llma-s-compact-threshold');
+    await shorten.check();
+    await threshold.fill('0.7');
+    await shorten.uncheck();
+    await expect(threshold).toBeHidden();
+    await shorten.check();
+    await expect(threshold).toBeVisible();
+    await expect(threshold).toHaveValue('0.7');
+    await llm.locator('.llma-modal-tab[data-tab="attachments"]').click();
+    await expect(llm.locator('#llma-s-image-max')).toBeVisible();
+    await expect(llm.locator('#llma-s-doc-max-mb')).toBeVisible();
+    await llm.locator('.llma-modal-tab[data-tab="images"]').click();
+    await expect(llm.locator('#llma-s-image-default-model')).toBeVisible();
+    await expect(llm.locator('#llma-s-image-batch-max')).toBeVisible();
+    await expect(llm.locator('#llma-settings-images-form')).toContainText('server limit');
 });
 
 test('a slider and its number box stay in step', async ({ llm }) => {
@@ -24,6 +50,10 @@ test('a slider and its number box stay in step', async ({ llm }) => {
     await llm.locator('#llma-s-temperature').fill('1.3');
     await llm.locator('#llma-s-temperature').dispatchEvent('input');
     await expect(llm.locator('#llma-s-temperature_rangeslider')).toHaveValue('1.3');
+    await expect(llm.locator('#llma-s-top-p')).toBeHidden();
+    await llm.locator('#llma-advanced-reply > summary').click();
+    await expect(llm.locator('#llma-s-seed')).toBeVisible();
+    await expect(llm.locator('#llma-s-loops')).toBeVisible();
     await llm.locator('#llma-s-top-p_rangeslider').fill('0.5');
     await expect(llm.locator('#llma-s-top-p')).toHaveValue('0.5');
 });
@@ -46,6 +76,7 @@ test('a group collapses and opens again from its header', async ({ llm }) => {
 });
 
 test('changed settings save, persist and show again when the dialog reopens', async ({ llm }) => {
+    let before = (await api(llm, 'LLMAssistantGetSettings')).settings;
     await openSettings(llm);
     await llm.locator('#llma-s-max-tokens').fill('2048');
     await llm.locator('#llma-s-markdown').uncheck();
@@ -64,19 +95,46 @@ test('changed settings save, persist and show again when the dialog reopens', as
     await expect(llm.locator('#llma-s-max-tokens')).toHaveValue('2048');
     await expect(llm.locator('#llma-s-markdown')).not.toBeChecked();
     await expect(llm.locator('#llma-s-temperature_rangeslider')).toHaveValue('1.1');
-    // Restore just Markdown for the specs that follow without resetting other personal preferences.
-    let restored = await api(llm, 'LLMAssistantSaveSettings', { settings: JSON.stringify({ ui: { markdownEnabled: true } }) });
-    expect(restored.settings.ui.markdownEnabled).toBe(true);
+    // Restore the three edited values so a later chat does not inherit this test's reply limit.
+    let restored = await api(llm, 'LLMAssistantSaveSettings', { settings: {
+        ui: { markdownEnabled: before.ui?.markdownEnabled ?? true },
+        parameters: { temperature: before.parameters.temperature, maxTokens: before.parameters.maxTokens }
+    } });
+    expect(restored.success).toBe(true);
 });
 
 test('companion settings: toggles and the persona and corner dropdowns', async ({ llm }) => {
     await openSettings(llm, 'companion');
     let form = llm.locator('#llma-settings-companion-form');
-    await expect(form.locator('.input-group')).toHaveCount(3);
+    let enabled = form.locator('#llma-s-companion-enabled');
+    await enabled.uncheck();
+    await expect(form.locator('.input-group:visible')).toHaveCount(1);
+    await enabled.check();
+    await expect(form.locator('.input-group:visible')).toHaveCount(4);
     await expect(llm.locator('#llma-s-companion-persona option').first()).toContainText('active assistant');
     await expect(llm.locator('#llma-s-companion-corner option')).toHaveCount(4);
     await llm.locator('#llma-s-companion-corner').selectOption('top-left');
+    let quiet = form.locator('#llma-s-companion-chat-quiet');
+    await quiet.uncheck();
+    let idle = form.locator('#llma-s-companion-chat-idle');
+    await idle.uncheck();
+    await expect(form.locator('#llma-s-companion-chat-idle-min')).toBeHidden();
+    await idle.check();
     await llm.locator('#llma-s-companion-chat-idle-min').fill('12');
+    let hours = form.locator('#llma-s-companion-chat-qh');
+    await hours.uncheck();
+    await expect(form.locator('#llma-s-companion-chat-qh-start')).toBeHidden();
+    await hours.check();
+    await expect(form.locator('#llma-s-companion-chat-qh-end')).toBeVisible();
+    await quiet.check();
+    await expect(hours).toBeHidden();
+    await expect(form.locator('#llma-s-companion-chat-qh-end')).toBeHidden();
+    await expect(form.locator('#llma-s-companion-chat-idle-min')).toBeHidden();
+    await quiet.uncheck();
+    await expect(form.locator('#llma-s-companion-chat-idle-min')).toHaveValue('12');
+    await hours.uncheck();
+    await idle.uncheck();
+    await enabled.uncheck();
     await llm.locator('#llma-settings-save').click();
     await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
     let saved = await api(llm, 'LLMAssistantGetSettings');
@@ -88,6 +146,7 @@ test('companion settings: toggles and the persona and corner dropdowns', async (
     await llm.route(resetPath, route => route.fulfill({ json: { success: true } }));
     llm.once('dialog', dialog => dialog.accept());
     let request = llm.waitForRequest(resetPath);
+    await llm.locator('details.llma-reset-area > summary').click();
     await llm.locator('#llma-settings-reset').click();
     expect((await request).postDataJSON().scope).toBe('personal');
     await expect(llm.locator('.llma-toast.success')).toContainText('Personal settings reset');
@@ -99,11 +158,14 @@ test('the per-chat parameters popover applies to the next request', async ({ llm
     await expect(llm.locator('.llma-msg-row.assistant').last()).toContainText('one');
     await llm.locator('#llma-params-btn').click();
     await expect(llm.locator('#llma-params-form .auto-input')).toHaveCount(5);
+    await expect(llm.locator('#llma-params-form .auto-input:visible')).toHaveCount(2);
+    await llm.locator('#llma-quick-more > summary').click();
+    await expect(llm.locator('#llma-p-loops')).toBeVisible();
     await expect(llm.locator('#llma-params-form')).toContainText('Message limit');
     await expect(llm.locator('#popover_llma-p-context')).toContainText('not a token limit');
     await expect(llm.locator('#popover_llma-p-context')).toContainText('including the current message');
-    await expect(llm.locator('#popover_llma-p-context')).toContainText('0 uses the general Context Messages setting');
-    await expect(llm.locator('#popover_llma-p-context')).toContainText('Settings > Models > Working Context Window');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('0 uses the Message limit');
+    await expect(llm.locator('#popover_llma-p-context')).toContainText('Settings > Context by model > My defaults for all models');
     await expect(llm.locator('#llma-p-context')).toHaveAttribute('max', '200');
     await llm.locator('#llma-p-temperature').fill('0.3');
     await llm.locator('#llma-p-temperature').dispatchEvent('input');
@@ -155,6 +217,7 @@ for (let compare of [false, true]) {
     test(`per-chat Top P reaches ${compare ? 'both comparison models' : 'the model'}`, async ({ llm }) => {
         await setScenarios([{ match: 'sampling check', rounds: [{ text: 'Sampling done.' }] }]);
         await llm.locator('#llma-params-btn').click();
+        await llm.locator('#llma-quick-more > summary').click();
         await llm.locator('#llma-p-top-p').fill('0.4');
         await llm.locator('#llma-p-top-p').dispatchEvent('input');
         await llm.locator('#llma-params-apply').click();

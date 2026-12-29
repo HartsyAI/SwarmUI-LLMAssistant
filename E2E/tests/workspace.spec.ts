@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, api, reopen } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, api, reopen, reopenInTheme, setSwarmTheme } from './fixtures';
 
 test('overlapping workspace changes leave the picker and server on the last choice', async ({ llm }) => {
     let made = await api(llm, 'LLMAssistantCreateWorkspace', { name: 'switch-' + Date.now() });
@@ -59,7 +59,8 @@ test('context exposes budget and editable notes for this thread', async ({ llm }
 
 test('saving a profile only writes the edited override', async ({ llm }) => {
     await llm.locator('#llma-settings-btn').click();
-    await llm.locator('#llma-settings-jump').selectOption('models');
+    await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+    await llm.locator('#llma-profile-advanced > summary').click();
     let modelId = 'mock-model';
     await expect(llm.locator('#llma-profile-model')).toHaveValue(modelId);
     let field = llm.locator('#llma-profile-keepRecentMessages');
@@ -117,16 +118,15 @@ test('code panel width is independent from chat and the drawer fits on mobile', 
 
 test('model settings use Swarm light theme controls', async ({ llm }) => {
     try {
-        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_light' } });
-        await reopen(llm);
-        await expect(llm.locator('link.theme_sheet_header[href*="modern_light.css"]')).toBeAttached();
+        await reopenInTheme(llm, 'modern_light');
         await llm.locator('#llma-settings-btn').click();
-        await llm.locator('#llma-settings-jump').selectOption('models');
+        await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+        await llm.locator('#llma-profile-advanced > summary').click();
         await expect(llm.locator('#llma-profile-keepRecentMessages')).toBeVisible();
-        await expect(llm.locator('.llma-profile-save')).toBeEnabled();
-        await expect(llm.locator('#llma-settings-overlay .llma-modal').first()).toHaveCSS('opacity', '1');
+        await expect(llm.locator('.llma-profile-save')).toBeDisabled();
+        await expect(llm.locator('.llma-settings-layout')).toHaveCSS('opacity', '1');
     }
     finally {
-        await api(llm, 'ChangeUserSettings', { settings: { theme: 'modern_dark' } });
+        await setSwarmTheme(llm, 'modern_dark');
     }
 });

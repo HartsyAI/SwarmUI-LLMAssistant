@@ -7,8 +7,17 @@
 class LLMAImageTools {
 
     constructor() {
-        /** What the server last told us, to know what changed on save. */
+        this.clear();
+    }
+
+    /** Invalidate pending fetches and discard previous drafts before the next visit. */
+    clear() {
         this.loaded = null;
+        this.request = null;
+    }
+
+    get sharedChanged() {
+        return this.changes().maxImages != null;
     }
 
     /** Fills the two inputs from the server (and the model suggestions from the installed models). Safe to call each time the dialog opens. */
@@ -27,6 +36,10 @@ class LLMAImageTools {
             defaults = await llmaRequest('LLMAssistantGetImageDefaults', {});
         }
         catch (e) {
+            if (this.request == request) {
+                this.request = null;
+                llmaShowToast('Could not load image defaults. Reopen Image generation to retry.', 'error');
+            }
             return;
         }
         if (this.request != request) return;
@@ -47,6 +60,7 @@ class LLMAImageTools {
             let offset = 0;
             for (let page = 0; page < 20; page++) {
                 let reply = await llmaRequest('LLMAssistantListImageModels', { limit: 100, offset: offset, namesOnly: true });
+                if (this.loaded != defaults) return;
                 names.push(...(reply.models || []).map(m => m.name));
                 if (reply.nextOffset == null) {
                     break;

@@ -94,15 +94,18 @@
                 </div>
                 <!-- Params -->
                 <div class="llma-popover-anchor">
-                    <button class="llma-icon-btn translate" id="llma-params-btn" title="Parameters" aria-label="Parameters">
+                    <button class="llma-icon-btn translate" id="llma-params-btn" title="Quick settings for this chat" aria-label="Quick settings for this chat">
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1.5 3.5h3m2 0h6M1.5 7h6m2 0h3M1.5 10.5h2m2 0h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="6" cy="3.5" r="1.2" stroke="currentColor" stroke-width="1"/><circle cx="9" cy="7" r="1.2" stroke="currentColor" stroke-width="1"/><circle cx="5" cy="10.5" r="1.2" stroke="currentColor" stroke-width="1"/></svg>
                     </button>
                     <div class="llma-params-popover" id="llma-params-popover" style="display:none;">
+                        <strong class="translate">This chat</strong>
+                        <div class="small text-muted translate">Overrides last until you reload this page.</div>
                         <div id="llma-params-form"></div>
                         <div class="llma-params-actions">
                             <button class="basic-button translate" id="llma-params-apply">Apply</button>
-                            <button class="basic-button translate" id="llma-params-reset">Reset</button>
+                            <button class="basic-button translate" id="llma-params-reset">Use defaults</button>
                         </div>
+                        <button type="button" class="llma-defaults-link translate" id="llma-open-defaults">Edit chat defaults</button>
                     </div>
                 </div>
                 <!-- Pause memory (saving and recall); shown while automatic saving is on or memory is paused; memory.js keeps it -->
@@ -126,7 +129,7 @@
                     </div>
                 </div>
                 <!-- Settings -->
-                <button class="llma-icon-btn translate" id="llma-settings-btn" title="Settings" aria-label="Settings">
+                <button class="llma-icon-btn translate" id="llma-settings-btn" title="Assistant settings and activity" aria-label="Assistant settings and activity">
                     <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 9a2 2 0 100-4 2 2 0 000 4z" stroke="currentColor" stroke-width="1.2"/><path d="M11.4 8.6l.9.5a.5.5 0 01.2.7l-1 1.7a.5.5 0 01-.7.2l-.9-.5a4.5 4.5 0 01-1 .6v1a.5.5 0 01-.5.5H6.6a.5.5 0 01-.5-.5v-1a4.5 4.5 0 01-1-.6l-.9.5a.5.5 0 01-.7-.2l-1-1.7a.5.5 0 01.2-.7l.9-.5a4.5 4.5 0 010-1.2l-.9-.5a.5.5 0 01-.2-.7l1-1.7a.5.5 0 01.7-.2l.9.5a4.5 4.5 0 011-.6v-1a.5.5 0 01.5-.5h1.8a.5.5 0 01.5.5v1a4.5 4.5 0 011 .6l.9-.5a.5.5 0 01.7.2l1 1.7a.5.5 0 01-.2.7l-.9.5a4.5 4.5 0 010 1.2z" stroke="currentColor" stroke-width="1"/></svg>
                 </button>
                 <!-- Assistant panel toggle (tablet/mobile) -->
@@ -422,41 +425,81 @@
         </div>
     </div>
 
-    <!-- ── Settings Modal ────────────────────────────────────── -->
-    <div class="llma-overlay llma-settings-overlay" id="llma-settings-overlay" style="display:none;" role="dialog" aria-modal="true" aria-label="Settings">
-        <div class="llma-modal llma-settings-modal">
-            <div class="llma-modal-header">
-                <h3 class="translate">Settings</h3>
-                <select id="llma-settings-jump" class="auto-dropdown w-50" aria-label="Jump to settings section"></select>
-                <button class="llma-modal-close" id="llma-settings-close" aria-label="Close settings">&times;</button>
-            </div>
-            <div class="llma-modal-tabs nav nav-tabs" role="tablist">
-                <button class="nav-link llma-modal-tab active translate" data-tab="general" role="tab" aria-selected="true">General</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="models" role="tab" aria-selected="false">Models</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="assistants" role="tab" aria-selected="false">Assistants</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="tools" role="tab" aria-selected="false">Tools</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="hooks" role="tab" aria-selected="false">Hooks</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="mcp" role="tab" aria-selected="false">MCP Servers</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="skills" role="tab" aria-selected="false">Skills</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="prompt-styles" role="tab" aria-selected="false">Prompt styles</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="schedules" role="tab" aria-selected="false">Tasks</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="knowledge" role="tab" aria-selected="false">Knowledge</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="memory" role="tab" aria-selected="false">Memory</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="usage" role="tab" aria-selected="false">Usage</button>
-                <button class="nav-link llma-modal-tab translate" data-tab="companion" role="tab" aria-selected="false">Companion</button>
+    <!-- Management replaces the chat inside the Assistant tab. Core navigation stays available. -->
+    <section class="llma-settings-page" id="llma-settings-overlay" style="display:none;" aria-label="Assistant settings">
+        <div class="llma-settings-layout">
+            <header class="llma-settings-head">
+                <button type="button" class="basic-button translate" id="llma-settings-close">&#8592; Back to chat</button>
+                <button type="button" class="basic-button llma-nav-toggle translate" id="llma-nav-toggle" aria-expanded="false" aria-controls="llma-preferences-nav">Sections</button>
+                <h3 id="llma-section-title" tabindex="-1"></h3>
+            </header>
+            <div class="llma-preferences-nav" id="llma-preferences-nav">
+                <input class="form-control form-control-sm translate" type="search" id="llma-settings-search" aria-label="Find a section" placeholder="Find a section" autocomplete="off">
+                <div class="llma-modal-tabs nav" role="tablist" aria-label="Assistant sections" aria-orientation="vertical">
+                    <div class="llma-nav-group" role="presentation">
+                        <div class="llma-nav-heading translate" role="presentation">Preferences</div>
+                        <button class="nav-link llma-modal-tab active translate" data-tab="general" data-search="temperature replies seed loops top p enter markdown tokens shortcuts setup reset api keys backends theme appearance" role="tab" aria-selected="true">Chat defaults</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="models" data-search="context window limits memory summary shorten compaction reserve" role="tab" aria-selected="false">Context by model</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="attachments" data-search="documents vision files pdf image size" role="tab" aria-selected="false">Attachments</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="companion" data-search="floating helper quiet notifications actions" role="tab" aria-selected="false">Companion</button>
+                    </div>
+                    <div class="llma-nav-group" role="presentation">
+                        <div class="llma-nav-heading translate" role="presentation">Assistants</div>
+                        <button class="nav-link llma-modal-tab translate" data-tab="assistants" data-search="personas roleplay instructions skills prompts" role="tab" aria-selected="false">Assistants</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="prompt-styles" data-search="enhance rewrite addenda image" role="tab" aria-selected="false">Prompt styles</button>
+                    </div>
+                    <div class="llma-nav-group" role="presentation">
+                        <div class="llma-nav-heading translate" role="presentation">Tools &amp; connections</div>
+                        <button class="nav-link llma-modal-tab translate" data-tab="tools" data-search="permissions web search commands files" role="tab" aria-selected="false">Tools</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="images" data-search="default model image batch server limit" role="tab" aria-selected="false">Image generation</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="skills" data-search="commands" role="tab" aria-selected="false">Skills</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="hooks" data-search="automation" role="tab" aria-selected="false">Hooks</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="mcp" data-search="connections integrations" role="tab" aria-selected="false">MCP servers</button>
+                    </div>
+                    <div class="llma-nav-group" role="presentation">
+                        <div class="llma-nav-heading translate" role="presentation">Knowledge &amp; memory</div>
+                        <button class="nav-link llma-modal-tab translate" data-tab="knowledge" data-search="knowledge library embeddings" role="tab" aria-selected="false">Documents</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="memory" data-search="notes retention pause" role="tab" aria-selected="false">Saved memories</button>
+                    </div>
+                    <div class="llma-nav-group" role="presentation">
+                        <div class="llma-nav-heading translate" role="presentation">Activity</div>
+                        <button class="nav-link llma-modal-tab translate" data-tab="schedules" data-search="scheduled jobs automation" role="tab" aria-selected="false">Tasks</button>
+                        <button class="nav-link llma-modal-tab translate" data-tab="usage" data-search="prices budget tokens" role="tab" aria-selected="false">Usage &amp; costs</button>
+                    </div>
+                </div>
+                <p class="llma-nav-empty small translate" role="status" hidden>No matching sections</p>
             </div>
             <div class="llma-modal-body">
                 <!-- General Settings (built from core's input helpers by settings-forms.js) -->
                 <div class="llma-modal-panel" id="llma-settings-general">
+                    <p class="llma-scope-note translate">Your defaults for new replies. Assistant settings and quick settings for a chat take priority.</p>
                     <div id="llma-settings-general-form"></div>
+                    <div id="llma-core-settings-links"></div>
                     <!-- The setup check (readiness.js): is everything ready, and what to fix -->
                     <div id="llma-readiness" class="mt-3"></div>
                     <!-- Running the first-run guide again (onboarding.js) -->
                     <div id="llma-onboarding-settings" class="mt-3"></div>
+                    <details class="llma-reset-area">
+                        <summary class="translate">Reset settings</summary>
+                        <p class="small translate">A personal reset also removes your custom assistants, tools and workspace trust. Your chats and memories stay.</p>
+                        <button class="basic-button translate" id="llma-settings-reset">Reset My Defaults</button>
+                        <button class="basic-button translate" id="llma-settings-reset-shared" style="display:none;">Reset Shared Defaults</button>
+                    </details>
+                </div>
+                <div class="llma-modal-panel" id="llma-settings-attachments" style="display:none;">
+                    <p class="llma-scope-note translate">Your limits for images and documents sent with a message.</p>
+                    <div id="llma-settings-attachments-form"></div>
+                </div>
+                <div class="llma-modal-panel" id="llma-settings-images" style="display:none;">
+                    <div id="llma-settings-images-form"></div>
                 </div>
 
                 <!-- Models: the per-model context profile editor (context-ui.js) -->
                 <div class="llma-modal-panel" id="llma-settings-models" style="display:none;">
+                    <details id="llma-context-defaults" class="llma-context-defaults">
+                        <summary class="translate">My defaults for all models</summary>
+                        <div id="llma-settings-context-form"></div>
+                    </details>
                     <div id="llma-model-profiles"></div>
                 </div>
 
@@ -808,12 +851,10 @@
                     <div id="llma-settings-companion-form"></div>
                 </div>
             </div>
-            <!-- Each button shows only where it applies (llmaUpdateSettingsFooter); the footer goes when neither does. -->
             <div class="llma-modal-footer llma-settings-footer">
-                <button class="basic-button translate" id="llma-settings-save">Save &amp; Close</button>
-                <button class="basic-button translate" id="llma-settings-reset">Reset My Defaults</button>
-                <button class="basic-button translate" id="llma-settings-reset-shared" style="display:none;">Reset Shared Defaults</button>
+                <span id="llma-preferences-status" role="status" class="small"></span>
+                <button class="basic-button translate" id="llma-settings-save">Save &amp; return</button>
             </div>
         </div>
-    </div>
+    </section>
 </div>
