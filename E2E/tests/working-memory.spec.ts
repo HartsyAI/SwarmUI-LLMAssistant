@@ -1,4 +1,4 @@
-import { test, reopen, confirmChatWorkspace, expect, send, lastAssistant, setScenarios, mockRequests, api, switchOffBuiltInTools, restoreTools, enableCodeTools, resetCodeTools, turn, toolResults } from './fixtures';
+import { test, reopen, expect, send, lastAssistant, setScenarios, mockRequests, api, switchOffBuiltInTools, restoreTools, enableCodeTools, resetCodeTools, turn, toolResults } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // The working memory a chat keeps through compactions, and recall_history. The mock answers the summarizer by its prompt: its first answer leaves out the open
@@ -262,7 +262,6 @@ test('an owner goal takes precedence over an active generated goal and clearing 
 });
 
 test('working memory is sent with every reply and survives two compactions, with the checker asking for the open task once', async ({ llm }) => {
-    confirmChatWorkspace(llm);
     await setWindow(llm, 16000);
     await enableCodeTools(llm);
     await reopen(llm);
