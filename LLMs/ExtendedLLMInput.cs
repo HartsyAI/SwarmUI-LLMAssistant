@@ -67,6 +67,9 @@ public class ExtendedLLMInput
     /// model's own chat template, or writes the Hermes tool prompt for a template without a tools slot).</summary>
     public List<JObject> Tools { get; set; } = [];
 
+    /// <summary>Local catalog for this turn only. Never serialized to the provider.</summary>
+    internal Services.ToolDiscovery Discovery;
+
     /// <summary>When set, the user explicitly requested this tool id: OpenAI-compatible endpoints get a forced
     /// <c>tool_choice</c>, and the local engine states the choice in the prompt and restricts its parser to that tool. Round one only.</summary>
     public string ForceToolId;

@@ -23,7 +23,7 @@ public static class ContextEndpoints
         ("keepRecentMessages", "Keep Recent Messages", "How many of the newest messages a summary leaves as they are, 1 to 64."),
         ("summaryMaxTokens", "Summary Max Tokens", "The most tokens a summary may take, 200 to 8000."),
         ("reserveOutputTokens", "Reply Reserve", "Tokens kept back for the reply, 0 to 131072."),
-        ("smartTools", "Smart Tool Selection", "Save context in Chat by offering fewer built-in tools. /generate_image leaves out unrelated built-ins for that turn. Check Instructions for omissions. Code mode keeps its tools."),
+        ("smartTools", "Smart Tool Selection", "Fit built-in tools to this model’s context. In Chat the model can find more enabled tools on demand. /generate_image keeps only relevant tools. Check Instructions for details. Code mode keeps its tools."),
         ("toolReplayChars", "Tool Result Replay", "Characters of a tool result a later request replays, 200 to 100000."),
         ("memoryBudgetChars", "Memory Budget", "Characters of memory notes a turn's prompt may carry, 500 to 100000."),
     ];

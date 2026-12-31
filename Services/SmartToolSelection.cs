@@ -33,7 +33,7 @@ internal static class SmartToolSelection
         ToolRegistryService.BuildDefaultTools().Properties().ToDictionary(p => p.Name, p => p.Value.Value<string>("description")));
 
     /// <summary>Aliases, custom tools and unknown handlers are outside the built-in filter.</summary>
-    private static bool IsBuiltIn(JObject tool, string id) => id is not null && tool["isBuiltIn"]?.Type == JTokenType.Boolean
+    internal static bool IsBuiltIn(JObject tool, string id) => id is not null && tool["isBuiltIn"]?.Type == JTokenType.Boolean
         && tool.Value<bool>("isBuiltIn") && id == tool.Value<string>("handlerId") && DefaultDescriptions.Value.ContainsKey(id);
 
     /// <summary>Reduce independent chat turns. Explicit generation already names its action, including on follow-ups.</summary>
@@ -111,7 +111,7 @@ internal static class SmartToolSelection
         return selected;
     }
 
-    private static JObject Compact(JObject tool, string id)
+    internal static JObject Compact(JObject tool, string id)
     {
         string shortText = id switch
         {

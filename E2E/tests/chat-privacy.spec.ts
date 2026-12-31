@@ -122,6 +122,65 @@ test('Smart Tool Selection narrows an explicit image request and restores other 
     }
 });
 
+test('discovery exposes only the matched schema next round and forgets it next turn', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    let message = 'Which help guides can you consult?';
+    try {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { ...previous, smartTools: true, contextWindow: 12288 } });
+        await setScenarios([
+            { match: message, rounds: [
+                { toolCalls: [{ name: 'find_tools', arguments: { query: 'swarm_docs' } }] },
+                { toolCalls: [{ name: 'swarm_docs', arguments: { action: 'list' } }] },
+                { text: 'Checked guides.' }
+            ] },
+            { match: 'Thank you', rounds: [{ text: 'Welcome.' }] }
+        ]);
+        await send(llm, message);
+        await expect(lastAssistant(llm)).toContainText('Checked guides.');
+        let requests = (await mockRequests()).filter(r => r.messages.some((m: any) => m.content === message));
+        let names = (r: any) => r.tools.map((t: any) => t.function.name);
+        expect(names(requests[0])).toContain('find_tools');
+        expect(names(requests[0])).not.toContain('swarm_docs');
+        expect(names(requests[1])).toContain('swarm_docs');
+        expect(names(requests[1])).not.toContain('web_search');
+        expect(JSON.parse(requests[1].messages.at(-1).content).matches).toEqual(['swarm_docs']);
+        expect(JSON.parse(requests[2].messages.at(-1).content).success).toBe(true);
+        await send(llm, 'Thank you');
+        await expect(lastAssistant(llm)).toContainText('Welcome.');
+        expect(names((await mockRequests()).find(r => r.messages.at(-1)?.content === 'Thank you'))).not.toContain('swarm_docs');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
+test('a search cannot authorize a same-round write or bypass Ask on the next round', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    let message = 'Do the requested task';
+    let write = { name: 'file_write', arguments: { path: 'discovery-' + Date.now() + '.txt', content: 'test' } };
+    try {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { ...previous, smartTools: true, contextWindow: 12288 } });
+        await setMode(llm, 'ask');
+        await setScenarios([{ match: message, rounds: [
+            { toolCalls: [{ name: 'find_tools', arguments: { query: 'file_write' } }, write] },
+            { toolCalls: [write] },
+            { text: 'No change.' }
+        ] }]);
+        await send(llm, message);
+        await expect(llm.locator('.llma-tool-approval')).toContainText('Allow File Write?');
+        let requests = (await mockRequests()).filter(r => r.messages.some((m: any) => m.content === message));
+        expect(requests).toHaveLength(2);
+        expect(requests[1].messages.at(-1).content).toContain('Tool unavailable this round');
+        await llm.locator('.llma-tool-approval button[data-decision="deny"]').click();
+        await expect(lastAssistant(llm)).toContainText('No change.');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
 test('Smart Tool Selection previews the same reduced tools that reach the model', async ({ llm }) => {
     let profile = { modelId: 'mock-model', scope: 'personal' };
     let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};

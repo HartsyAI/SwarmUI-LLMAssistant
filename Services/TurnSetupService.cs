@@ -75,8 +75,14 @@ public static class TurnSetupService
         // A chat with skills to offer gets the skill tool and a one-line-per-skill index (see PromptAssetService).
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
+        List<JObject> catalog = null;
         if (profile.SmartTools && !unattended && rawInput["models"] is not JArray { Count: >= 2 })
         {
+            if (string.IsNullOrEmpty(forceToolId) && !CodeModeService.IsCodeThread(thread) && !SessionManager.IsSession(thread)
+                && modelInfo?.SupportsTools != false && enabledTools.Count > 0)
+            {
+                catalog = enabledTools;
+            }
             enabledTools = SmartToolSelection.Select(enabledTools, thread, forceToolId, preview);
         }
         // A chat that has a summary can search the part it covers (see RecallHistoryTool). Kept apart so a compaction in this turn can redo this step.
@@ -107,12 +113,46 @@ public static class TurnSetupService
         string memorySection = WorkingMemoryService.Section(session.User, thread);
         systemPrompt = memorySection.Length == 0 ? basePrompt : $"{basePrompt}\n\n{memorySection}";
         // A conversation near the model's window is summarized first, so this request fits. The tools' definitions take room in it too.
-        List<JObject> offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId, settings);
+        List<JObject> offeredTools = null;
+        ToolDiscovery discovery = null;
+        int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         // Everything here is sized at this model's measured rate for its text (see TokenCalibrationService), so the trigger and the fit agree.
         double tokensPerChar = TokenCalibrationService.RatioFor(session.User, model);
-        int toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+        int toolTokens = 0;
         JObject resolvedParams = AssistantService.ResolveParameters(assistantId, settings, session.User);
         int replyTokens = ChatEndpoints.ReplyTokens(modelInfo, resolvedParams, maxTokens);
+        void PrepareTools()
+        {
+            offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId, settings);
+            if (catalog is not null)
+            {
+                List<JObject> active = ThreadStorageService.GetActivePath(thread);
+                int resident = ContextWindowService.ResidentTarget(modelInfo, settings, profile, active);
+                int reserve = Math.Max(profile.ReserveOutputTokens, replyTokens > 0 ? replyTokens : ExtendedLLMInput.DefaultMaxTokens);
+                int limit = ToolDiscovery.Target(window, resident, reserve, CompactionPlanner.Tokens(systemPrompt, tokensPerChar));
+                HashSet<string> selected = enabledTools.Select(t => t.Value<string>("id")).ToHashSet();
+                List<JObject> deferred = catalog.Where(t => !selected.Contains(t.Value<string>("id")))
+                    .Select(t => SmartToolSelection.Compact(t, t.Value<string>("id"))).ToList();
+                List<JObject> all = [.. offeredTools, .. ChatEndpoints.OfferedTools(deferred, session, assistantId, settings)];
+                string query = active.LastOrDefault()?.Value<string>("content") ?? "";
+                discovery = ToolDiscovery.Plan(all, offeredTools, query, limit, tokensPerChar, window, reserve);
+                if (discovery is not null)
+                {
+                    offeredTools = discovery.Initial;
+                    enabledTools = offeredTools;
+                    if (preview is not null)
+                    {
+                        preview.OmittedTools.Clear();
+                        foreach (JObject tool in all.Where(t => !discovery.Offered(t.Value<string>("id"))))
+                        {
+                            preview.OmittedTools.Add(tool.Value<string>("id"));
+                        }
+                    }
+                }
+            }
+            toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+        }
+        PrepareTools();
         bool wouldCompact = false;
         if (dryRun)
         {
@@ -128,14 +168,12 @@ public static class TurnSetupService
             {
                 // The chat has a summary now, so recall_history is offered from this turn on, not only from the next one; its definition joins the tokens.
                 enabledTools = SessionManager.NarrowTools(RecallHistoryTool.WithRecallTool(toolsBeforeRecall, thread, settings, session.User, toolsOn), thread);
-                offeredTools = ChatEndpoints.OfferedTools(enabledTools, session, assistantId, settings);
-                toolTokens = (int)Math.Ceiling(ContextWindowService.ToolDefinitionChars(offeredTools) * tokensPerChar);
+                PrepareTools();
             }
         }
         preview?.Record("Working memory", systemPrompt);
         // Build LLM input from the active branch (truncated to maxContextMessages).
         // Attached documents go in as quoted data, fitted to this model's window.
-        int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         profile = ContextProfileService.WithReplyReservation(profile, model, settings, thread, replyTokens);
         List<ChatMessageData> history = ChatEndpoints.BuildHistoryWithMessageLimit(thread, settings, rawInput, out int messageLimitOmitted, session.User, window);
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
@@ -195,6 +233,11 @@ public static class TurnSetupService
         input.ThinkingEffort = rawInput.Value<string>("thinkingEffort");
         ChatEndpoints.ApplyParameters(input, resolvedParams, temperature, replyTokens, seed, loops, ChatEndpoints.ReadTopP(rawInput));
         ChatEndpoints.AttachTools(input, enabledTools, session, assistantId, forceToolId, offeredTools);
+        input.Discovery = discovery;
+        if (discovery is not null)
+        {
+            budget["toolBudget"] = discovery.Budget;
+        }
         if (notify is not null && !dryRun && !unattended && !ct.IsCancellationRequested
             && CodeModeService.MissingCodeTools(toolsOn, thread, session.User, enabledTools))
         {
