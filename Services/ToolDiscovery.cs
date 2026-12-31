@@ -75,7 +75,8 @@ internal sealed class ToolDiscovery
             ranked.AddRange(plan.catalog.Values.Where(t => wanted.Contains(t.Value<string>("id"))));
         }
         plan.current = plan.Pack(ranked, budget);
-        return plan;
+        // A large first match can exceed the soft share. If nothing was deferred, omit the search schema.
+        return plan.current.Count - 1 == all.Count ? null : plan;
     }
 
     internal List<JObject> Initial => [.. current];

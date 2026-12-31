@@ -54,6 +54,16 @@ public class ToolDiscoveryTests
     }
 
     [Fact]
+    public void OversizedOnlyMatchDoesNotAddAnEmptySearchCatalog()
+    {
+        JObject read = Stock("file_read");
+        read["description"] = new string('r', 2100);
+        List<JObject> tools = [read, new JObject { ["id"] = "custom", ["handlerId"] = "mcp" }];
+        Assert.Null(ToolDiscovery.Plan(tools, tools, "file_read", 384, .25, 8192, 512));
+        Assert.NotNull(ToolDiscovery.Plan(tools, tools, "hello", 384, .25, 8192, 512));
+    }
+
+    [Fact]
     public void ExactSearchRotatesLargeDefinitionsWithoutCuttingSchemas()
     {
         JObject read = Stock("file_read");

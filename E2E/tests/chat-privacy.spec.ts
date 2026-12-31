@@ -122,6 +122,27 @@ test('Smart Tool Selection narrows an explicit image request and restores other 
     }
 });
 
+test('a large single image tool needs no discovery round', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    let current = (await api(llm, 'LLMAssistantGetAssistant', { assistantId: 'default' })).assistant;
+    let message = 'Use generate_image for a quiet harbor';
+    try {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { ...previous, smartTools: true, contextWindow: 6144 } });
+        let assistant = { ...current, enabledToolIds: ['generate_image'] };
+        expect((await api(llm, 'LLMAssistantSaveAssistant', { assistant, scope: 'personal' })).success).toBe(true);
+        await setScenarios([{ match: message, rounds: [{ text: 'Harbor.' }] }]);
+        await send(llm, message);
+        await expect(lastAssistant(llm)).toContainText('Harbor.');
+        let body = (await mockRequests()).find(r => r.messages.at(-1)?.content === message);
+        expect(body.tools.map((t: any) => t.function.name)).toEqual(['generate_image']);
+    }
+    finally {
+        await api(llm, 'LLMAssistantDeleteAssistant', { assistantId: 'default', scope: 'personal' });
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
 test('discovery exposes only the matched schema next round and forgets it next turn', async ({ llm }) => {
     let profile = { modelId: 'mock-model', scope: 'personal' };
     let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
