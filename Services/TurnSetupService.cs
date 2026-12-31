@@ -371,8 +371,20 @@ public static class TurnSetupService
         {
             return (history, budget.Overflow);
         }
+        // A cut through an exchange can leave an old answer (and its tool output)
+        // without the edit request it answered. Start at the next user turn when
+        // that still preserves the configured recent-message floor.
+        int start = body.Count - count;
+        if (count > keep && body[start].Role == LLMRoles.Assistant)
+        {
+            int nextUser = body.FindIndex(start + 1, m => m.Role == LLMRoles.User);
+            if (nextUser >= 0 && body.Count - nextUser >= keep)
+            {
+                start = nextUser;
+            }
+        }
         List<ChatMessageData> fitted = front == 1 ? [history[0]] : [];
-        fitted.AddRange(body.Skip(body.Count - count));
+        fitted.AddRange(body.Skip(start));
         return (fitted, budget.Overflow);
     }
 
