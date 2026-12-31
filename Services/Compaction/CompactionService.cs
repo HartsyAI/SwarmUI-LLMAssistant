@@ -199,6 +199,10 @@ public static class CompactionService
                 }
                 extra = string.IsNullOrWhiteSpace(extraInstructions) ? CompactionChecker.RetryInstruction(gaps) : $"{extraInstructions.Trim()} {CompactionChecker.RetryInstruction(gaps)}";
             }
+            if (previous is not null && CompactionChecker.IsPlaceholder(chunkSummary))
+            {
+                throw new SwarmReadableErrorException("The model returned an empty summary instead of updating the previous one. The original chat was left unchanged.");
+            }
             summary = chunkSummary;
             if (chunkUpdate is not null)
             {
@@ -216,7 +220,8 @@ public static class CompactionService
         if (!roleplay && string.IsNullOrWhiteSpace(extraInstructions))
         {
             summary = CompactionChecker.WithExcerpts(summary, plan.ToSummarize, profile.SummaryMaxTokens,
-                bounded ? ratio : TokenCalibrationService.DefaultTokensPerChar);
+                bounded ? ratio : TokenCalibrationService.DefaultTokensPerChar, plan.Previous?.Summary,
+                plan.Previous is null ? null : path.Take(plan.Previous.MessageCount).ToList());
             if (CompactionChecker.IsPlaceholder(summary))
             {
                 throw new SwarmReadableErrorException("The model returned only an empty summary placeholder. The original chat was left unchanged.");
