@@ -174,6 +174,7 @@ async function setupCompare(page: Page) {
         const llmaModelPages = { paged: false }, llmaA11y = { announce() {} }, llmaInstructions = {};
         function llmaLoadModels() {}
         function llmaSetStreaming() {}
+        function llmaTurnToolWarnings() { return () => {}; }
         let outgoing;
         function makeWSRequest(name, payload) { outgoing = payload.models.map(({ backendId, device }) => ({ backendId, device })); }
         function llmaCreateActionBtn() { return document.createElement('button'); }

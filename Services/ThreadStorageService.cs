@@ -320,7 +320,7 @@ public static class ThreadStorageService
     /// <summary>Creates a new empty thread for the given assistant and saves it. Used by the
     /// chat endpoint when the user sends a first message without an existing thread.
     /// Returns the freshly-created thread blob (caller can read the assigned <c>id</c>).</summary>
-    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null, string scopeToken = null)
+    public static JObject CreateThread(User user, string assistantId, string title = null, string mode = null, string workspace = null, string projectId = null, long? projectRevision = null, string scopeToken = null, bool? toolsEnabled = null)
         => CreateInitializedThread(user, assistantId, title, mode, workspace, thread =>
         {
             if (!string.IsNullOrEmpty(projectId) && projectRevision is > 0)
@@ -329,6 +329,10 @@ public static class ThreadStorageService
                 thread["projectRevision"] = projectRevision.Value;
             }
             if (scopeToken is not null) thread["scopeToken"] = scopeToken;
+            if (toolsEnabled is bool enabled)
+            {
+                thread["toolsEnabled"] = enabled;
+            }
         });
 
     /// <summary>Initializes a new thread completely before its first save makes it visible to other requests.</summary>

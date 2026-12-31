@@ -159,7 +159,7 @@ test('a refused caption-to-prompt send leaves no message behind and gives the im
         await route.fulfill({ response: response });
     });
     await llm.getByRole('button', { name: 'Use as Prompt' }).click();
-    await expect(llm.locator('.llma-toast.error')).toContainText('not found');
+    await expect(llm.locator('.llma-toast.error')).toContainText('no longer available');
     await expect(llm.locator('.llma-msg-row')).toHaveCount(0);
     await expect(llm.locator('#llma-attachment-preview img')).toHaveCount(1);
 });

@@ -56,7 +56,7 @@ export async function api(page: Page, route: string, body: Record<string, unknow
             });
             let result = await threadReply.json();
             let thread = typeof result.thread == 'string' ? JSON.parse(result.thread) : result.thread;
-            if (thread?.mode == 'code') {
+            if (thread?.mode == 'code' || (r == 'LLMAssistantSetThreadWorkspace' && thread?.scopeToken)) {
                 if (!('expectedWorkspace' in args)) args.expectedWorkspace = thread.workspace || 'user:default';
                 if (!('expectedScope' in args)) args.expectedScope = thread.scopeToken || null;
             }
@@ -126,6 +126,36 @@ export async function reopen(page: Page) {
     await page.reload();
     await page.evaluate(() => (document.getElementById('maintab_llmassistant') as HTMLElement).click());
     await expect(page.locator('#llma-model-select option[value="mock-model"]')).toHaveCount(1, { timeout: 30_000 });
+}
+
+/** Swarm moved theme into the UI group. Unknown settings are silently ignored even on a successful save. */
+export async function setSwarmTheme(page: Page, theme: string) {
+    let { settings } = await api(page, 'GetUserSettings');
+    let key = settings.ui?.value?.theme ? 'ui.theme' : 'theme';
+    let result = await api(page, 'ChangeUserSettings', { settings: { [key]: theme } });
+    expect(result.success).toBe(true);
+}
+
+/** Wait for Swarm to apply the user's theme and finish loading its stylesheet before checking colours. */
+export async function reopenInTheme(page: Page, theme: string) {
+    await setSwarmTheme(page, theme);
+    await reopen(page);
+    let sheet = page.locator(`link.theme_sheet_header[href*="${theme}.css"]`);
+    await expect(sheet).toBeAttached({ timeout: 30_000 });
+    await expect.poll(() => sheet.evaluate((link: HTMLLinkElement) => !!link.sheet && !link.sheet.disabled)).toBe(true);
+}
+
+/** Accept only the Chat workspace confirmation for tests using our isolated workspace. */
+export function confirmChatWorkspace(page: Page) {
+    page.on('dialog', async dialog => {
+        if (dialog.type() == 'confirm' && dialog.message().includes('Confirm the exact folders')) {
+            await dialog.accept();
+        }
+        else {
+            await dialog.dismiss();
+            throw new Error('Unexpected dialog in Chat: ' + dialog.message());
+        }
+    });
 }
 
 export async function setMode(page: Page, mode: 'ask' | 'auto' | 'plan') {
@@ -356,21 +386,4 @@ export async function restoreTools(page: Page, tools: any[]) {
     for (let tool of tools) {
         await api(page, 'LLMAssistantSaveTool', { tool: { ...tool, enabled: true }, scope: 'shared' });
     }
-}
-
-/** Swarm moved theme into the UI group. Unknown settings are silently ignored even on a successful save. */
-export async function setSwarmTheme(page: Page, theme: string) {
-    let { settings } = await api(page, 'GetUserSettings');
-    let key = settings.ui?.value?.theme ? 'ui.theme' : 'theme';
-    let result = await api(page, 'ChangeUserSettings', { settings: { [key]: theme } });
-    expect(result.success).toBe(true);
-}
-
-/** Wait for Swarm to apply the user's theme and finish loading its stylesheet before checking colours. */
-export async function reopenInTheme(page: Page, theme: string) {
-    await setSwarmTheme(page, theme);
-    await reopen(page);
-    let sheet = page.locator(`link.theme_sheet_header[href*="${theme}.css"]`);
-    await expect(sheet).toBeAttached({ timeout: 30_000 });
-    await expect.poll(() => sheet.evaluate((link: HTMLLinkElement) => !!link.sheet && !link.sheet.disabled)).toBe(true);
 }

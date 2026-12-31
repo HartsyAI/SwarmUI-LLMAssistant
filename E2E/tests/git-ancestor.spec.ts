@@ -30,6 +30,11 @@ test('git status identifies an ancestor repository in chat', async ({ llm }, tes
         id = (await picker.inputValue()).slice(5);
         await setMode(llm, 'ask');
         await setScenarios([turn('inspect repository', [{ name: 'code_git', arguments: { action: 'status' } }], 'Inspected.')]);
+        llm.once('dialog', async confirmation => {
+            expect(confirmation.message()).toContain('Confirm the current workspace');
+            expect(confirmation.message()).toContain('root:' + id);
+            await confirmation.accept();
+        });
         await send(llm, 'inspect repository');
         await expect(lastAssistant(llm)).toContainText('Inspected.');
         let [result] = await toolResults();

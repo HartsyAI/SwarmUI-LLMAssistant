@@ -15,7 +15,7 @@ test('a project chat with sessions cannot silently change its workspace', async 
         expect(created.success, JSON.stringify(created)).toBe(true);
         const parent = created.thread;
         const started = await api(llm, 'LLMAssistantExecuteTool', { toolId: 'session_start', threadId: parent.id, expectedWorkspace: first,
-            expectedScope: parent.scopeToken, arguments: { title: 'Dependent session', prompt: 'work in the original folder', model: 'mock-model' } });
+            expectedScope: parent.scopeToken, arguments: { isolation: 'shared', title: 'Dependent session', prompt: 'work in the original folder', model: 'mock-model' } });
         expect(started.success && started.result.success, JSON.stringify(started)).toBe(true);
         const childId = started.result.id;
         await expect.poll(async () => (await api(llm, 'LLMAssistantGetThread', { threadId: childId })).thread?.sessionStatus).toBe('done');

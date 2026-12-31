@@ -76,6 +76,10 @@ public class LLMModelInfo
     public long SizeBytes = -1;
     /// <summary>Max context length in tokens, or -1 if unknown.</summary>
     public int ContextLength = -1;
+    /// <summary>Measured capacity of a single resident local cache. A hint for automatic compaction, never the model's hard limit.</summary>
+    internal int ResidentKvTokens;
+    /// <summary>Whether this placement needed a retry during upload.</summary>
+    internal bool RetriedUpload;
     /// <summary>Reply allowance when the general default cannot fit this model's context.</summary>
     internal int DefaultReplyTokens = ExtendedLLMInput.DefaultMaxTokens;
     /// <summary>Model family (eg <c>"qwen2"</c>), or null if unknown.</summary>

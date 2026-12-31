@@ -1,7 +1,7 @@
 /**
  * The first-run guide: what is ready (a backend, a chat model, tools, embeddings), where to set up a backend when there is none, and the starter set to add in one click. It sits over an empty
  * chat and never blocks anything: the message box, the chat list and the settings stay usable, the assistant gallery and chats with messages hide it, sending a message or running a tool closes it, and it can be
- * skipped. The server keeps whether the user has seen it and says what to show; Settings > General can run it again. Built from Bootstrap's list-group, badge and alert.
+ * skipped. The server keeps whether the user has seen it and says what to show; Settings > Chat defaults can run it again. Built from Bootstrap's list-group, badge and alert.
  */
 class LLMAOnboarding {
 
@@ -62,6 +62,7 @@ class LLMAOnboarding {
     async show() {
         this.open = true;
         this.result = '';
+        this.box().replaceChildren();
         this.render();
         this.sync();
         await this.load(false);
@@ -128,18 +129,29 @@ class LLMAOnboarding {
         // Every button is replaced: the one with the keyboard gets it back. A button disabled for its own request may have lost it to the page already.
         let held = box.contains(document.activeElement) ? document.activeElement.id : (document.activeElement == document.body ? this.pressed : null);
         let scrolled = box.querySelector('.llma-onboarding-body')?.scrollTop || 0;
-        let html = `<div class="llma-onboarding-body"><h2 class="llma-onboarding-title" id="llma-onboarding-title">${translate('Getting started')}</h2>`
-            + `<p class="text-muted">${translate('You can skip this guide and reopen it later from Settings > Chat defaults.')}</p>`;
+        let checksOpen = box.querySelector('.llma-onboarding-checks')?.open;
+        let starterOpen = box.querySelector('.llma-onboarding-starter')?.open;
+        let title = report?.canChat ? 'Start your first chat' : report ? 'Connect a chat model' : 'Getting started';
+        let html = `<div class="llma-onboarding-body"><div class="llma-onboarding-content"><h2 class="llma-onboarding-title" id="llma-onboarding-title">${translate(title)}</h2>`;
         if (!report) {
             html += this.result
                 ? `${this.result}<button type="button" class="basic-button mb-3" id="llma-onboarding-recheck">${translate('Check again')}</button>`
                 : `<div class="small text-muted mb-3">${translate('Checking...')}</div>`;
         }
         else {
-            html += this.checksHtml(report) + this.starterHtml(report) + `<div id="llma-onboarding-result">${this.result}</div>`;
+            if (report.canChat) {
+                html += `<p>${translate('Type a message below or pick an example to edit before sending.')}</p>`
+                    + '<div class="llma-onboarding-examples">'
+                    + `<button type="button" class="basic-button" id="llma-example-prompt">${translate('Write an image prompt')}</button>`
+                    + `<button type="button" class="basic-button" id="llma-example-scene">${translate('Start a story')}</button></div>`;
+            }
+            html += this.checksHtml(report, checksOpen)
+                + `<details class="llma-onboarding-starter"${starterOpen ? ' open' : ''}>`
+                + `<summary id="llma-starter-summary">${translate('Optional starter set')}</summary>${this.starterHtml(report)}</details>`
+                + `<div id="llma-onboarding-result">${this.result}</div>`;
         }
-        html += '</div><div class="llma-onboarding-actions">'
-            + `<button type="button" class="basic-button" id="llma-onboarding-skip">${translate('Skip for now')}</button>`
+        html += '</div></div><div class="llma-onboarding-actions">'
+            + `<button type="button" class="basic-button llma-onboarding-skip" id="llma-onboarding-skip">${translate('Skip for now')}</button>`
             + (report?.canChat ? `<button type="button" class="basic-button btn-primary" id="llma-onboarding-done">${translate('Start chatting')}</button>` : '')
             + '</div>';
         box.innerHTML = html;
@@ -150,9 +162,27 @@ class LLMAOnboarding {
         this.wire('llma-onboarding-recheck', () => this.recheck());
         this.wire('llma-onboarding-install', () => this.install());
         this.wire('llma-onboarding-backends', () => llmaCoreBridge.openServerBackends());
+        this.wire('llma-example-prompt', () => this.startExample(translate('Write an image prompt for a city at sunrise. Include the colors, lighting and camera angle.')));
+        this.wire('llma-example-scene', () => this.startExample(translate('You are the keeper of an island lighthouse. I knock on the door at midnight. What happens next?')));
         if (held) {
             this.focusButton(held);
         }
+    }
+
+    /** Prepare an editable draft without sending a request to the model or replacing a draft already in progress. */
+    startExample(text) {
+        let input = document.getElementById('llma-input');
+        if (!input || input.disabled || input.readOnly) {
+            return;
+        }
+        if (input.value) {
+            llmaShowToast(translate('Clear your draft first to try an example.'), 'info');
+            input.focus();
+            return;
+        }
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        this.close('complete');
     }
 
     /** Gives a button the keyboard, or the way on when that button is gone or can no longer be pressed. */
@@ -177,8 +207,18 @@ class LLMAOnboarding {
     }
 
     /** The checklist, with the way to the backend settings when nothing can answer yet. */
-    checksHtml(report) {
-        let html = '<ul class="list-group mb-2">';
+    checksHtml(report, expanded) {
+        let html = '';
+        if (!report.canChat) {
+            let advice = report.setup.canAdd
+                ? translate('For local files, choose LLM: Local (HartsyInference GGUF). For a server, choose LLM: Remote (OpenAI-Compatible). Both appear with Show Advanced off.')
+                : translate('Ask an administrator to set up an LLM Assistant backend with a model.');
+            html += `<div class="alert alert-warning py-2" id="llma-onboarding-nobackend">${escapeHtml(advice)}`
+                + (report.setup.canView ? `<div class="mt-2"><button type="button" class="basic-button btn-primary" id="llma-onboarding-backends">${translate('Open Server > Backends')}</button></div>` : '')
+                + '</div>';
+        }
+        html += `<details class="llma-onboarding-checks"${expanded || !report.canChat ? ' open' : ''}>`
+            + `<summary id="llma-checks-summary">${translate('Setup details')}</summary><ul class="list-group mb-2">`;
         for (let check of report.checks) {
             html += `<li class="list-group-item bg-transparent" data-check="${escapeHtml(check.id)}" data-status="${escapeHtml(check.status)}">`
                 + `<span class="badge text-bg-${llmaReadiness.colors[check.status] || 'secondary'} me-2">${translate(llmaReadiness.words[check.status] || check.status)}</span>`
@@ -186,24 +226,14 @@ class LLMAOnboarding {
                 + (check.fix ? `<br><small class="text-muted">${escapeHtml(translate('To fix'))}: ${escapeHtml(check.fix)}</small>` : '')
                 + '</li>';
         }
-        html += '</ul>';
-        if (!report.canChat) {
-            let advice = report.setup.canAdd
-                ? translate('For local files, choose LLM: Local (HartsyInference GGUF). For a server, choose LLM: Remote (OpenAI-Compatible). Both appear with Show Advanced off.')
-                : translate('Ask an administrator to set up an LLM Assistant backend with a model.');
-            html += `<div class="alert alert-warning py-2" id="llma-onboarding-nobackend">${escapeHtml(advice)}`
-                + (report.setup.canView ? `<div class="mt-2"><button type="button" class="basic-button" id="llma-onboarding-backends">${translate('Open Server > Backends')}</button></div>` : '')
-                + '</div>';
-        }
-        return `${html}<button type="button" class="basic-button mb-3" id="llma-onboarding-recheck">${translate('Check again')}</button>`;
+        return `${html}</ul><button type="button" class="basic-button mb-3" id="llma-onboarding-recheck">${translate('Check again')}</button></details>`;
     }
 
     /** The starter set: what it holds, which of it is there, and the button that adds the rest. */
     starterHtml(report) {
         let starter = report.starter;
         let kinds = { assistant: 'Assistant', snippet: 'Prompt snippet', chat: 'Example chat' };
-        let html = `<h6>${translate('Starter set')}</h6>`
-            + `<p class="small text-muted mb-2">${translate('A few assistants, prompt snippets (slash commands) and example chats, added as your own items to edit or delete. Nothing you already have is changed.')}</p>`
+        let html = `<p class="small text-muted mb-2">${translate('Add example chats, assistants and prompt shortcuts. You can edit or delete them later. Your existing items stay as they are.')}</p>`
             + '<ul class="list-group mb-2">';
         for (let item of starter.items) {
             html += `<li class="list-group-item bg-transparent llma-onboarding-item" data-item="${escapeHtml(item.id)}" data-installed="${item.installed ? 'true' : 'false'}">`
@@ -221,13 +251,13 @@ class LLMAOnboarding {
     async close(action) {
         this.open = false;
         this.sync();
+        document.getElementById('llma-input')?.focus();
         try {
             await llmaRequest('LLMAssistantSetOnboarding', { action: action });
         }
         catch (err) {
             llmaShowToast(llmaShortError(err) || translate('That could not be saved.'), 'error');
         }
-        document.getElementById('llma-input')?.focus();
     }
 
     /** Checks again after the user changed something, and reloads the chat's model list to match. */

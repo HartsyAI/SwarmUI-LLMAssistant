@@ -285,6 +285,7 @@ test('a tool the server reports as failed is a failure the model can read', asyn
     await llm.reload();
     await llm.evaluate(() => (document.getElementById('maintab_llmassistant') as HTMLElement).click());
     await setScenarios([callScenario('break it', 'mcp__mock__fail', {}, 'It failed.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'break it');
     await expect(lastAssistant(llm)).toContainText('It failed.');
     expect(await toolMessageSeenByModel()).toContain('this tool always fails');
@@ -311,6 +312,7 @@ test('a server that dies is reported as failed, and Reconnect brings it back', a
     await llm.reload();
     await llm.evaluate(() => (document.getElementById('maintab_llmassistant') as HTMLElement).click());
     await setScenarios([callScenario('kill it', 'mcp__mock__crash', {}, 'It went down.'), callScenario('again', 'mcp__mock__echo', { text: 'x' }, 'Back up.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'kill it');
     await expect(lastAssistant(llm)).toContainText('It went down.');
     await expect.poll(async () => (await api(llm, 'LLMAssistantGetMcpServers')).servers[0].state, { timeout: 15_000 }).toBe('failed');

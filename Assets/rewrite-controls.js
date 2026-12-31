@@ -137,6 +137,7 @@ class LLMARewriteControls {
         button.classList.toggle('off', own === false);
         let status = this.policy ? this.describe(this.policy) : translate('Could not read the setting.');
         // title is reassigned every time this runs, so translate() directly, never class="translate".
+        button.setAttribute('aria-label', translate('Enhance') + ' ' + document.getElementById('llma-enhance-label').textContent);
         button.title = `${translate('Auto-enhance prompt')}. ${status}`;
         document.getElementById(`llma-enhance-chat-${this.toSwitch(own)}`).checked = true;
         if (this.policy) {

@@ -18,6 +18,11 @@ async function checkDraft(llm: import('@playwright/test').Page) {
     await llm.locator('#llma-instructions-btn').click();
     await expect(llm.locator('#llma-inspect-view')).toHaveValue('last');
     await expect.poll(() => llm.locator('#llma-inspect-text').textContent()).toBe(sent.messages[0].content);
+    let context = llm.locator('details').filter({ hasText: 'Estimated context including reply' });
+    await context.locator('summary').click();
+    await expect(context).toContainText('Tool definitions');
+    await expect(context).toContainText('user · 12 characters');
+    await expect(context).toContainText('16,000');
     await llm.locator('#llma-inspect-view').selectOption('next');
     await expect(llm.locator('#llma-inspect-source')).toContainText('Swarmie');
     expect(await llm.locator('#llma-inspect-text').textContent()).toBe(sent.messages[0].content);
@@ -114,6 +119,24 @@ test('matching inherited overrides are explained and a save preserves video inst
     }
 });
 
+for (let kind of ['image', 'document']) {
+    test(`next preview flags a pending ${kind} and leaves it in the composer`, async ({ llm }) => {
+        let before = await mockRequests();
+        let file = kind == 'image'
+            ? { name: 'draft.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64') }
+            : { name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('pending document') };
+        await llm.locator('#llma-attach-file').setInputFiles(file);
+        let pending = llm.locator(kind == 'image' ? '#llma-attachment-preview img' : '#llma-document-chips .llma-doc-chip');
+        await expect(pending).toBeVisible();
+        await expect(llm.locator('.llma-doc-chip-reading')).toHaveCount(0);
+        await llm.locator('#llma-instructions-btn').click();
+        await expect(llm.locator('#llma-inspect-source')).toContainText('exclude pending attachments');
+        await llm.keyboard.press('Escape');
+        await expect(pending).toBeVisible();
+        expect(await mockRequests()).toEqual(before);
+    });
+}
+
 test('compare keeps each prepared prompt with its own model', async ({ llm }, testInfo) => {
     await llm.locator('#llma-compare-toggle').click();
     await llm.locator('#llma-model-select-b').selectOption('mock-model-b');
@@ -121,7 +144,13 @@ test('compare keeps each prepared prompt with its own model', async ({ llm }, te
     await expect(llm.locator('.llma-compare-col')).toHaveCount(2);
     await expect(llm.locator('#llma-send-btn')).toBeVisible();
     await llm.locator('#llma-instructions-btn').click();
-    await llm.locator('#llma-inspect-view').selectOption('lastSecond');
+    for (let lane of ['last', 'lastSecond']) {
+        await llm.locator('#llma-inspect-view').selectOption(lane);
+        let history = llm.locator('#llma-inspect-sections details').filter({ hasText: 'Prepared messages' });
+        await history.locator('summary').click();
+        await expect(history).toContainText('user · 20 characters');
+        await expect(history).toContainText('No token estimate');
+    }
     await expect(llm.locator('#llma-inspect-source')).toContainText('mock-model-b');
     let sent = (await mockRequests()).find(r => r.model == 'mock-model-b');
     expect(await llm.locator('#llma-inspect-text').textContent()).toBe(sent.messages[0].content);

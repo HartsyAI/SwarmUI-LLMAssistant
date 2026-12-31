@@ -63,15 +63,15 @@ test('a delayed draft creation cannot replace the assistant chooser', async ({ l
     let seen = false;
     await llm.route('**/API/LLMAssistantCreateThread', async route => { seen = true; await gate; await route.continue(); });
     try {
-        await send(llm, 'a draft to keep');
+        // A send locks navigation. A draft opened by the tool picker can still be left.
+        let creating = llm.evaluate(() => (0, eval)('llmaCreateThread(LLMAState.activeAssistantId)'));
         await expect.poll(() => seen).toBe(true);
         let switchAssistant = llm.locator('#llma-panel-inner [data-action="switch"]');
         if (!await switchAssistant.isVisible()) await llm.locator('#llma-asst-toggle').click();
         await switchAssistant.click();
         await expect(llm.locator('#llma-welcome')).toBeVisible();
-        let response = llm.waitForResponse('**/API/LLMAssistantCreateThread');
         release();
-        await (await response).finished();
+        expect(await creating).toBeNull();
         await llm.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
         await expect(llm.locator('#llma-welcome')).toBeVisible();
     } finally { release(); await llm.unroute('**/API/LLMAssistantCreateThread'); }

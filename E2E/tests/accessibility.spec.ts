@@ -300,6 +300,7 @@ for (let theme of ['modern_dark', 'modern_light']) {
             });
             await openGuide(llm);
             await expect(llm.locator('#llma-onboarding-nobackend')).toBeVisible();
+            await llm.locator('#llma-starter-summary').click();
             await audit(llm, 'first-run guide without a backend');
             let answer: object = { error: 'The starter set could not be added.' };
             await fakeInstall(llm, () => answer);
@@ -313,6 +314,8 @@ for (let theme of ['modern_dark', 'modern_light']) {
             await llm.unroute('**/API/LLMAssistantGetOnboarding');
             answer = { success: true, added: [{ id: 'x' }], skipped: [], starter: { ...starter, missing: 0 } };
             await openGuide(llm);
+            await audit(llm, 'first-run guide: ready for a first message');
+            await llm.locator('#llma-starter-summary').click();
             await llm.locator('#llma-onboarding-install').click();
             await expect(llm.locator('#llma-onboarding-result .alert-success')).toBeVisible();
             await llm.mouse.move(0, 0);
@@ -542,6 +545,7 @@ test('settings use vertical keyboard navigation, preserve the draft and return f
 
 test('the first-run guide keeps keyboard focus when it redraws, and says what happened', async ({ llm }) => {
     await openGuide(llm);
+    await llm.locator('#llma-checks-summary').press('Enter');
     let recheck = llm.locator('#llma-onboarding-recheck');
     await recheck.focus();
     await llm.keyboard.press('Enter');
@@ -550,6 +554,7 @@ test('the first-run guide keeps keyboard focus when it redraws, and says what ha
     let starter = (await api(llm, 'LLMAssistantGetOnboarding')).starter;
     let answer: object = { error: 'No room for it.' };
     await fakeInstall(llm, () => answer);
+    await llm.locator('#llma-starter-summary').press('Enter');
     let install = llm.locator('#llma-onboarding-install');
     await install.focus();
     await llm.keyboard.press('Enter');
@@ -698,7 +703,9 @@ test.describe('on a phone', () => {
 
     test('the first-run guide has controls at least 44 pixels each way', async ({ llm }) => {
         await openGuide(llm);
-        let sizes = await llm.locator('#llma-onboarding button').evaluateAll(buttons => buttons.map(b => ({ id: b.id, box: b.getBoundingClientRect() }))
+        await llm.locator('#llma-checks-summary').click();
+        await llm.locator('#llma-starter-summary').click();
+        let sizes = await llm.locator('#llma-onboarding button, #llma-onboarding summary').evaluateAll(buttons => buttons.map(b => ({ id: b.id, box: b.getBoundingClientRect() }))
             .map(({ id, box }) => ({ id, width: Math.round(box.width), height: Math.round(box.height) })));
         expect(sizes.length).toBeGreaterThanOrEqual(3);
         expect(sizes.filter(s => s.width < 44 || s.height < 44)).toEqual([]);

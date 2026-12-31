@@ -46,12 +46,15 @@ function llmaPickerItems() {
 // Called when the commands and skills were (re)loaded, so an open picker shows them.
 function llmaPickerOnListChanged() {
     const input = document.getElementById('llma-input');
-    if (LLMAToolPicker.open && input && LLMAToolPicker.tokenStart >= 0) {
+    if (LLMAToolPicker.open && LLMAToolPicker.tokenStart == -1) {
+        llmaFilterToolMenu();
+    }
+    else if (LLMAToolPicker.open && input) {
         llmaPickerOnInput(input);
     }
 }
 
-// -- Per-chat "Tools" master toggle (composer button, next to the "/" picker) --------------------
+// -- Per-chat "Tools" master toggle (beside the access summary) --------------------
 
 // Effective state for the ACTIVE thread: an explicit per-thread override wins; otherwise falls back
 // to the active assistant's resolved master switch (missing/undefined = on, matching the server default).
@@ -62,20 +65,70 @@ function llmaEffectiveToolsEnabled() {
     return asst?.toolsEnabled !== false;
 }
 
+/** Describe each first hop independently. A loopback API can forward a request elsewhere. */
+function llmaModelRoutes() {
+    let ids = [LLMAState.currentModel];
+    if (LLMAState.compareMode && LLMAState.compareModelB) {
+        ids.push(LLMAState.compareModelB);
+    }
+    return ids.filter(Boolean).map(id => {
+        let routes = new Set((LLMAState.availableModels || []).filter(m => m.id == id).map(m =>
+            m.provider == 'hartsy-local' ? 'local'
+                : ['loopback', 'network'].includes(m.metadata?.endpoint) ? m.metadata.endpoint : null));
+        let route = routes.size == 1 ? [...routes][0] : null;
+        let label = route == 'local' ? translate('Local model') : route == 'loopback' ? translate('Local API')
+            : route == 'network' ? translate('Network API') : translate('Route unknown');
+        return { id, route, label };
+    });
+}
+
+/** Keep the current route visible next to the tool status. */
+function llmaUpdateModelDestination() {
+    let label = document.getElementById('llma-model-destination');
+    if (!label) {
+        return;
+    }
+    label.textContent = [...new Set(llmaModelRoutes().map(model => model.label))].join(' + ');
+    label.title = translate('Where SwarmUI sends chat requests. An API can forward requests elsewhere. Tool access is separate.');
+}
+
 /** Describe configured tools only. A model provider or other integration can independently be remote. */
 function llmaToolAccess(assistant, enabled, code = false) {
     let ids = assistant?._effectiveToolIds || assistant?.enabledToolIds || [];
-    let tools = (LLMAState.tools || []).filter(t => ids.includes(t.id) && t.enabled !== false);
+    let codeTools = code ? llmaEnabledCodeTools() : [];
+    let tools = (LLMAState.tools || []).filter(t => t.enabled !== false && ((enabled && ids.includes(t.id)) || codeTools.includes(t)));
     let names = tools.filter(t => t.externalAccess).map(t => t.name || t.id);
-    if (code) {
-        names.push(translate('Code tools'));
-    }
     let unknown = !assistant || LLMAState.loadErrors?.tools || tools.some(t => t.externalAccess == null);
-    let label = !enabled ? translate('Tools off') : names.length ? translate('External tools')
+    let label = !enabled && !code ? translate('Tools off') : names.length ? translate('External tools')
         : unknown ? translate('Tool access unknown') : translate('No external tools listed');
     let note = translate('This describes tools only. The selected model provider and other integrations may still send data elsewhere.');
-    let detail = enabled && names.length ? translate('These tools may send data outside SwarmUI') + ' — ' + names.join(', ') + '. ' : '';
-    return { label, title: detail + note, external: enabled && names.length > 0 };
+    if (code && !unknown) {
+        note = (codeTools.length ? translate('Code tools available in this chat') + ' · ' + codeTools.length + '. '
+            : translate('Code tools are disabled in Settings > Tools.') + ' ') + note;
+    }
+    let detail = names.length ? translate('These tools may send data outside SwarmUI') + ' — ' + names.join(', ') + '. ' : '';
+    return { label, title: detail + note, external: names.length > 0, names, unknown };
+}
+
+/** Mirror CodeModeService.BringsCodeTools separately from the assistant's own tool list. */
+function llmaChatBringsCodeTools() {
+    return typeof llmaCodeMode != 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode && LLMAState.activeThreadToolsEnabled !== false;
+}
+
+/** Code mode adds built-in Code handlers, never a custom alias for one. */
+function llmaEnabledCodeTools() {
+    return (LLMAState.tools || []).filter(t => t.enabled !== false && t.id == t.handlerId && t.id?.startsWith('code_'));
+}
+
+/** Automatic Code tools do not have to appear in the assistant's manual picker. */
+function llmaEmptyPickerMessage() {
+    if (llmaChatBringsCodeTools()) {
+        return llmaEnabledCodeTools().length
+            ? translate('Code mode offers tools automatically. Open Instructions to see what the model can use.')
+            : translate('Code tools are disabled in Settings > Tools.');
+    }
+    return llmaEffectiveToolsEnabled() ? translate('No tools are enabled for this assistant.')
+        : translate('Tool calling is off for this chat. Use the tools toggle to turn it back on.');
 }
 
 /** Keep the tool access notice in sync with the selected chat, including per-chat overrides. */
@@ -85,12 +138,60 @@ function llmaUpdateToolAccess() {
         return;
     }
     let assistant = (LLMAState.assistants || []).find(a => a.id == llmaChatAssistantId());
-    let code = typeof llmaCodeMode != 'undefined' && llmaCodeMode.isCode && LLMAState.activeThreadToolsEnabled !== false;
-    let access = llmaToolAccess(assistant, code || llmaEffectiveToolsEnabled(), code);
+    let access = llmaToolAccess(assistant, llmaEffectiveToolsEnabled(), llmaChatBringsCodeTools());
     button.textContent = (access.external ? '↗ ' : '') + access.label;
     button.classList.toggle('llma-external-tools', access.external);
     button.title = access.title;
-    button.onclick = () => llmaShowToast(access.title, 'info');
+    button.closest('.llma-access-info').onclick = () => llmaShowAccessInfo(access);
+}
+
+/** Readable on touch and keyboard too. Opening the panel never contacts a provider or changes permissions. */
+function llmaShowAccessInfo(access) {
+    let dialog = document.createElement('dialog');
+    dialog.className = 'llma-access-dialog';
+    dialog.setAttribute('aria-labelledby', 'llma-access-title');
+    let add = (tag, text) => {
+        let el = document.createElement(tag);
+        el.textContent = text;
+        dialog.append(el);
+        return el;
+    };
+    add('h3', translate('Where your message goes')).id = 'llma-access-title';
+    let models = llmaModelRoutes();
+    if (!models.length) {
+        add('p', translate('Choose a model to see where requests go.'));
+    }
+    for (let model of models) {
+        add('h4', model.label + ' · ' + model.id);
+        add('p', model.route == 'local' ? translate('The model runs on the SwarmUI server, which may be a different computer from this browser.')
+            : model.route == 'loopback' ? translate('SwarmUI sends the request to an API on its own server. That API may forward the request elsewhere.')
+            : model.route == 'network' ? translate('SwarmUI sends the request to a network API. Check the configured provider before sharing private information.')
+            : translate('The model route could not be confirmed. Check the backend before sending private information.'));
+    }
+    add('p', translate('Requests can include instructions, previous messages, attachments and tool results. Ask controls tool actions, not the model request.'));
+    add('h4', access.label);
+    if (access.external) {
+        add('p', translate('These tools can send data outside SwarmUI when used.'));
+        let list = add('ul', '');
+        for (let name of access.names) {
+            let item = document.createElement('li');
+            item.textContent = name;
+            list.append(item);
+        }
+    }
+    if (!access.external) {
+        add('p', access.title);
+    }
+    else if (access.unknown) {
+        add('p', translate('Some tools could not be checked. This list may be incomplete.'));
+    }
+    let close = add('button', translate('Close'));
+    close.className = 'basic-button';
+    close.type = 'button';
+    close.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
 }
 
 // Reflects the current effective state onto the composer button (icon slash + title + aria-pressed).
@@ -98,7 +199,7 @@ function llmaUpdateToolsToggleBtn() {
     llmaUpdateToolAccess();
     const btn = document.getElementById('llma-tools-toggle-btn');
     if (!btn) return;
-    const enabled = llmaEffectiveToolsEnabled();
+    const enabled = llmaEffectiveToolsEnabled() || llmaChatBringsCodeTools();
     btn.classList.toggle('off', !enabled);
     btn.setAttribute('aria-pressed', String(enabled));
     // title is reassigned every time this runs — translate() directly, never class="translate".
@@ -111,7 +212,11 @@ function llmaUpdateToolsToggleBtn() {
 // no id yet — in that case just flip the assistant-inherited default locally; llmaCreateThread will
 // carry it over as the thread's initial override once the first message actually creates the thread.
 async function llmaToggleThreadTools() {
-    const next = !llmaEffectiveToolsEnabled();
+    if (LLMAState.sendPreparing || llmaCodeMode.creatingThread || LLMAState.savingToolsForThread) {
+        llmaShowToast(translate('Wait for the current change to finish.'), 'info');
+        return;
+    }
+    const next = !(llmaEffectiveToolsEnabled() || llmaChatBringsCodeTools());
     if (!LLMAState.activeThreadId) {
         LLMAState.activeThreadToolsEnabled = next;
         llmaUpdateToolsToggleBtn();
@@ -119,9 +224,14 @@ async function llmaToggleThreadTools() {
         llmaPickerClose();
         return;
     }
+    let threadId = LLMAState.activeThreadId;
+    LLMAState.savingToolsForThread = threadId;
     try {
-        const result = await llmaRequest('LLMAssistantSetThreadToolsEnabled', { threadId: LLMAState.activeThreadId, enabled: next });
-        if (!result?.success) {
+        const result = await llmaRequest('LLMAssistantSetThreadToolsEnabled', { threadId, enabled: next });
+        if (threadId != LLMAState.activeThreadId) {
+            return;
+        }
+        if (!result?.success || result.threadId != threadId || result.toolsEnabled !== next) {
             llmaShowToast(result?.error || 'Failed to update the tools setting.', 'error');
             return;
         }
@@ -132,6 +242,9 @@ async function llmaToggleThreadTools() {
         llmaShowToast(next ? 'Tool calling enabled for this chat.' : 'Tool calling disabled for this chat — no tool prompt will be sent.', 'info');
     } catch (e) {
         llmaShowToast(llmaShortError(e) || 'Failed to update the tools setting.', 'error');
+    }
+    finally {
+        LLMAState.savingToolsForThread = null;
     }
 }
 
@@ -162,22 +275,61 @@ function llmaPickerEnsureEl() {
     if (LLMAToolPicker.el && LLMAToolPicker.el.isConnected) return LLMAToolPicker.el;
     const wrap = document.querySelector('.llma-input-wrap');
     if (!wrap) return null;
+    let panel = document.createElement('div');
+    panel.className = 'llma-tool-popup';
+    let search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'form-control llma-tool-search';
+    search.placeholder = translate('Find tools, commands or skills');
+    search.setAttribute('aria-label', search.placeholder);
+    search.setAttribute('role', 'combobox');
+    search.setAttribute('aria-expanded', 'true');
+    search.setAttribute('aria-controls', 'llma-tool-popup');
+    search.autocomplete = 'off';
+    search.addEventListener('input', llmaFilterToolMenu);
+    search.addEventListener('keydown', event => {
+        if (event.isComposing) {
+            return;
+        }
+        if (event.key == 'Enter') {
+            event.preventDefault();
+            llmaPickerSelect(LLMAToolPicker.items[LLMAToolPicker.active]);
+        }
+        else if (event.key == 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            llmaPickerClose();
+            document.getElementById('llma-tools-btn').focus();
+        }
+        else if (event.key == 'Tab') {
+            llmaPickerClose();
+        }
+        else {
+            llmaPickerOnKeydown(event);
+        }
+    });
     const el = document.createElement('div');
-    el.className = 'llma-tool-popup';
+    el.className = 'llma-tool-results';
     el.id = 'llma-tool-popup';
     el.style.display = 'none';
     el.setAttribute('role', 'listbox');
     // A list that scrolls must be reachable by keyboard; the composer keeps focus and moves the selection.
     el.tabIndex = 0;
     el.setAttribute('aria-label', translate('Tools'));
-    wrap.appendChild(el);
+    panel.append(search, el);
+    wrap.appendChild(panel);
+    LLMAToolPicker.search = search;
     LLMAToolPicker.el = el;
     return el;
 }
 
 function llmaPickerClose() {
     LLMAToolPicker.open = false;
-    if (LLMAToolPicker.el) LLMAToolPicker.el.style.display = 'none';
+    if (LLMAToolPicker.el) {
+        LLMAToolPicker.el.style.display = 'none';
+        LLMAToolPicker.el.parentElement.hidden = true;
+    }
+    document.getElementById('llma-tools-btn')?.setAttribute('aria-expanded', 'false');
     document.getElementById('llma-tools-btn')?.classList.remove('active');
     if (LLMAToolPicker._awayHandler) {
         document.removeEventListener('mousedown', LLMAToolPicker._awayHandler, true);
@@ -196,9 +348,7 @@ function llmaPickerOpenAll() {
     const items = llmaPickerItems();
     if (items.length === 0) {
         if (typeof llmaShowToast === 'function') {
-            llmaShowToast(llmaEffectiveToolsEnabled()
-                ? 'No tools are enabled for this assistant.'
-                : 'Tool calling is off for this chat — click the tools toggle to turn it back on.', 'info');
+            llmaShowToast(llmaEmptyPickerMessage(), 'info');
         }
         input?.focus();
         return;
@@ -207,21 +357,37 @@ function llmaPickerOpenAll() {
     LLMAToolPicker.tokenStart = -1;
     LLMAToolPicker.active = 0;
     LLMAToolPicker.open = true;
+    llmaPickerEnsureEl();
+    LLMAToolPicker.search.value = '';
     llmaPickerRender();
     document.getElementById('llma-tools-btn')?.classList.add('active');
-    input?.focus();
+    document.getElementById('llma-tools-btn')?.setAttribute('aria-expanded', 'true');
+    LLMAToolPicker.search.focus();
     // One-shot outside-click closer (capture phase so it runs before the popup item's mousedown,
     // which lives inside the popup and is therefore exempt). Deferred so this opening click doesn't trip it.
     setTimeout(() => {
         const onAway = (e) => {
             const pop = LLMAToolPicker.el;
             const btn = document.getElementById('llma-tools-btn');
-            if (pop?.contains(e.target) || btn?.contains(e.target)) return;
+            if (pop?.parentElement.contains(e.target) || btn?.contains(e.target)) return;
             llmaPickerClose();
         };
         document.addEventListener('mousedown', onAway, true);
         LLMAToolPicker._awayHandler = onAway;
     }, 0);
+}
+
+/** Filter the button menu without modifying the draft or sending search text to a model. */
+function llmaFilterToolMenu() {
+    let words = LLMAToolPicker.search.value.trim().toLowerCase().split(/\s+/);
+    LLMAToolPicker.items = llmaPickerItems().filter(item => {
+        let aliases = item.kind == 'tool' && item.id == 'file_list' ? translate('browse folder directory') : '';
+        let text = ('/' + item.id + ' ' + (item.name || '') + ' ' + aliases).toLowerCase();
+        return words.every(word => text.includes(word));
+    });
+    LLMAToolPicker.emptyMessage = translate('No matching tools, commands or skills. Try another name.');
+    LLMAToolPicker.active = 0;
+    llmaPickerRender();
 }
 
 // Recompute on each input change.
@@ -262,7 +428,7 @@ function llmaPickerOnInput(input) {
     // The "No tools match" case appends the user's own typed search text, which is never translated.
     LLMAToolPicker.emptyMessage = items.length === 0
         ? (all.length === 0
-            ? (llmaEffectiveToolsEnabled() ? translate('No tools are enabled for this assistant.') : translate('Tool calling is off for this chat.'))
+            ? llmaEmptyPickerMessage()
             : `${translate('No tools match')} "/${tok.query}".`)
         : null;
     if (tok.reference && !items.length) {
@@ -278,6 +444,11 @@ function llmaPickerOnInput(input) {
 function llmaPickerRender() {
     const el = llmaPickerEnsureEl();
     if (!el) return;
+    let menu = LLMAToolPicker.tokenStart == -1;
+    el.parentElement.hidden = false;
+    LLMAToolPicker.search.hidden = !menu;
+    const input = menu ? LLMAToolPicker.search : document.getElementById('llma-input');
+    input?.removeAttribute('aria-activedescendant');
     if (LLMAToolPicker.items.length === 0) {
         el.innerHTML = `<div class="llma-tool-popup-empty">${llmaEscapeHtml(LLMAToolPicker.emptyMessage || translate('No tools available.'))}</div>`;
         el.style.display = '';
@@ -287,13 +458,18 @@ function llmaPickerRender() {
         LLMAToolPicker.items.map((t, i) => `
             <div class="llma-tool-popup-item${i === LLMAToolPicker.active ? ' active' : ''}" id="llma-tool-opt-${i}" data-idx="${i}" role="option" aria-selected="${i === LLMAToolPicker.active}">
                 <div class="llma-tool-popup-name">${['file', 'agent'].includes(t.kind) ? '@' : '/'}${llmaEscapeHtml(t.id)}${t.kind == 'tool' ? '' : ` <span class="badge text-bg-secondary">${translate({ file: 'File', agent: 'Agent', skill: 'Skill', command: 'Command' }[t.kind])}</span>`}</div>
-                <div class="llma-tool-popup-desc">${llmaEscapeHtml(t.description || t.name || '')}</div>
+                <div class="llma-tool-popup-desc">${llmaEscapeHtml(t.kind == 'tool' && t.id == 'file_list' ? translate('Browse your assistant folder. Leave the path empty for the top level.') : t.description || t.name || '')}</div>
             </div>`).join('') +
-        `<div class="llma-tool-popup-foot">${['file', 'agent'].includes(LLMAToolPicker.items[0]?.kind)
-            ? translate('Enter or click to insert a reference. No file contents are attached.')
-            : translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command')}</div>`;
+        `<div class="llma-tool-popup-foot">${menu ? translate('↑↓ to browse · Enter to select · Esc to close') : ['file', 'agent'].includes(LLMAToolPicker.items[0]?.kind) ? translate('Enter or click to insert a reference. No file contents are attached.') : translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command')}</div>`;
     el.style.display = '';
-    const input = document.getElementById('llma-input');
+    for (let node of el.querySelectorAll('.llma-tool-popup-name')) {
+        let item = LLMAToolPicker.items[Number(node.parentElement.dataset.idx)];
+        if (item.kind == 'tool' && item.name && item.name != item.id) {
+            let title = document.createElement('strong');
+            title.textContent = item.name;
+            node.prepend(title);
+        }
+    }
     if (input) {
         input.setAttribute('aria-controls', 'llma-tool-popup');
         input.setAttribute('aria-activedescendant', `llma-tool-opt-${LLMAToolPicker.active}`);

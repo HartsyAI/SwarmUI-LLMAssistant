@@ -54,6 +54,11 @@ test('coding workflow connects a folder, recovers from mismatches, tests two fil
             {name:'code_git',arguments:{action:'status'}},
             {name:'code_todo',arguments:{todos:[{content:'Verify limit',status:'completed'}]}}
         ],'Verified.')]);
+        llm.once('dialog', async confirmation => {
+            expect(confirmation.message()).toContain('Confirm the current workspace');
+            expect(confirmation.message()).toContain('root:' + id);
+            await confirmation.accept();
+        });
         await send(llm, 'locate limit');
         await expect(lastAssistant(llm)).toContainText('Located.');
         let discovery = await toolResults();

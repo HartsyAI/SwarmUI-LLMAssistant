@@ -23,6 +23,7 @@ public static class ContextEndpoints
         ("keepRecentMessages", "Keep Recent Messages", "How many of the newest messages a summary leaves as they are, 1 to 64."),
         ("summaryMaxTokens", "Summary Max Tokens", "The most tokens a summary may take, 200 to 8000."),
         ("reserveOutputTokens", "Reply Reserve", "Tokens kept back for the reply, 0 to 131072."),
+        ("smartTools", "Smart Tool Selection", "Save context in Chat by offering fewer built-in tools for recognized English requests. Check Instructions to see omissions. Code mode and explicit tool choices keep all enabled tools."),
         ("toolReplayChars", "Tool Result Replay", "Characters of a tool result a later request replays, 200 to 100000."),
         ("memoryBudgetChars", "Memory Budget", "Characters of memory notes a turn's prompt may carry, 500 to 100000."),
     ];
@@ -417,7 +418,7 @@ public static class ContextEndpoints
         {
             return false;
         }
-        if (key == "autoCompact")
+        if (key is "autoCompact" or "smartTools")
         {
             return entry[key] is JValue { Type: JTokenType.Boolean };
         }
@@ -433,6 +434,7 @@ public static class ContextEndpoints
     private static JToken ProfileValue(ModelContextProfile profile, string key) => key switch
     {
         "autoCompact" => profile.AutoCompact,
+        "smartTools" => profile.SmartTools,
         "contextWindow" => profile.ContextWindow,
         "compactThreshold" => profile.CompactThreshold,
         "keepRecentMessages" => profile.KeepRecentMessages,
