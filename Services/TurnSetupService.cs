@@ -67,7 +67,8 @@ public static class TurnSetupService
         preview?.Record("Assistant instructions", systemPrompt);
         // Attach the tools enabled for this assistant, unless tool calling is switched off for this thread or assistant (see EffectiveToolsEnabled).
         // A child of a failed reply with a saved result (including regeneration of that child) is text only.
-        bool finishReply = MessageActions.CanFinishReply(MessageActions.Find(thread, thread.Value<string>("activeLeafId")));
+        JObject leaf = MessageActions.Find(thread, thread.Value<string>("activeLeafId"));
+        bool finishReply = MessageActions.CanFinishReply(leaf);
         bool toolsOn = !finishReply && ChatEndpoints.EffectiveToolsEnabled(thread, assistantId, settings, session.User);
         List<JObject> enabledTools = toolsOn
             ? ToolRegistryService.GetEnabledTools(assistantId, settings, session.User)
@@ -249,9 +250,9 @@ public static class TurnSetupService
         if (fitWindow < window) budget["residentKvTarget"] = fitWindow;
         if (omittedMedia > 0) budget["omittedMedia"] = omittedMedia;
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
-        if (finishReply && (history.Count < 2 || history[^2].ToolCalls is not { Count: > 0 }))
+        if (finishReply && (history.Count < 2 || history[^2].ToolCalls is not { Count: > 0 } || !MessageActions.HasCompleteResults(leaf, input)))
         {
-            throw new InvalidOperationException("The saved tool result does not fit in this request. Increase the chat context or message limit.");
+            throw new InvalidOperationException("The saved tool result does not fit in this request. Increase the tool replay limit, chat context or message limit.");
         }
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);

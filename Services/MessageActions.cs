@@ -15,6 +15,25 @@ public static class MessageActions
         && message["toolCalls"] is JArray calls && calls.OfType<JObject>().Any(c => c.Value<string>("name") != ToolDiscovery.Id
             && c["result"] is JObject result && result["success"]?.Type == JTokenType.Boolean && result.Value<bool>("success"));
 
+    /// <summary>Check actual recovery payloads. Earlier calls in the conversation may reuse the same call id.</summary>
+    internal static bool HasCompleteResults(JObject original, ExtendedLLMInput input)
+    {
+        if (original?["toolCalls"] is not JArray { Count: > 0 } calls)
+        {
+            return false;
+        }
+        foreach (JObject call in calls.OfType<JObject>())
+        {
+            string id = call.Value<string>("id");
+            LLMMessage replay = input.Messages.LastOrDefault(m => m.Role == LLMRoles.Tool && m.ToolCallId == id);
+            if (string.IsNullOrEmpty(id) || replay is null || replay.Content != ExtendedLLMInput.SavedResultText(call))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>Finds the message a new reply hangs under when <paramref name="messageId"/> is regenerated. For a reply that is the message before it, so the new reply is a sibling of the old one.
     /// For a user message it is that message itself: a retry of a turn that got no reply (a failed or stopped request saves none), or one more answer to it.
     /// Returns false with <paramref name="error"/> set when the message is not in the chat, or is a reply with nothing before it.</summary>
