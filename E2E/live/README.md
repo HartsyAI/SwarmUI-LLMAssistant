@@ -43,11 +43,13 @@ For a browser check, start a fresh chat, request a short Python function and ins
 | File | Scenario |
 |---|---|
 | `10-reply` | A plain reply streams, ends, reports usage and is saved with the model's name |
-| `15-continuity` | A two-turn harbor roleplay keeps the ship name in the visible and saved reply, with tools disabled |
+| `15-continuity` | Four roleplay turns verify that the current ship name replaces the old name in visible and saved replies, with tools disabled |
+| `25-tool-discovery` | Search for local help, use the returned documentation tool, and complete the reply in a new round. Requires Smart Tool Selection. |
 | `20-tool-call` | A tool call (`swarm_docs`, forced for the first round) with arguments that parse, a result, and an answer after it |
 | `30-approval` | Ask mode: a denied `create_image_preset` call saves nothing; an allowed one saves the preset |
 | `40-stop` | Stop mid-stream: the turn ends, the partial reply is saved, the next request is answered |
 | `50-dry-run` | A headless dry run's token estimate against the real turn's count, with tools off and on (within a factor of 2) |
+| `65-endurance` | Set `LLMA_LIVE_ENDURANCE=1` and allow at least 24 requests and 132,000 tokens for this scenario alone. Checks a delivery ticket over twenty turns and two explicit summaries on a disposable chat. |
 | `60-compaction` | Checks that a long chat is shortened, then reports which details survived in the summary and which the model recalled in its reply |
 | `70-rewrite` | A prompt rewrite with no model named (what automatic rewriting does) and with the chat model named |
 | `80-knowledge` | Knowledge search matches by meaning (only with an embedding model) |

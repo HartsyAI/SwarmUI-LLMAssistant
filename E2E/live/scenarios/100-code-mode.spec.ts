@@ -73,6 +73,7 @@ test('100. a read-then-edit task lands in the workspace and the change journal',
             `Create a file named ${file} in the workspace containing exactly this JavaScript and nothing else:\n\nfunction greet(name) { return 'Hello, ' + name; }\n`,
             { maxTokens: 1024, requests: MAX_ROUNDS, approve: codeApprovals([file]), estimate: MAX_ROUNDS * (PROMPT_ALLOWANCE.tools + 1024), timeoutMs: config.turnTimeoutMs * 2 });
         live.expectFinished(made);
+        expect(made.approvals.some(a => a.name === 'code_write' && a.arguments.path === file && a.decision === 'allow')).toBe(true);
         expect(callNames(made), 'it wrote the fixture').toContain('code_write');
         let written = await live.client.ok('LLMAssistantReadWorkspaceFile', { threadId, path: file });
         expect(String(written.content ?? ''), 'the fixture holds the function').toContain('Hello, ');
