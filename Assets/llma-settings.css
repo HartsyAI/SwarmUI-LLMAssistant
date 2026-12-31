@@ -27,14 +27,124 @@
     overflow: hidden;
     animation: llma-modal-in 0.18s ease;
 }
-/* Settings holds 4 dense tabs (General/Assistants/Tools/Companion) — the shared modal size is too
-   cramped for it. Two classes on purpose: beats the single-class .llma-modal responsive override
-   in llma-common.css regardless of stylesheet order. */
-.llma-modal.llma-settings-modal {
-    width: min(1100px, 94%);
-    /* As tall as 600px where there is room, never taller than the window: the body scrolls and the footer stays in view. */
-    max-height: 92%;
-    min-height: min(600px, 92%);
+/* Settings live inside the Assistant tab. Hide its other panes without losing scroll position or a draft. */
+.llma-container.llma-managing > :is(.llma-sidebar, .llma-splitbar, .llma-main, .llma-asst-panel) { visibility: hidden; }
+.llma-settings-page {
+    position: absolute;
+    inset: 0;
+    background: var(--background);
+    color: var(--text);
+    z-index: 210;
+}
+.llma-settings-layout {
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(200px, 17rem) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "head head" "nav content" "nav footer";
+}
+.llma-settings-head {
+    grid-area: head;
+    display: grid;
+    grid-template-columns: minmax(200px, 17rem) 1fr;
+    align-items: center;
+    border-bottom: 1px solid var(--light-border);
+    padding: .65rem 0;
+}
+.llma-settings-head .basic-button { justify-self: start; margin-left: 1rem; }
+.llma-settings-page :is(.llma-settings-head, .llma-settings-footer) .basic-button,
+.llma-settings-page .llma-core-settings-link { padding: .35rem .8rem; }
+.llma-settings-footer .basic-button { margin-right: 1.75rem; }
+.llma-settings-head h3 {
+    font-size: 1.12rem;
+    font-weight: 600;
+    margin: 0;
+    padding: 0 clamp(1rem, 3vw, 3rem);
+}
+.llma-settings-head .llma-nav-toggle { display: none; }
+.llma-preferences-nav {
+    grid-area: nav;
+    overflow: auto;
+    padding: .8rem 1rem 1rem;
+    background: var(--background-soft);
+    border-right: 1px solid var(--light-border);
+    scrollbar-width: thin;
+}
+.llma-preferences-nav .llma-modal-tabs { display: block; padding: 0; }
+.llma-nav-heading {
+    color: var(--text-soft);
+    font-size: .74rem;
+    font-weight: 600;
+    margin: 1.05rem .6rem .25rem;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+}
+.llma-preferences-nav .nav-link {
+    width: 100%;
+    text-align: left;
+    font-size: .9rem;
+    padding: .4rem .65rem;
+    border-radius: .35rem;
+    border: 0;
+    color: var(--text);
+    white-space: normal;
+}
+.llma-preferences-nav .nav-link:hover { background: var(--background-gray); }
+.llma-preferences-nav .nav-link.active {
+    box-shadow: inset 3px 0 var(--emphasis);
+    background: color-mix(in srgb, var(--emphasis) 22%, var(--background));
+    font-weight: 600;
+}
+.llma-settings-page [hidden] { display: none !important; }
+.llma-nav-empty { margin-top: 1rem; }
+.llma-settings-layout .llma-modal-body {
+    grid-area: content;
+    padding: 1.25rem clamp(1rem, 3vw, 3rem);
+    min-width: 0;
+    overscroll-behavior: contain;
+}
+.llma-settings-page .llma-modal-panel { max-width: 70rem; }
+.llma-settings-page .llma-modal-panel:is([id$="-general"], [id$="-models"], [id$="-attachments"], [id$="-companion"], [id$="-images"]) { max-width: 52rem; }
+.llma-settings-page .llma-settings-footer {
+    grid-area: footer;
+    justify-content: flex-start;
+    padding-inline: clamp(1rem, 3vw, 3rem);
+    min-width: 0;
+}
+.llma-settings-footer .basic-button { flex-shrink: 0; order: -1; }
+.llma-scope-note, .llma-settings-footer .small { font-size: .88rem; color: var(--text-soft); }
+.llma-core-settings-links { margin-top: 1.5rem; }
+.llma-settings-page .llma-core-settings-link { margin: 0 .5rem .5rem 0; }
+.llma-settings-help > summary { cursor: pointer; font-size: .9rem; font-weight: 500; }
+.llma-reply-more, .llma-context-defaults, .llma-reset-area {
+    width: 100%;
+    margin: .45rem 0;
+    font-size: .9rem;
+}
+.llma-reply-more summary, .llma-context-defaults summary, .llma-reset-area summary {
+    cursor: pointer;
+    padding: .45rem 0;
+    font-weight: 500;
+}
+.llma-reset-area { border-top: 1px solid var(--light-border); margin-top: 1.5rem; padding-top: .5rem; }
+.llma-settings-page :focus-visible { outline: 2px solid var(--emphasis); outline-offset: 2px; }
+@media (max-width: 760px) {
+    .llma-settings-layout {
+        grid-template-areas: "head" "content" "footer";
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .llma-settings-head { display: flex; gap: .5rem; padding: .5rem; flex-wrap: wrap; }
+    .llma-settings-head .basic-button { margin: 0; font-size: .85rem; }
+    .llma-settings-head .llma-nav-toggle { display: block; margin-left: auto; }
+    .llma-settings-head h3 { width: 100%; padding: .25rem; font-size: 1rem; }
+    .llma-preferences-nav { display: none; }
+    .llma-settings-page.llma-list-open .llma-preferences-nav { display: block; grid-area: content; }
+    .llma-settings-page.llma-list-open :is(.llma-modal-body, .llma-settings-footer, .llma-settings-head h3) { display: none; }
+    .llma-preferences-nav .nav-link { min-height: 42px; }
+    .llma-settings-layout .llma-modal-body { padding: .75rem; }
+    .llma-settings-page .llma-settings-footer { padding: .5rem .75rem; }
+    .llma-settings-page .llma-settings-footer .basic-button { margin: 0; }
+    .llma-settings-page .auto-input { max-width: 100%; }
 }
 @keyframes llma-modal-in {
     from { opacity: 0; transform: scale(0.97) translateY(-8px); }
@@ -547,3 +657,14 @@ input[type="color"]#llma-asst-color {
 .llma-instr-test-wrap .llma-instructions-text { text-align: left; }
 .llma-instr-section select { max-width: 100%; }
 .llma-asst-editor .llma-editor-field { min-width: 0; }
+
+/* Tool descriptions are long model instructions. Expand them explicitly on touch or keyboard. */
+.llma-tool-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.llma-tool-filters input { flex: 1 1 14rem; min-width: 0; }
+.llma-tool-filters select { width: auto; }
+.llma-modal-panel .llma-tool-list-wrap { grid-template-columns: minmax(0, 1fr); }
+.llma-tool-list-wrap .llma-tool-list-item[hidden] { display: none; }
+.llma-tool-list-wrap .llma-tool-list-item.disabled { opacity: 1; }
+.llma-tool-list-wrap .llma-tool-list-info { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.llma-tool-details summary { color: var(--text-soft); font-size: 0.85rem; cursor: pointer; }
+.llma-tool-details .llma-tool-list-desc { display: block; font-size: 0.9rem; margin-top: 6px; white-space: pre-wrap; }

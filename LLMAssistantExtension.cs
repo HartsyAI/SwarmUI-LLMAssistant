@@ -39,6 +39,7 @@ public class LLMAssistantExtension : Extension
         ScriptFiles.Add("Assets/core-bridge.js");
         // Settings and parameter forms, built from core's make*Input helpers and input groups.
         ScriptFiles.Add("Assets/settings-forms.js");
+        ScriptFiles.Add("Assets/settings-navigation.js");
         // The image defaults (default image model, most images per call) in the General tab of the settings dialog.
         ScriptFiles.Add("Assets/image-tools.js");
         // The Hooks tab of the settings dialog (list, editor and tester).

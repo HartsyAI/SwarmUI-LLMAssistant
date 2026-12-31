@@ -330,9 +330,13 @@ test('a batch asks the chat model to rewrite the prompt once, not once per image
 
 // ---- the Settings control ----
 
-test('the Settings control shows the installed models, saves the choice and the limit with Save & Close, and shows them again', async ({ llm }) => {
+test('Image generation loads models on demand and saves the personal choice and shared limit', async ({ llm }) => {
+    let listed = 0;
+    llm.on('request', r => { if (r.url().endsWith('/API/LLMAssistantListImageModels')) listed++; });
     await llm.locator('#llma-settings-btn').click();
     await expect(llm.locator('#llma-settings-overlay')).toBeVisible();
+    expect(listed).toBe(0);
+    await llm.locator('.llma-modal-tab[data-tab="images"]').click();
     let model = llm.locator('#llma-s-image-default-model');
     let max = llm.locator('#llma-s-image-batch-max');
     await expect(model).toBeVisible();

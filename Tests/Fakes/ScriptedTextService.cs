@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using System.Runtime.CompilerServices;
 using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Requests;
@@ -20,7 +21,7 @@ internal sealed class ScriptedTextService : ITextService
 
     public ScriptedTextService(params IReadOnlyList<TextChunk>[] rounds) => _rounds = [.. rounds];
 
-    public async IAsyncEnumerable<TextChunk> StreamAsync(ModelSpec spec, TextRequest request,
+    public async IAsyncEnumerable<TextChunk> StreamAsync(DispatchModelSpec spec, TextRequest request,
         [EnumeratorCancellation] CancellationToken cancel = default)
     {
         SeenRequests.Add(request);
@@ -33,10 +34,10 @@ internal sealed class ScriptedTextService : ITextService
         }
     }
 
-    public Task<TextResult> GenerateAsync(ModelSpec spec, TextRequest request, CancellationToken cancel = default)
+    public Task<TextResult> GenerateAsync(DispatchModelSpec spec, TextRequest request, CancellationToken cancel = default)
         => throw new NotSupportedException("ToolLoop only calls StreamAsync.");
 
-    public int CountTokens(ModelSpec spec, string text) => (text?.Length ?? 0) / 4;
+    public int CountTokens(DispatchModelSpec spec, string text) => (text?.Length ?? 0) / 4;
 
     public List<(long MinimumBytes, string PreservedPath, CancellationToken Cancel)> IdleReleases { get; } = [];
 

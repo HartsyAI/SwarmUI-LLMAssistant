@@ -30,12 +30,17 @@ class LLMAModelPages {
         if (localOnly) {
             result.models.push(...LLMAState.availableModels.filter(m => m.provider != 'hartsy-local'));
         }
+        const resolvedA = llmaCanonicalModelId(selected, result.models);
+        const resolvedB = llmaCanonicalModelId(compare, result.models);
+        if (resolvedA != selected) LLMAState.currentModel = resolvedA;
+        if (resolvedB != compare) LLMAState.compareModelB = resolvedB;
         if (result.scanning) {
             this.timer = setTimeout(() => llmaLoadModels({ poll: true }), 2000);
             // Don't tear down an open picker every two seconds. Search already sees newly discovered rows.
             let newlyFound = [selected, compare].some(id => id && result.models.some(m => m.id == id)
                 && !LLMAState.availableModels.some(m => m.id == id));
-            if (opts.poll && !newlyFound && LLMAState.availableModels.some(m => m.provider == 'hartsy-local')) {
+            if (opts.poll && resolvedA == selected && resolvedB == compare && !newlyFound
+                && LLMAState.availableModels.some(m => m.provider == 'hartsy-local')) {
                 return null;
             }
         }

@@ -216,7 +216,9 @@ export async function startStack({ isolated = false, multiUser = isolated } = {}
     if (!fs.existsSync(swarmDll)) {
         throw new Error(`SwarmUI is not built: ${swarmDll} is missing. Build SwarmUI first (dotnet build src/SwarmUI.csproj --configuration Release -o src/bin/live_release).`);
     }
-    let runDir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'llma-e2e-isolated-data-')) : path.join(e2eDir, '.run');
+    // Windows TEMP may contain an 8.3 alias. Use the same long root as Swarm's output path check.
+    let temporaryRoot = fs.realpathSync.native(os.tmpdir());
+    let runDir = isolated ? fs.mkdtempSync(path.join(temporaryRoot, 'llma-e2e-isolated-data-')) : path.join(e2eDir, '.run');
     if (!isolated) fs.rmSync(runDir, { recursive: true, force: true });
     fs.mkdirSync(runDir, { recursive: true });
 
@@ -308,7 +310,7 @@ export async function startStack({ isolated = false, multiUser = isolated } = {}
         await Promise.all(exits);
         if (isolated) {
             for (let dir of [runDir]) {
-                if (path.dirname(dir) !== os.tmpdir() || !path.basename(dir).startsWith('llma-e2e-isolated-')) {
+                if (path.dirname(dir) !== temporaryRoot || !path.basename(dir).startsWith('llma-e2e-isolated-data-')) {
                     throw new Error('Refusing to remove a non-isolated test directory.');
                 }
                 fs.rmSync(dir, { recursive: true, force: true });
@@ -323,7 +325,7 @@ export async function startStack({ isolated = false, multiUser = isolated } = {}
             ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve)));
         for (let child of children) killTree(child);
         await Promise.all(exits);
-        if (isolated && path.dirname(runDir) === os.tmpdir() && path.basename(runDir).startsWith('llma-e2e-isolated-data-')) {
+        if (isolated && path.dirname(runDir) === temporaryRoot && path.basename(runDir).startsWith('llma-e2e-isolated-data-')) {
             fs.rmSync(runDir, { recursive: true, force: true });
         }
         throw error;

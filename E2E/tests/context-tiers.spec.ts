@@ -20,6 +20,8 @@ test.afterEach(async ({ llm }) => {
 async function setWindow(page: Page, window: number) {
     await page.locator('#llma-settings-btn').click();
     await expect(page.locator('#llma-settings-overlay')).toBeVisible();
+    await page.locator('.llma-modal-tab[data-tab="models"]').click();
+    await page.locator('#llma-context-defaults > summary').click();
     await page.locator('#llma-s-context-window').fill(String(window));
     await page.locator('#llma-settings-save').click();
     await expect(page.locator('#llma-settings-overlay')).toBeHidden();

@@ -384,9 +384,12 @@ class LLMAUsage {
     /** Opens Settings on the Usage tab, with a row ready for `model` when it has no price yet. */
     openSettings(model) {
         llmaA11y.closeFloating();
-        llmaOpenSettings();
         llmaUsageSettings.wanted = model || '';
+        llmaOpenSettings();
         document.querySelector('.llma-modal-tab[data-tab="usage"]')?.click();
+        let costs = document.getElementById('llma-usage-costs');
+        costs.open = true;
+        costs.querySelector('summary').focus();
     }
 }
 
@@ -403,11 +406,30 @@ class LLMAUsageSettings {
         this.wanted = '';
         /** Counts loads, so one that was overtaken (another load, or a discard) draws nothing. */
         this.sequence = 0;
+        /** Local and page-wide saves of the same draft share one write. */
+        this.pendingSave = null;
+        this.editRevision = 0;
     }
 
-    /** Draws the tab from what is saved, then the totals. Unsaved changes are left as they are. */
+    /** A delayed totals request must not overwrite a newer price change or a reopened page. */
+    async refreshTotals(sequence) {
+        let html = await llmaUsage.periodsHtml();
+        if (sequence == this.sequence) {
+            document.getElementById('llma-usage-totals').innerHTML = html;
+        }
+    }
+
+    /** Show totals independently of access to the price editor. Unsaved changes are left as they are. */
     async load() {
         let sequence = ++this.sequence;
+        // A fast reopen can otherwise read prices and totals from before the previous save.
+        while (this.pendingSave) {
+            await this.pendingSave.result;
+            if (sequence != this.sequence) {
+                return;
+            }
+        }
+        this.refreshTotals(sequence);
         if (!this.dirty) {
             let reply = await llmaUsage.ask('LLMAssistantGetUsageSettings', {});
             if (sequence != this.sequence) {
@@ -423,10 +445,6 @@ class LLMAUsageSettings {
             }
         }
         this.addWanted();
-        let html = await llmaUsage.periodsHtml();
-        if (sequence == this.sequence) {
-            document.getElementById('llma-usage-totals').innerHTML = html;
-        }
     }
 
     /** Draws the currency, price table and budget from the saved settings. */
@@ -445,10 +463,10 @@ class LLMAUsageSettings {
         for (let [model, price] of Object.entries(usage.prices)) {
             this.addRow(model, price);
         }
-        form.oninput = () => this.dirty = true;
+        form.oninput = () => this.markEdited();
         document.getElementById('llma-usage-add').addEventListener('click', () => {
             this.addRow('', {}).querySelector('input').focus();
-            this.dirty = true;
+            this.markEdited();
         });
         document.getElementById('llma-usage-save').addEventListener('click', () => this.save());
     }
@@ -470,7 +488,7 @@ class LLMAUsageSettings {
             let next = row.nextElementSibling || row.previousElementSibling;
             (next?.querySelector('input') || document.getElementById('llma-usage-add')).focus();
             row.remove();
-            this.dirty = true;
+            this.markEdited();
         });
         document.getElementById('llma-usage-rows').appendChild(row);
         return row;
@@ -488,9 +506,35 @@ class LLMAUsageSettings {
         }
     }
 
-    /** Saves the tab. Returns false, with the reason shown, when it was refused. */
+    /** Edits made while a previous save is on the wire belong to a newer draft. */
+    markEdited() {
+        this.dirty = true;
+        this.editRevision++;
+    }
+
+    /** Keep writes in order, including a second save from the page footer. */
     async save() {
         let status = document.getElementById('llma-usage-status');
+        if (!status) return false;
+        let revision = this.editRevision;
+        while (this.pendingSave) {
+            let prior = this.pendingSave;
+            if (prior.status == status && prior.revision == revision) return prior.result;
+            await prior.result;
+            if (!status.isConnected || revision != this.editRevision) return false;
+        }
+        let result = this.saveDraft(status, revision);
+        this.pendingSave = { status, revision, result };
+        try {
+            return await result;
+        }
+        finally {
+            this.pendingSave = null;
+        }
+    }
+
+    /** Never redraw an editor that has changed or been reopened since submission. */
+    async saveDraft(status, revision) {
         // A number box that holds something unreadable reports an empty value, which would be saved as "no limit" or "no cached price".
         let unreadable = [...document.querySelectorAll('#llma-usage-form input[type="number"]')].find(input => input.validity.badInput);
         if (unreadable) {
@@ -520,7 +564,17 @@ class LLMAUsageSettings {
             reply = await llmaRequest('LLMAssistantSaveUsageSettings', { currency: document.getElementById('llma-usage-currency').value, prices: prices, budget: budget });
         }
         catch (err) {
+            if (!status.isConnected || revision != this.editRevision) return false;
             return this.fail(status, llmaShortError(err) || translate('Could not save.'));
+        }
+        if (!status.isConnected) return false;
+        llmaUsage.warned.clear();
+        llmaUsage.scheduleRefresh();
+        if (revision != this.editRevision) {
+            status.textContent = translate('Earlier changes saved. New edits are still unsaved.');
+            llmaA11y.announce(status.textContent);
+            this.refreshTotals(++this.sequence);
+            return false;
         }
         this.dirty = false;
         llmaUpdateSettingsFooter();
@@ -532,9 +586,7 @@ class LLMAUsageSettings {
         }
         document.getElementById('llma-usage-status').textContent = translate('Saved.');
         llmaA11y.announce(translate('Saved.'));
-        llmaUsage.warned.clear();
-        llmaUsage.scheduleRefresh();
-        document.getElementById('llma-usage-totals').innerHTML = await llmaUsage.periodsHtml();
+        this.refreshTotals(++this.sequence);
         return true;
     }
 
@@ -542,6 +594,8 @@ class LLMAUsageSettings {
     fail(status, message) {
         status.textContent = message;
         document.querySelector('.llma-modal-tab[data-tab="usage"]')?.click();
+        document.getElementById('llma-usage-costs').open = true;
+        status.scrollIntoView({ block: 'nearest' });
         llmaShowToast(message, 'error');
         return false;
     }
@@ -556,6 +610,7 @@ class LLMAUsageSettings {
         this.dirty = false;
         this.wanted = '';
         this.sequence++;
+        document.getElementById('llma-usage-costs').open = false;
         document.getElementById('llma-usage-form')?.replaceChildren();
         document.getElementById('llma-usage-totals')?.replaceChildren();
     }

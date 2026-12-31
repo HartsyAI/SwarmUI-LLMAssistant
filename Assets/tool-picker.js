@@ -289,7 +289,9 @@ function llmaPickerRender() {
                 <div class="llma-tool-popup-name">${['file', 'agent'].includes(t.kind) ? '@' : '/'}${llmaEscapeHtml(t.id)}${t.kind == 'tool' ? '' : ` <span class="badge text-bg-secondary">${translate({ file: 'File', agent: 'Agent', skill: 'Skill', command: 'Command' }[t.kind])}</span>`}</div>
                 <div class="llma-tool-popup-desc">${llmaEscapeHtml(t.description || t.name || '')}</div>
             </div>`).join('') +
-        `<div class="llma-tool-popup-foot">${['file', 'agent'].includes(LLMAToolPicker.items[0]?.kind) ? translate('Enter or click to insert a reference. No file contents are attached.') : translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command · Enter to send')}</div>`;
+        `<div class="llma-tool-popup-foot">${['file', 'agent'].includes(LLMAToolPicker.items[0]?.kind)
+            ? translate('Enter or click to insert a reference. No file contents are attached.')
+            : translate('↑↓ / Tab navigate · Ctrl+Enter or click to run a tool or add a command')}</div>`;
     el.style.display = '';
     const input = document.getElementById('llma-input');
     if (input) {

@@ -139,6 +139,7 @@ test('running the guide again while an install is still going leaves its buttons
     });
     await llm.locator('#llma-onboarding-install').click();
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-settings-help summary').click();
     await llm.locator('#llma-onboarding-rerun').click();
     await expect(llm.locator('#llma-onboarding')).toContainText('Checking...');
     release();
@@ -204,11 +205,13 @@ test('with no backend it says how to set one up, links to the backend page, and 
     await expect(guide).toBeHidden();
     await expect(llm.locator('#llma-input')).toBeVisible();
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-settings-help summary').click();
     await expect(llm.locator('#llma-onboarding-rerun')).toBeVisible();
     await llm.locator('#llma-settings-close').click();
     // A user who cannot change backends is told to ask.
     canAdd = false;
     await llm.locator('#llma-settings-btn').click();
+    if (!await llm.locator('#llma-onboarding-rerun').isVisible()) await llm.locator('.llma-settings-help summary').click();
     await llm.locator('#llma-onboarding-rerun').click();
     await expect(llm.locator('#llma-onboarding-nobackend')).toContainText('Ask an administrator');
     await expect(llm.locator('#llma-onboarding-backends')).toHaveCount(0);
@@ -266,6 +269,7 @@ test('skipping is remembered over a reload, and Settings runs it again', async (
     expect((await api(llm, 'LLMAssistantResetSettings')).success).toBe(true);
     expect((await api(llm, 'LLMAssistantGetOnboarding', { checks: false })).show).toBe(false);
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('.llma-settings-help summary').click();
     await llm.locator('#llma-onboarding-rerun').click();
     await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
     await expect(llm.locator('#llma-onboarding')).toBeVisible();

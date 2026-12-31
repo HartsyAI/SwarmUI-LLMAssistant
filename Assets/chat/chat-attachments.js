@@ -248,7 +248,11 @@
             settingsLink.type = 'button';
             settingsLink.className = 'llma-attach-warn-link';
             settingsLink.textContent = translate('Adjust in Settings');
-            settingsLink.addEventListener('click', () => { if (typeof llmaOpenSettings === 'function') llmaOpenSettings(); });
+            settingsLink.addEventListener('click', () => {
+                llmaOpenSettings();
+                document.querySelector('.llma-modal-tab[data-tab="attachments"]')?.click();
+                document.getElementById('llma-s-image-max')?.focus();
+            });
             const dismiss = document.createElement('button');
             dismiss.type = 'button';
             dismiss.className = 'llma-attach-warn-dismiss';

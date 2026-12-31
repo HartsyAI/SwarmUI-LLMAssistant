@@ -1,3 +1,4 @@
+using DispatchModelSpec = HartsyInference.Engine.Dispatch.ModelSpec;
 using FreneticUtilities.FreneticDataSyntax;
 using Hartsy.Extensions.LLMAssistant.Backends;
 using Hartsy.Extensions.LLMAssistant.LLMs;
@@ -337,7 +338,7 @@ public class LocalMemoryTests
     {
         using CancellationTokenSource cancel = new();
         ScriptedTextService text = new() { IdleReleaseCount = released };
-        ModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = Path.GetFullPath("chat.gguf") };
+        DispatchModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = Path.GetFullPath("chat.gguf") };
         TextRequest request = new() { Messages = [] };
         int count = HartsyLocalLLMProvider.MaybeEvictForLowMemory(text, 12, spec, request, "cpu", null, cancel.Token);
         Assert.Equal(released, count);
@@ -349,9 +350,9 @@ public class LocalMemoryTests
     public void FreeRamFloorSkipsDisabledUnresolvedDecisionAndCancelledRequests()
     {
         ScriptedTextService text = new();
-        ModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
+        DispatchModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
         TextRequest request = new() { Messages = [] };
-        int Release(int floor, ModelSpec model, CancellationToken cancel = default) =>
+        int Release(int floor, DispatchModelSpec model, CancellationToken cancel = default) =>
             HartsyLocalLLMProvider.MaybeEvictForLowMemory(text, floor, model, request, "cuda:0", null, cancel);
         Assert.Equal(0, Release(new LocalSettings().EvictBelowGb, spec));
         Assert.Equal(0, Release(-1, spec));
@@ -382,7 +383,7 @@ public class LocalMemoryTests
     public void FreeRamFloorChecksPreparedLaneBeforeReleasingOtherModels(string device, string placement, bool release)
     {
         ScriptedTextService text = new() { IdleReleaseCount = 1 };
-        ModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
+        DispatchModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
         MemoryPolicy policy = LocalMemory.Policy(new LocalSettings { AllowedGpus = "cuda:2,cuda:0,vulkan:0", AllowCpuFallback = false });
         TextRequest request = new() { Messages = [], Device = device, Placement = placement };
         int count = HartsyLocalLLMProvider.MaybeEvictForLowMemory(text, 4, spec, request, "cuda:2", policy, default);
@@ -409,7 +410,7 @@ public class LocalMemoryTests
     public void FreeRamFloorSkipsPlacementConflictsWithCardPermissions(string device, string placement)
     {
         ScriptedTextService text = new();
-        ModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
+        DispatchModelSpec spec = new() { Requested = "chat", Modality = Modality.Text, LocalPath = "chat.gguf" };
         MemoryPolicy policy = LocalMemory.Policy(new LocalSettings { AllowMultiGpu = false, AllowCpuOffload = false, AllowCpuCompute = false });
         TextRequest request = new() { Messages = [], Device = device, Placement = placement };
         HartsyLocalLLMProvider.MaybeEvictForLowMemory(text, 4, spec, request, "cuda:0", policy, default);
