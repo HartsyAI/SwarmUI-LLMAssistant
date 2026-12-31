@@ -1,4 +1,5 @@
 using Hartsy.Extensions.LLMAssistant.Services;
+using Hartsy.Extensions.LLMAssistant.LLMs;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -7,6 +8,20 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <summary>Where a regenerate or a retry starts from (<see cref="MessageActions.TryResolveReplyPoint"/>).</summary>
 public class MessageActionsTests
 {
+    [Fact]
+    public void RecoveryRefusesClippedOrMissingResultsEvenIfAnotherRoundReusedTheId()
+    {
+        string saved = new string('x', 600);
+        JObject call = new() { ["id"] = "r", ["resultText"] = saved };
+        JObject original = new() { ["toolCalls"] = new JArray(call) };
+        ExtendedLLMInput input = new();
+        Assert.False(MessageActions.HasCompleteResults(original, input));
+        input.Messages.Add(new LLMMessage { Role = LLMRoles.Tool, ToolCallId = "r", Content = saved });
+        Assert.True(MessageActions.HasCompleteResults(original, input));
+        input.Messages.Add(new LLMMessage { Role = LLMRoles.Tool, ToolCallId = "r", Content = ExtendedLLMInput.ReplayedResultText(call, 200) });
+        Assert.False(MessageActions.HasCompleteResults(original, input));
+    }
+
     /// <summary>A chat with one answered turn (u1, a1) and a second user message (u2) that got no reply.</summary>
     private static JObject Thread() => new()
     {
