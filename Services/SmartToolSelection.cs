@@ -32,12 +32,24 @@ internal static class SmartToolSelection
     private static readonly Lazy<Dictionary<string, string>> DefaultDescriptions = new(() =>
         ToolRegistryService.BuildDefaultTools().Properties().ToDictionary(p => p.Name, p => p.Value.Value<string>("description")));
 
-    /// <summary>Reduce a normal, independent chat turn only. A continuation after a tool result may need any of
-    /// the original tools, even if the user only says "change it". An explicit slash command also keeps the full set.</summary>
+    /// <summary>Aliases, custom tools and unknown handlers are outside the built-in filter.</summary>
+    private static bool IsBuiltIn(JObject tool, string id) => id is not null && tool["isBuiltIn"]?.Type == JTokenType.Boolean
+        && tool.Value<bool>("isBuiltIn") && id == tool.Value<string>("handlerId") && DefaultDescriptions.Value.ContainsKey(id);
+
+    /// <summary>Reduce independent chat turns. Explicit generation already names its action, including on follow-ups.</summary>
     internal static List<JObject> Select(List<JObject> tools, JObject thread, string forcedId, InstructionPreview preview)
     {
-        if (tools.Count == 0 || !string.IsNullOrEmpty(forcedId) || CodeModeService.IsCodeThread(thread) || SessionManager.IsSession(thread))
+        if (tools.Count == 0 || CodeModeService.IsCodeThread(thread) || SessionManager.IsSession(thread))
         {
+            return tools;
+        }
+        if (!string.IsNullOrEmpty(forcedId))
+        {
+            if (string.Equals(forcedId, ToolConstants.GenerateImage, StringComparison.OrdinalIgnoreCase)
+                && tools.Any(t => t.Value<string>("id") == ToolConstants.GenerateImage && IsBuiltIn(t, ToolConstants.GenerateImage)))
+            {
+                return Filter(tools, id => id != ToolConstants.GenerateImage, preview);
+            }
             return tools;
         }
         List<JObject> path = ThreadStorageService.GetActivePath(thread);
@@ -74,15 +86,20 @@ internal static class SmartToolSelection
         {
             return tools;
         }
+        return Filter(tools, unrelated.Contains, preview);
+    }
+
+    private static List<JObject> Filter(List<JObject> tools, Func<string, bool> omit, InstructionPreview preview)
+    {
         List<JObject> selected = [];
         foreach (JObject tool in tools)
         {
             string id = tool.Value<string>("id");
-            if (tool["isBuiltIn"]?.Type != JTokenType.Boolean || !tool.Value<bool>("isBuiltIn") || id != tool.Value<string>("handlerId"))
+            if (!IsBuiltIn(tool, id))
             {
                 selected.Add(tool);
             }
-            else if (unrelated.Contains(id))
+            else if (omit(id))
             {
                 preview?.OmittedTools.Add(id);
             }
@@ -98,6 +115,10 @@ internal static class SmartToolSelection
     {
         string shortText = id switch
         {
+            ToolConstants.GenerateImage => "Generate or edit images in SwarmUI. Return URLs. Use an exact installed model, preset or user default. Never guess names. Use images for variations in one call, initImage for edits. Later presets override earlier ones, params override presets, aspect only fills missing dimensions.",
+            ToolConstants.ListImageModels => "List installed image models with exact names, resolutions and prompt tips. Use an exact name for generate_image.",
+            ToolConstants.ListPresets => "List saved image presets and their settings. Pass an exact name to generate_image as preset.",
+            ToolConstants.ListLoras => "List installed LoRAs and trigger words. Use exact names for image generation.",
             ToolConstants.FileList => "List files and folders in the assistant folder. Omit path for the top level.",
             ToolConstants.FileRead => "Read text inside the assistant folder only. Use file_list to find paths.",
             ToolConstants.WebSearch => "Search the web for current information. Returns snippets, titles and URLs.",

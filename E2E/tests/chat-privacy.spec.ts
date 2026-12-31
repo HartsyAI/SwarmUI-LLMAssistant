@@ -92,6 +92,36 @@ test('the first request offers docs as a short definition without any tool resul
     await expect(llm.locator('.llma-inspect-tools dl').filter({ hasText: 'swarm_docs' })).toContainText(docs.function.description);
 });
 
+test('Smart Tool Selection narrows an explicit image request and restores other tools next turn', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    try {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { ...previous, smartTools: true } });
+        await llm.locator('#llma-input').fill('/generate_image quiet harbor');
+        await llm.locator('#llma-instructions-btn').click();
+        let preview = llm.locator('details').filter({ hasText: 'Tool descriptions sent to the model' });
+        await expect(preview.locator('dt')).toContainText(['generate_image']);
+        let ids = await preview.locator('dt').allTextContents();
+        expect(ids).not.toContain('swarm_docs');
+        expect(ids).not.toContain('web_search');
+        await llm.locator('#llma-inspect-close').click();
+        await setScenarios([{ match: 'quiet harbor', rounds: [{ text: 'Harbor ready.' }] },
+            { match: 'Explain SwarmUI backends', rounds: [{ text: 'Backend help.' }] }]);
+        await send(llm, '/generate_image quiet harbor');
+        await expect(lastAssistant(llm)).toContainText('Harbor ready.');
+        let body = (await mockRequests()).find(r => r.messages.at(-1)?.content === 'quiet harbor');
+        expect(body.tools.map((t: any) => t.function.name)).toEqual(ids);
+        expect(body.tool_choice.function.name).toBe('generate_image');
+        await send(llm, 'Explain SwarmUI backends');
+        await expect(lastAssistant(llm)).toContainText('Backend help.');
+        let next = (await mockRequests()).find(r => r.messages.at(-1)?.content === 'Explain SwarmUI backends');
+        expect(next.tools.map((t: any) => t.function.name)).toContain('swarm_docs');
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
 test('Smart Tool Selection previews the same reduced tools that reach the model', async ({ llm }) => {
     let profile = { modelId: 'mock-model', scope: 'personal' };
     let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};

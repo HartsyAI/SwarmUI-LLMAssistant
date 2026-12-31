@@ -70,6 +70,39 @@ public class SmartToolSelectionTests
     }
 
     [Fact]
+    public void ExplicitGenerationOnlyOmitsOtherKnownBuiltInsForThisTurn()
+    {
+        JObject defaults = ToolRegistryService.BuildDefaultTools();
+        JObject image = (JObject)defaults["generate_image"];
+        JObject alias = Tool("my_files");
+        alias["handlerId"] = "file_read";
+        JObject external = new() { ["id"] = "lookup", ["handlerId"] = "mcp" };
+        List<JObject> tools = [Tool("file_read"), image, alias, external, Tool("swarm_docs"), Tool("future_tool")];
+        string before = image.ToString();
+        InstructionPreview preview = new(null, new JObject());
+        List<JObject> selected = SmartToolSelection.Select(tools, Thread("a lighthouse"), "GENERATE_IMAGE", preview);
+        Assert.Equal(new[] { "generate_image", "my_files", "lookup", "future_tool" }, selected.Select(t => t.Value<string>("id")));
+        Assert.Equal(new[] { "file_read", "swarm_docs" }, preview.OmittedTools.Select(t => t.ToString()));
+        Assert.True(selected[0].Value<string>("description").Length < image.Value<string>("description").Length);
+        Assert.True(JToken.DeepEquals(image["parameters"], selected[0]["parameters"]));
+        Assert.Equal(before, image.ToString());
+        Assert.Same(tools, SmartToolSelection.Select(tools, Thread("Hi"), null, null));
+        image["description"] = "Use our house style.";
+        Assert.Same(image, SmartToolSelection.Select(tools, Thread("Hi"), "generate_image", null)[0]);
+    }
+
+    [Fact]
+    public void ExplicitGenerationCannotEnableAMissingToolOrNarrowCodeMode()
+    {
+        List<JObject> tools = [Tool("swarm_docs")];
+        JObject thread = Thread("draw");
+        Assert.Same(tools, SmartToolSelection.Select(tools, thread, "generate_image", null));
+        tools.Add(Tool("generate_image"));
+        thread["mode"] = "code";
+        Assert.Same(tools, SmartToolSelection.Select(tools, thread, "generate_image", null));
+    }
+
+    [Fact]
     public void PreservesChoicesOnUnknownRequestsAfterToolsInCodeModeAndWhenForced()
     {
         List<JObject> tools = [Tool("generate_image"), Tool("swarm_docs")];
