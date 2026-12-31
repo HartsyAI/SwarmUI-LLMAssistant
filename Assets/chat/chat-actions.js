@@ -363,6 +363,9 @@ class LLMAMessageActions {
         }
         let row = createDiv(null, 'llma-msg-tail');
         if (canFinish) {
+            let note = createDiv(null, 'llma-msg-tail-note');
+            note.textContent = translate('Results saved. Finish the reply without running tools again.');
+            row.appendChild(note);
             let finish = llmaCreateActionBtn(translate('Finish reply'), () => llmaRegenerateMessage(last.id, true), 'basic-button llma-msg-finish');
             finish.title = translate('Answer from saved results without running tools again.');
             row.appendChild(finish);
