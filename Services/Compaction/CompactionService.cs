@@ -211,6 +211,17 @@ public static class CompactionService
             offset += chunk.ToSummarize.Count;
             previous = new CompactionRecord("", path[chunk.AnchorIndex]["id"]?.ToString(), "", summary, chunk.AnchorIndex + 1, 0, model ?? "", "");
         }
+        // Only enrich the final result. Intermediate summaries must leave room for the next chunk.
+        // Respect a requested focus or omission and keep roleplay summaries in their own format.
+        if (!roleplay && string.IsNullOrWhiteSpace(extraInstructions))
+        {
+            summary = CompactionChecker.WithExcerpts(summary, plan.ToSummarize, profile.SummaryMaxTokens,
+                bounded ? ratio : TokenCalibrationService.DefaultTokensPerChar);
+            if (CompactionChecker.IsPlaceholder(summary))
+            {
+                throw new SwarmReadableErrorException("The model returned only an empty summary placeholder. The original chat was left unchanged.");
+            }
+        }
         // Attached documents count as far as a request would carry them.
         int documentBudget = int.MaxValue;
         if (ChatDocuments.ThreadHasDocuments(thread))

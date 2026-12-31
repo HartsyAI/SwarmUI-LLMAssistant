@@ -9,6 +9,52 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <summary>The checker that every open task and touched file must still be named after a summary, and the one retry it allows when they are not.</summary>
 public class CompactionCheckerTests
 {
+    [Fact]
+    public async Task LongUserMessagesKeepExactReferencesEvenWhenTheModelReturnsNone()
+    {
+        JObject thread = Thread(20);
+        thread.Remove("todos");
+        string padding = new string('x', 800) + ". ";
+        thread["messages"][0]["content"] = "Project ORCHID costs 12.50 euros. " + padding + "The reference is EGRET.";
+        thread["messages"][1]["content"] = padding + "Assistant says WRONG.";
+        thread["messages"][16]["content"] = padding + "Recent message LATER.";
+        thread["messages"][2]["content"] = padding + "Ticket 51234 is open.";
+        CompactionRecord record = await CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None,
+            (_, _) => Task.FromResult(new LLMGenerateResult("None", "", LLMGenerateResult.Stop)));
+        Assert.Contains("Project ORCHID costs 12.50 euros.", record.Summary);
+        Assert.StartsWith("Earlier user excerpts", record.Summary);
+        Assert.Contains("The reference is EGRET.", record.Summary);
+        Assert.Contains("Ticket 51234 is open.", record.Summary);
+        Assert.DoesNotContain("WRONG", record.Summary);
+        Assert.DoesNotContain("LATER", record.Summary);
+        Assert.DoesNotContain(padding, record.Summary);
+    }
+
+    [Fact]
+    public async Task PlaceholderAloneCannotMarkMessagesAsSummarized()
+    {
+        JObject thread = Thread(20);
+        thread.Remove("todos");
+        await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+            CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None,
+                (_, _) => Task.FromResult(new LLMGenerateResult("None", "", LLMGenerateResult.Stop))));
+        Assert.Null(thread["compactions"]);
+    }
+
+    [Fact]
+    public void ExcerptsRespectLimitsAndAvoidRepeatingKnownReferences()
+    {
+        JObject message = new() { ["role"] = "user", ["content"] = new string('x', 600) + ". Delivery is on 2028-04-22. Name is IBIS." };
+        string complete = "IBIS on 2028-04-22";
+        Assert.Equal(complete, CompactionChecker.WithExcerpts(complete, [message], 512, 0.25));
+        string nearLimit = new('z', 790);
+        Assert.Equal(nearLimit, CompactionChecker.WithExcerpts(nearLimit, [message], 200, 0.25));
+        string result = CompactionChecker.WithExcerpts("IBIS", [message, message], 200, 0.5);
+        Assert.Equal(2, result.Split("Delivery is on 2028-04-22.").Length);
+        Assert.DoesNotContain("Name is IBIS", result);
+        Assert.True(result.Length <= 400);
+    }
+
     private static JObject OpenTodo(string content, string status = "pending") => new() { ["content"] = content, ["status"] = status };
 
     /// <summary>A linear chat of <paramref name="count"/> alternating messages, <c>m0</c> onward, with one open task on its task list.</summary>
