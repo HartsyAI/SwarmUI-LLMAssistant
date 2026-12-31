@@ -157,6 +157,10 @@
 
     /** Send the current composer contents or queue a follow-up during a reply. */
     async function llmaSendMessage() {
+        if (LLMAState.savingToolsForThread && LLMAState.savingToolsForThread == LLMAState.activeThreadId) {
+            llmaShowToast(translate('Wait for tool access to finish saving.'), 'info');
+            return;
+        }
         if (LLMAState.sendPreparing) {
             llmaShowToast(translate('Wait for the current message to finish preparing.'), 'info');
             return;

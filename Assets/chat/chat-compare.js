@@ -218,7 +218,6 @@
     /** Show/hide lane B + reflect the toggle/body state. Persists to session state. */
     function llmaToggleCompareMode(on, opts = {}) {
         LLMAState.compareMode = !!on;
-        if (typeof llmaUpdateModelChip == 'function') llmaUpdateModelChip();
         const toggle = document.getElementById('llma-compare-toggle');
         const wrap   = document.getElementById('llma-model-select-b-wrap');
         // aria-pressed carries the look too: closing any popover takes `active` off every icon button.
@@ -230,6 +229,10 @@
         if (container) container.classList.toggle('llma-compare-on', LLMAState.compareMode);
         if (LLMAState.compareMode) {
             llmaPopulateCompareSelect(opts.restoring);
+        }
+        // The first toggle can choose a second provider without a change event on lane B.
+        if (typeof llmaUpdateModelChip == 'function') {
+            llmaUpdateModelChip();
         }
         if (!opts.silent) {
             llmaSetSessionState({ compareMode: LLMAState.compareMode });
@@ -517,10 +520,12 @@
                 const partial = !!streamedRaw || (L.node.toolCalls || []).length > 0;
                 if (partial && typeof llmaAppendErrorToBubble === 'function') llmaAppendErrorToBubble(bubble, err);
                 else if (typeof llmaShowErrorInBubble === 'function') llmaShowErrorInBubble(bubble, err);
+                // A late reply from a previous turn can rebuild both columns. Even a failure before
+                // the first token must keep its own error on the local node for that redraw.
+                L.node.meta = Object.assign({}, L.node.meta, { error: err });
                 if (partial) {
                     L.node.content = (typeof llmaStripToolTags === 'function') ? llmaStripToolTags(streamedRaw) : streamedRaw;
                     L.node.rawContent = streamedRaw;
-                    L.node.meta = Object.assign({}, L.node.meta, { error: err });
                 }
                 else {
                     llmaActions.markUnsaved(L.node);

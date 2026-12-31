@@ -1,0 +1,106 @@
+using System.Text.RegularExpressions;
+using Hartsy.Extensions.LLMAssistant.Services.Memory;
+using Hartsy.Extensions.LLMAssistant.Services.Sessions;
+using Newtonsoft.Json.Linq;
+
+namespace Hartsy.Extensions.LLMAssistant.Services;
+
+/// <summary>Opt-in, request-local reduction of built-in schemas. Always start from the caller's enabled list.
+/// Unknown tools stay available. No model, remote service or tool handler is called to classify the request.</summary>
+internal static class SmartToolSelection
+{
+    /// <summary>Keep related tools together so a model can perform the next step in the same turn.</summary>
+    private static readonly (string[] Cues, string[] Ids)[] Groups =
+    [
+        (["image", "images", "picture", "pictures", "photo", "photos", "draw", "paint", "illustrate", "render", "portrait", "caption",
+          "preset", "presets", "lora", "loras", "wildcards", "img2img", "inpaint", "checkpoint", "checkpoints"],
+         [ToolConstants.GenerateImage, ToolConstants.CaptionImage, ToolConstants.FuseImageDescriptions, ToolConstants.BatchCaptionFolder,
+          ToolConstants.CreateImagePreset, ToolConstants.ListPresets, ToolConstants.ListImageModels, ToolConstants.ListLoras, ToolConstants.ListWildcards]),
+        (["folder", "folders", "directory", "directories", "files", "file", "filename", "filenames", "txt", "csv", "markdown"],
+         [ToolConstants.FileList, ToolConstants.FileRead, ToolConstants.FileWrite]),
+        (["web", "internet", "online", "http", "https", "url", "website", "news", "weather", "search", "latest"],
+         [ToolConstants.WebSearch, ToolConstants.HttpRequest]),
+        (["swarmui", "swarm", "docs", "documentation", "backend", "backends"], [ToolConstants.SwarmDocs]),
+        (["remember", "memory", "recall", "memories", "preferences"], [ToolConstants.MemoryRead, ToolConstants.MemoryWrite]),
+        (["library", "knowledge", "documents", "document", "search", "pdf"], [ToolConstants.SearchKnowledge]),
+    ];
+
+    /// <summary>Only replace untouched stock prose. Keep schemas and administrator edits intact.</summary>
+    private static readonly Lazy<Dictionary<string, string>> DefaultDescriptions = new(() =>
+        ToolRegistryService.BuildDefaultTools().Properties().ToDictionary(p => p.Name, p => p.Value.Value<string>("description")));
+
+    /// <summary>Reduce a normal, independent chat turn only. A continuation after a tool result may need any of
+    /// the original tools, even if the user only says "change it". An explicit slash command also keeps the full set.</summary>
+    internal static List<JObject> Select(List<JObject> tools, JObject thread, string forcedId, InstructionPreview preview)
+    {
+        if (tools.Count == 0 || !string.IsNullOrEmpty(forcedId) || CodeModeService.IsCodeThread(thread) || SessionManager.IsSession(thread))
+        {
+            return tools;
+        }
+        List<JObject> path = ThreadStorageService.GetActivePath(thread);
+        if (path.Count == 0 || path[^1].Value<string>("role") != Roles.User || !MemoryService.IsWrittenByUser(path[^1])
+            || path.Count > 1 && path[^2]["toolCalls"] is JArray { Count: > 0 })
+        {
+            return tools;
+        }
+        string text = path[^1].Value<string>("content");
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 8192)
+        {
+            return tools;
+        }
+        HashSet<string> words = Regex.Matches(text, @"\w+").Select(match => match.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> needed = [];
+        HashSet<string> unrelated = [];
+        foreach ((string[] cues, string[] ids) in Groups)
+        {
+            if (cues.Any(words.Contains) || ids.Any(words.Contains))
+            {
+                needed.UnionWith(ids);
+            }
+            else
+            {
+                unrelated.UnionWith(ids);
+            }
+        }
+        if (!tools.Any(tool => needed.Contains(tool.Value<string>("id"))))
+        {
+            return tools;
+        }
+        List<JObject> selected = [];
+        foreach (JObject tool in tools)
+        {
+            string id = tool.Value<string>("id");
+            if (tool["isBuiltIn"]?.Type != JTokenType.Boolean || !tool.Value<bool>("isBuiltIn") || id != tool.Value<string>("handlerId"))
+            {
+                selected.Add(tool);
+            }
+            else if (unrelated.Contains(id))
+            {
+                preview?.OmittedTools.Add(id);
+            }
+            else
+            {
+                selected.Add(Compact(tool, id));
+            }
+        }
+        return selected;
+    }
+
+    private static JObject Compact(JObject tool, string id)
+    {
+        string shortText = id switch
+        {
+            ToolConstants.FileList => "List files and folders in the assistant folder. Omit path for the top level.",
+            ToolConstants.FileRead => "Read text inside the assistant folder only. Use file_list to find paths.",
+            ToolConstants.WebSearch => "Search the web for current information. Returns snippets, titles and URLs.",
+            _ => null
+        };
+        if (shortText is null || !DefaultDescriptions.Value.TryGetValue(id, out string original) || tool.Value<string>("description") != original)
+        {
+            return tool;
+        }
+        JObject copy = (JObject)tool.DeepClone();
+        copy["description"] = shortText;
+        return copy;
+    }
+}

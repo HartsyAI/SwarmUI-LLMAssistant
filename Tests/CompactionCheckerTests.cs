@@ -133,11 +133,18 @@ public class CompactionCheckerTests
         Assert.NotNull(record);
     }
 
-    [Fact]
-    public async Task LongHistoryIsSummarizedInBoundedConsecutiveChunks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongHistoryIsSummarizedInBoundedConsecutiveChunks(bool useResidentCache)
     {
         JObject thread = Thread(20);
-        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        LLMModelInfo model = useResidentCache ? new LLMModelInfo
+        {
+            Id = "model-a", Provider = "hartsy-local", ContextLength = 65536,
+            IsLoaded = true, ResidentKvTokens = 4096, RetriedUpload = true
+        } : null;
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = useResidentCache ? 0 : 4096, ["summaryMaxTokens"] = 500 };
         foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
         {
             message["content"] = message["id"] + ":" + new string('x', 3000);
@@ -154,7 +161,8 @@ public class CompactionCheckerTests
         {
             calls.Add(input);
             return Task.FromResult(new LLMGenerateResult($"Write calibration tests; chunk {calls.Count}\nWORKING_MEMORY: {{\"decisions\":[\"step {calls.Count}\"]}}", "", LLMGenerateResult.Stop));
-        });
+        }, modelInfo: model);
+        Assert.Equal(useResidentCache ? 0 : 4096, thread[ContextProfileService.ThreadKey].Value<int>("contextWindow"));
         Assert.True(calls.Count > 1);
         Assert.All(calls, input => Assert.True(CompactionService.SummaryFitsWindow(4096, input.SentChars(), 0.25, input.MaxTokens)));
         Assert.DoesNotContain("Summary so far:", calls[0].UserMessage);

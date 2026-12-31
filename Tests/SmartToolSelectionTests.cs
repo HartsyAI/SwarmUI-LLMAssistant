@@ -1,0 +1,74 @@
+using Hartsy.Extensions.LLMAssistant.Services;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace Hartsy.Extensions.LLMAssistant.Tests;
+
+public class SmartToolSelectionTests
+{
+    private static JObject Thread(string message) => new()
+    {
+        ["messages"] = new JArray(new JObject { ["id"] = "q", ["role"] = "user", ["content"] = message }),
+        ["activeLeafId"] = "q"
+    };
+
+    private static JObject Tool(string id) => new() { ["id"] = id, ["handlerId"] = id, ["isBuiltIn"] = true };
+
+    [Fact]
+    public void OnlyTheChosenModelOptsInAndTheValueMustBeBoolean()
+    {
+        JObject entry = ContextProfileService.CleanEntry(new JObject { ["smartTools"] = true });
+        JObject settings = new() { ["modelContext"] = new JObject { ["small"] = entry } };
+        Assert.True(ContextProfileService.Resolve("small", settings).SmartTools);
+        Assert.False(ContextProfileService.Resolve("large", settings).SmartTools);
+        Assert.False(ContextProfileService.Resolve("small", settings, new JObject { ["contextProfile"] = new JObject { ["smartTools"] = false } }).SmartTools);
+        Assert.Empty(ContextProfileService.CleanEntry(new JObject { ["smartTools"] = "yes" }));
+    }
+
+    [Fact]
+    public void SelectsOnlyFromEnabledToolsAndLeavesCustomDefinitionsIntact()
+    {
+        JObject defaults = ToolRegistryService.BuildDefaultTools();
+        JObject list = (JObject)defaults["file_list"];
+        JObject read = (JObject)defaults["file_read"];
+        read["description"] = "Custom description";
+        JObject custom = new() { ["id"] = "lookup", ["handlerId"] = "mcp" };
+        List<JObject> enabled = [Tool("swarm_docs"), list, read, custom];
+        string before = list.ToString();
+        InstructionPreview preview = new(null, new JObject());
+        List<JObject> selected = SmartToolSelection.Select(enabled, Thread("List my files."), null, preview);
+        Assert.Equal(new[] { "file_list", "file_read", "lookup" }, selected.Select(tool => tool.Value<string>("id")));
+        Assert.Equal("swarm_docs", Assert.Single(preview.OmittedTools).ToString());
+        Assert.True(selected[0].Value<string>("description").Length < list.Value<string>("description").Length);
+        Assert.True(JToken.DeepEquals(list["parameters"], selected[0]["parameters"]));
+        Assert.Equal(before, list.ToString());
+        Assert.Same(read, selected[1]);
+        Assert.Same(custom, selected[2]);
+    }
+
+    [Fact]
+    public void CompoundRequestsKeepAllRelevantGroupsAndTheActiveBranchWins()
+    {
+        List<JObject> tools = [Tool("generate_image"), Tool("swarm_docs"), Tool("list_loras"), Tool("memory_read")];
+        JObject thread = Thread("Draw a picture using SwarmUI documentation");
+        ((JArray)thread["messages"]).Add(new JObject { ["id"] = "other", ["role"] = "user", ["content"] = "Recall my preferences" });
+        List<JObject> selected = SmartToolSelection.Select(tools, thread, null, null);
+        Assert.Equal(tools.Take(3), selected);
+    }
+
+    [Fact]
+    public void PreservesChoicesOnUnknownRequestsAfterToolsInCodeModeAndWhenForced()
+    {
+        List<JObject> tools = [Tool("generate_image"), Tool("swarm_docs")];
+        JObject thread = Thread("Draw a portrait");
+        Assert.Same(tools, SmartToolSelection.Select(tools, Thread("Tell me a story"), null, null));
+        Assert.Same(tools, SmartToolSelection.Select(tools, Thread("List my files"), null, null));
+        Assert.Same(tools, SmartToolSelection.Select(tools, thread, "swarm_docs", null));
+        thread["mode"] = "code";
+        Assert.Same(tools, SmartToolSelection.Select(tools, thread, null, null));
+        thread["mode"] = "chat";
+        thread["messages"][0]["parentId"] = "prior";
+        ((JArray)thread["messages"]).AddFirst(new JObject { ["id"] = "prior", ["role"] = "assistant", ["toolCalls"] = new JArray(new JObject()) });
+        Assert.Same(tools, SmartToolSelection.Select(tools, thread, null, null));
+    }
+}

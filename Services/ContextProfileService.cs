@@ -14,8 +14,9 @@ namespace Hartsy.Extensions.LLMAssistant.Services;
 /// <param name="ReserveOutputTokens">Room kept back for the reply: the history is trimmed so the request leaves it. 0 keeps none back.</param>
 /// <param name="ToolReplayChars">How many characters of a tool result a later request replays.</param>
 /// <param name="MemoryBudgetChars">How many characters of long-term memory notes a turn's prompt may carry.</param>
+/// <param name="SmartTools">In chat, offer relevant built-in tools for recognized requests.</param>
 public sealed record ModelContextProfile(bool AutoCompact, double CompactThreshold, int KeepRecentMessages, int SummaryMaxTokens,
-    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedResultTextChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars, int ContextWindow = 0)
+    int ReserveOutputTokens = 0, int ToolReplayChars = ToolConstants.MaxReplayedResultTextChars, int MemoryBudgetChars = MemoryRecall.PromptBudgetChars, int ContextWindow = 0, bool SmartTools = false)
 {
     /// <summary>The profile with nothing set: what every model had before per-model settings existed.</summary>
     public static ModelContextProfile Defaults { get; } = new(true, CompactionPlanner.DefaultThreshold, CompactionPlanner.KeepRecentMessages, CompactionService.SummaryMaxTokens);
@@ -73,7 +74,7 @@ public static class ContextProfileService
         ("contextWindow", 0, 2000000),
     ];
 
-    /// <summary>A copy of <paramref name="values"/> holding only the fields a model entry may set, each in range (<c>autoCompact</c> must be a boolean, the rest
+    /// <summary>A copy of <paramref name="values"/> holding only the fields a model entry may set, each in range (<c>autoCompact</c> and <c>smartTools</c> must be booleans, the rest
     /// whole numbers except <c>compactThreshold</c>). Null values and out-of-range ones are dropped, so a bad entry can never reach the profile. The result is
     /// empty when nothing valid was given.</summary>
     public static JObject CleanEntry(JObject values)
@@ -86,6 +87,10 @@ public static class ContextProfileService
         if (values["autoCompact"] is JValue { Type: JTokenType.Boolean } auto)
         {
             clean["autoCompact"] = auto.Value<bool>();
+        }
+        if (values["smartTools"] is JValue { Type: JTokenType.Boolean } smart)
+        {
+            clean["smartTools"] = smart.Value<bool>();
         }
         foreach ((string key, double min, double max) in EntryFields)
         {
@@ -127,7 +132,8 @@ public static class ContextProfileService
             replay = Integer(layer, "toolReplayChars") is int c && c >= 200 && c <= 100000 ? c : replay;
             memory = Integer(layer, "memoryBudgetChars") is int m && m >= 500 && m <= 100000 ? m : memory;
         }
-        return new ModelContextProfile(auto, threshold, keep, summary, reserve, replay, memory, window);
+        bool smartTools = globalLayer ? profile.SmartTools : Bool(layer, "smartTools") ?? profile.SmartTools;
+        return new ModelContextProfile(auto, threshold, keep, summary, reserve, replay, memory, window, smartTools);
     }
 
     /// <summary>A boolean field, or null when it is missing or not a boolean.</summary>

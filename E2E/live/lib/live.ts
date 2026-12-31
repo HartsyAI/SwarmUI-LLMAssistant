@@ -124,7 +124,7 @@ export class Live {
 
     /** A chat of the run's own: approval mode Ask, never remembered, with a title so no title is asked of the model. */
     async createChat(label: string, options: { tools: boolean; autoEnhance?: 'on' | 'off' }): Promise<string> {
-        let made = await this.client.ok('LLMAssistantCreateThread', { rememberChat: false, ...(options.autoEnhance ? { autoEnhance: options.autoEnhance } : {}) });
+        let made = await this.client.ok('LLMAssistantCreateThread', { ...(config.assistantId ? { assistantId: config.assistantId } : {}), rememberChat: false, ...(options.autoEnhance ? { autoEnhance: options.autoEnhance } : {}) });
         let threadId = made.thread.id as string;
         updateState(s => s.created.threads.push(threadId));
         await this.prepareChat(threadId, label, options.tools);

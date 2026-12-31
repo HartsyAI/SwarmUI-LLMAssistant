@@ -1,6 +1,7 @@
 import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode, api } from './fixtures';
 
 test('the open composer reflects an edited assistant without switching chats', async ({ llm }) => {
+    await expect(llm.locator('#llma-model-destination')).toHaveText('Local API');
     let badge = llm.locator('#llma-tool-access');
     await expect(badge).toHaveAttribute('title', /Web Search/);
     await llm.route('**/API/LLMAssistantGetAssistants', async route => {
@@ -16,6 +17,25 @@ test('the open composer reflects an edited assistant without switching chats', a
     await expect(badge).not.toHaveAttribute('title', /Web Search/);
     await llm.evaluate(() => (window as any).llmaLoadAssistants());
     await expect(badge).toHaveAttribute('title', /Web Search/);
+});
+
+test('a first message stays in the draft until tool access is confirmed', async ({ llm }) => {
+    let draft = 'private first request';
+    await setScenarios([{ match: draft, rounds: [{ text: 'No tools offered.' }] }]);
+    await llm.locator('#llma-tools-toggle-btn').click();
+    await expect(llm.locator('#llma-tool-access')).toHaveText('Tools off');
+    await llm.route('**/API/LLMAssistantCreateThread', route => route.fulfill({
+        json: { success: true, thread: { id: 'unexpected', toolsEnabled: true } }
+    }), { times: 1 });
+    await send(llm, draft);
+    await expect(llm.locator('.llma-toast')).toContainText('Could not confirm tool access');
+    await expect(llm.locator('#llma-input')).toHaveValue(draft);
+    expect(await mockRequests()).toHaveLength(0);
+    await llm.locator('#llma-input').press('Enter');
+    await expect(lastAssistant(llm)).toContainText('No tools offered.');
+    let requests = (await mockRequests()).filter(r => r.messages.at(-1)?.content === draft);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].tools ?? []).toHaveLength(0);
 });
 
 test('new chats start in Ask and identify external tools even before a call', async ({ llm }) => {
@@ -67,9 +87,57 @@ test('the first request offers docs as a short definition without any tool resul
     expect(docs.function.description).toContain('For SwarmUI help');
     expect(body.messages.some((m: any) => m.role === 'tool')).toBe(false);
     await llm.locator('#llma-instructions-btn').click();
-    await llm.locator('.llma-inspect-tools summary').click();
+    await llm.locator('.llma-inspect-tools summary').filter({ hasText: 'Tool descriptions' }).click();
     await expect(llm.locator('.llma-inspect-tools dt').filter({ hasText: 'swarm_docs' })).toHaveCount(1);
-    await expect(llm.locator('.llma-inspect-tools dl')).toContainText(docs.function.description);
+    await expect(llm.locator('.llma-inspect-tools dl').filter({ hasText: 'swarm_docs' })).toContainText(docs.function.description);
+});
+
+test('Smart Tool Selection previews the same reduced tools that reach the model', async ({ llm }) => {
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    let previous = (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal || {};
+    let message = 'Explain SwarmUI backends';
+    try {
+        await llm.locator('#llma-settings-btn').click();
+        await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+        await llm.locator('#llma-profile-advanced > summary').click();
+        await expect(llm.locator('#llma-profile-model')).toHaveValue(profile.modelId);
+        await llm.locator('#llma-profile-smartTools').check();
+        await llm.locator('.llma-profile-save').click();
+        await expect.poll(async () => (await api(llm, 'LLMAssistantGetContextProfile', profile)).personal?.smartTools).toBe(true);
+        await llm.locator('#llma-settings-close').click();
+        await llm.locator('#llma-input').fill(message);
+        await llm.locator('#llma-instructions-btn').click();
+        let omitted = llm.locator('details').filter({ hasText: 'Tools omitted for this request' });
+        await omitted.locator('summary').click();
+        await expect(omitted).toContainText('web_search');
+        await expect(omitted).toContainText('Settings > Context by model > Advanced model settings');
+        let preview = llm.locator('details').filter({ hasText: 'Tool descriptions sent to the model' });
+        let ids = await preview.locator('dt').allTextContents();
+        expect(ids).toContain('swarm_docs');
+        expect(ids).not.toContain('web_search');
+        await llm.locator('#llma-inspect-close').click();
+        await setScenarios([{ match: message, rounds: [{ text: 'Backend explanation.' }] }]);
+        await send(llm, message);
+        await expect(lastAssistant(llm)).toContainText('Backend explanation.');
+        let body = (await mockRequests()).find(r => r.messages.at(-1)?.content === message);
+        expect(body.tools.map((t: any) => t.function.name)).toEqual(ids);
+    }
+    finally {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: previous });
+    }
+});
+
+test('prefill failures explain tool results and retain GPU and CPU figures without replaying the request', async ({ llm }) => {
+    let message = 'Prefill on cuda:0 needs 5,576.06 MiB. 4,508.26 MiB available. Free 1,067.80 MiB. CPU fallback also failed. The CPU prefill phase needs 23.44 GiB of host RAM. 9.84 GiB available.';
+    await setScenarios([{ match: 'read a large document', rounds: [{ error: { status: 500, message } }] }]);
+    await send(llm, 'read a large document');
+    let error = llm.locator('.llma-msg-error');
+    await expect(error).toContainText('Not enough memory to read this request');
+    await expect(error).toContainText('Large tool results');
+    await expect(error).toContainText(message);
+    await expect(llm.locator('.llma-msg-compact')).toHaveCount(0);
+    await expect(llm.locator('.llma-msg-retry')).toBeVisible();
+    expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'read a large document')).toHaveLength(1);
 });
 
 test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {

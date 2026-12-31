@@ -56,6 +56,7 @@ All are environment variables. **None holds a key or password**, and a SwarmUI t
 |---|---|---|
 | `LLMA_LIVE_BASE_URL` | *(required)* | The running SwarmUI |
 | `LLMA_LIVE_MODEL` | *(required)* | Chat model id, as the extension lists it |
+| `LLMA_LIVE_ASSISTANT` | | Existing assistant id for new smoke chats. For example, `default` tests Swarmie without switching the active assistant. |
 | `LLMA_LIVE_IMAGE_MODEL` | | Image model name, exactly as SwarmUI lists it. Without it no image is made |
 | `LLMA_LIVE_EMBED_MODEL` | | Embedding model. The knowledge library must already be set to it (Settings > Knowledge) |
 | `LLMA_LIVE_EXPECT_ENGINE` | | Text the local engine's listed version must contain (a version or an engine commit), for a run pinned to one build |

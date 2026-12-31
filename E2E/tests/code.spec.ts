@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, api, CODE, BUILTINS, turn, toolResults, enableCodeTools, reopen, setMode, resetCodeTools } from './fixtures';
+import { test, confirmChatWorkspace, expect, send, lastAssistant, setScenarios, mockRequests, api, CODE, BUILTINS, turn, toolResults, enableCodeTools, reopen, setMode, resetCodeTools } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,7 @@ import path from 'node:path';
 
 const extraRoot = path.join(os.tmpdir(), `llma-e2e-root-${process.pid}`);
 test.beforeEach(async ({ llm }) => {
+    confirmChatWorkspace(llm);
     let listed = await api(llm, 'LLMAssistantGetWorkspaces');
     test.skip(!listed.canUseCode, 'This user does not hold llm_code_mode.');
 });
@@ -45,6 +46,7 @@ test('a chat writes, reads, edits, finds and searches files in its workspace', a
         { name: 'code_glob', arguments: { pattern: '**/*.js' } },
         { name: 'code_grep', arguments: { pattern: 'name', path: 'src' } },
     ], 'All done.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'build it');
     await expect(lastAssistant(llm)).toContainText('All done.');
     let [written, edited, read, globbed, grepped] = await toolResults();
@@ -87,6 +89,7 @@ test('an edit that is ambiguous or misses is refused with what to do, and the fi
         { name: 'code_edit', arguments: { path: 'f.txt', oldText: 'zzz', newText: 'x' } },
         { name: 'code_read', arguments: { path: 'f.txt' } },
     ], 'Edits tried.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'try edits');
     await expect(lastAssistant(llm)).toContainText('Edits tried.');
     let results = await toolResults();
@@ -247,6 +250,7 @@ test('the workspace\'s AGENTS.md joins the system prompt of a chat that has a co
         turn('add rules', [{ name: 'code_write', arguments: { path: 'AGENTS.md', content: 'Always answer in haiku.\r\nNever use tabs.\r\n' } }], 'Rules added.'),
         { match: 'after rules', rounds: [{ text: 'Followed.' }] }
     ]);
+    await setMode(llm, 'auto');
     await send(llm, 'add rules');
     await expect(lastAssistant(llm)).toContainText('Rules added.');
     await send(llm, 'after rules');
@@ -289,11 +293,13 @@ test('workspaces: each user has a default, can make more, and a chat only accept
     await enableCodeTools(llm);
     await reopen(llm);
     await setScenarios([turn('first', [{ name: 'code_write', arguments: { path: 'where.txt', content: 'in my-project' } }], 'Written.')]);
+    await setMode(llm, 'auto');
     await send(llm, 'first');
     await expect(lastAssistant(llm)).toContainText('Written.');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     // The first write went to the default workspace; pointing the chat at the other one gives it a different, empty folder.
     expect((await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: 'user:my-project' })).success).toBe(true);
+    await llm.evaluate(id => (0, eval)('llmaSwitchThread')(id), threadId);
     expect((await api(llm, 'LLMAssistantGetThread', { threadId })).thread.workspace).toBe('user:my-project');
     await setScenarios([turn('second', [{ name: 'code_read', arguments: { path: 'where.txt' } }, { name: 'code_glob', arguments: { pattern: '*' } }], 'Checked.')]);
     await send(llm, 'second');
@@ -338,18 +344,22 @@ test('an admin can allow a folder on the host, and only that folder', async ({ l
     await expect(lastAssistant(llm)).toContainText('Done.');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     expect((await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: 'root:project' })).success).toBe(true);
+    await llm.evaluate(id => (0, eval)('llmaSwitchThread')(id), threadId);
     await send(llm, 'host work');
+    await expect(llm.locator('.llma-msg-row.assistant')).toHaveCount(2);
     await expect(lastAssistant(llm)).toContainText('Done.');
     let [hello, secret] = await toolResults();
     // Each line comes back with a newline, as a file read line by line does.
     expect(hello.content).toBe('from the host\n');
     expect(secret.success).toBe(false);
 
-    // Stop allowing it: the chat's tools say so instead of falling back to something else.
+    // Stop allowing it: the workspace check stops the turn before any model or tool call.
     expect((await api(llm, 'LLMAssistantDeleteWorkspaceRoot', { id: 'project' })).success).toBe(true);
+    let before = await mockRequests();
     await send(llm, 'host work');
-    await expect(lastAssistant(llm)).toContainText('Done.');
-    expect((await toolResults())[0].error).toContain('not available');
+    await expect(llm.getByRole('status').filter({ hasText: 'workspace or project is unavailable' })).toBeVisible();
+    await expect(llm.locator('#llma-input')).toHaveValue('host work');
+    expect(await mockRequests()).toEqual(before);
     fs.rmSync(path.join(path.dirname(extraRoot), `llma-secret-${process.pid}.txt`), { force: true });
 });
 

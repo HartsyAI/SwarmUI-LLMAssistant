@@ -1,5 +1,28 @@
 import { test, expect, reopen } from './fixtures';
 
+test('enabling compare discloses the automatically selected second model route before sending', async ({ llm }) => {
+    await llm.evaluate(() => {
+        let state = (0, eval)('LLMAState');
+        (window as any).llmaToggleCompareMode(false, { silent: true });
+        state.compareModelB = null;
+        state.currentModel = 'local.gguf';
+        state.availableModels = [
+            { id: 'local.gguf', name: 'Local', provider: 'hartsy-local', backend_id: 1 },
+            { id: 'remote', name: 'Remote', provider: 'openai', backend_id: 2, metadata: { endpoint: 'network' } }
+        ];
+        (window as any).llmaUpdateModelChip();
+    });
+    let toggle = llm.locator('#llma-compare-toggle');
+    let destination = llm.locator('#llma-model-destination');
+    await expect(destination).toHaveText('Local model');
+    await toggle.click();
+    await expect(llm.locator('#llma-model-select-b')).toHaveValue('remote');
+    await expect(destination).toHaveText('Local model + Network API');
+    await expect(llm.locator('#llma-model-chip-text')).toHaveText('local vs remote');
+    await toggle.click();
+    await expect(destination).toHaveText('Local model');
+});
+
 test('restoring a conversation maps both secondary GGUF shard ids to one local model', async ({ llm }) => {
     const part = (index: number) => 'tiny-0000' + index + '-of-00003.gguf';
     await llm.route('**/API/LLMAssistantGetModels', async route => {
