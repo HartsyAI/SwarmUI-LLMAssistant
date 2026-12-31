@@ -125,6 +125,7 @@ public static class TurnSetupService
         // A conversation near the model's window is summarized first, so this request fits. The tools' definitions take room in it too.
         List<JObject> offeredTools = null;
         ToolDiscovery discovery = null;
+        int deferredCount = 0;
         int window = ContextWindowService.Resolve(modelInfo, settings, thread);
         // Everything here is sized at this model's measured rate for its text (see TokenCalibrationService), so the trigger and the fit agree.
         double tokensPerChar = TokenCalibrationService.RatioFor(session.User, model);
@@ -149,6 +150,7 @@ public static class TurnSetupService
                 if (discovery is not null)
                 {
                     offeredTools = discovery.Initial;
+                    deferredCount = all.Count - offeredTools.Count + 1;
                     enabledTools = offeredTools;
                     if (preview is not null)
                     {
@@ -262,6 +264,7 @@ public static class TurnSetupService
         if (discovery is not null)
         {
             budget["toolBudget"] = discovery.Budget;
+            budget["deferredTools"] = deferredCount;
         }
         if (notify is not null && !dryRun && !unattended && !ct.IsCancellationRequested
             && CodeModeService.MissingCodeTools(toolsOn, thread, session.User, enabledTools))

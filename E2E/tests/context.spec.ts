@@ -4,6 +4,21 @@ import type { Page } from '@playwright/test';
 // How full a chat is (token usage and the model's window), and shortening a long chat with a summary. The mock states a 4000-token window for
 // "mock-model" and none for "mock-model-b", and every reply can report its own usage.
 
+test('reply timing stays separate from next request estimates', async ({ llm }) => {
+    await setScenarios([exchange('Timing sample', 'Measured reply.', 240, 20)]);
+    await send(llm, 'Timing sample');
+    await expect(lastAssistant(llm)).toContainText('Measured reply.');
+    await llm.locator('#llma-ctx-open').click();
+    let panel = llm.locator('#llma-context-body');
+    await panel.getByText('Last reply performance').click();
+    await expect(panel).toContainText('First output');
+    await expect(panel).toContainText('Output tokens per second');
+    await expect(panel).toContainText('approval waits');
+    if (process.env.LLMA_SCREENSHOTS) {
+        await llm.screenshot({ path: process.env.LLMA_SCREENSHOTS + '/performance.png' });
+    }
+});
+
 const HEADING = '[Summary of the earlier conversation, which was shortened to save space]';
 
 /** One scripted exchange whose reply reports `prompt` + `completion` tokens, so the chat looks that big to the client and the server. */
