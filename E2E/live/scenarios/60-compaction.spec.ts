@@ -1,8 +1,6 @@
 import { test, expect, config, PROMPT_ALLOWANCE } from '../lib/live';
 import { updateState } from '../lib/state';
 
-/** The summarizer reads at most this much of each message (CompactionPlanner.BuildTranscript), which keeps this scenario cheap. */
-const CLIP = 6000;
 /** The most characters one imported message is given, under the import's own limit of 100,000. */
 const MESSAGE_LIMIT = 95_000;
 
@@ -47,17 +45,17 @@ test('a chat near the window is summarized before the reply', async ({ live }) =
     let before = await live.client.ok('LLMAssistantRunTurn', { threadId, message: question, model: config.chatModel, dryRun: true }, 120_000);
     live.note(`Window ${window}, threshold ${threshold}, estimate ${before.estimatedPromptTokens} tokens; dry run says wouldCompact ${before.wouldCompact}.`);
     expect(before.wouldCompact, 'the dry run foresees the summary').toBe(true);
-    // The summary reads about four clipped messages and writes at most 1,500 tokens. If it fails, the reply is sent the whole chat, so
-    // that is what is held for the reply (the estimate with room for its error).
-    let result = await live.chatTurn(threadId, question, { summary: { tokens: Math.ceil(4 * CLIP / 4) + 2500 }, estimate: Math.ceil(before.estimatedPromptTokens * 1.2) + PROMPT_ALLOWANCE.plain + config.maxReplyTokens, timeoutMs: 2 * config.turnTimeoutMs });
+    // A bounded profile may summarize the two long exchanges separately, reading the full messages.
+    let result = await live.chatTurn(threadId, question, { summary: { requests: 2, tokens: each + 2 * 2500 }, estimate: Math.ceil(before.estimatedPromptTokens * 1.2) + PROMPT_ALLOWANCE.plain + config.maxReplyTokens, timeoutMs: 2 * config.turnTimeoutMs });
     let failed = result.frames.find(f => f.compactionFailed);
     expect(failed?.compactionFailed, 'the summary was written').toBeUndefined();
     expect(result.frames.some(f => f.compacting), 'a compacting frame').toBe(true);
     let compaction = result.frames.find(f => f.compaction)?.compaction;
     expect(compaction?.summary?.length ?? 0, 'a summary').toBeGreaterThan(0);
-    // What survived is reported, not asserted: it is the model's judgment.
-    let kept = (word: string) => compaction.summary.includes(word) ? 'kept' : 'lost';
-    live.note(`Summary of ${compaction.messageCount} messages, ${compaction.summary.length} chars. Project name ${kept('MARIGOLD')}, budget ${kept('4200')} (both in the first ${CLIP} chars of a message); code at the end of that ${each}-char message ${kept('HERON')}.`);
+    // A full summary budget may leave no space for excerpts. Measure the saved details and actual recall independently.
+    let kept = (text: string, word: string) => text.toUpperCase().includes(word) ? 'kept' : 'lost';
+    live.note(`Summary of ${compaction.messageCount} messages, ${compaction.summary.length} chars. Project name ${kept(compaction.summary, 'MARIGOLD')}, budget ${kept(compaction.summary, '4200')}, code at the end of that ${each}-char message ${kept(compaction.summary, 'HERON')}.`);
+    live.note(`Reply to the project and budget question. Project name ${kept(result.visible, 'MARIGOLD')}, budget ${kept(result.visible.replace(/4[ ,.]200/g, '4200'), '4200')}.`);
     live.expectFinished(result);
     expect(result.done.usage?.promptTokens ?? 0, 'the reply was sent a shortened chat').toBeLessThan(window * threshold / 2);
 });

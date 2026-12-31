@@ -48,7 +48,7 @@ For a browser check, start a fresh chat, request a short Python function and ins
 | `30-approval` | Ask mode: a denied `create_image_preset` call saves nothing; an allowed one saves the preset |
 | `40-stop` | Stop mid-stream: the turn ends, the partial reply is saved, the next request is answered |
 | `50-dry-run` | A headless dry run's token estimate against the real turn's count, with tools off and on (within a factor of 2) |
-| `60-compaction` | A chat just past the threshold of the model's window is summarized before the reply |
+| `60-compaction` | Checks that a long chat is shortened, then reports which details survived in the summary and which the model recalled in its reply |
 | `70-rewrite` | A prompt rewrite with no model named (what automatic rewriting does) and with the chat model named |
 | `80-knowledge` | Knowledge search matches by meaning (only with an embedding model) |
 | `90-image` | An image made through the assistant in Ask mode, with automatic rewriting on for the chat; the file is not a flat frame |

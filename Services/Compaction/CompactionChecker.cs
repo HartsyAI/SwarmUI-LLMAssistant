@@ -8,6 +8,67 @@ namespace Hartsy.Extensions.LLMAssistant.Services.Compaction;
 /// more, with the gaps listed (see <see cref="RetryInstruction"/>). Pure: it reads text only.</summary>
 public static class CompactionChecker
 {
+    /// <summary>Short original statements can supply exact quantities and identifiers a model paraphrased away.
+    /// Quote only covered user text, newest messages first. Never expand the estimated summary budget.</summary>
+    internal static string WithExcerpts(string summary, IReadOnlyList<JObject> covered, int maxTokens, double ratio)
+    {
+        const string heading = "\n\nEarlier user excerpts (details may have changed)";
+        int remaining = Math.Min(384, (int)Math.Floor(maxTokens / ratio) - summary.Length) - heading.Length;
+        List<string> quotes = [];
+        HashSet<string> known = References.Matches(summary).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+        for (int i = covered.Count - 1; i >= 0 && remaining > 8; i--)
+        {
+            JObject message = covered[i];
+            if (message["role"]?.ToString() != "user" || message["content"]?.Type != JTokenType.String)
+            {
+                continue;
+            }
+            string text = message["content"].ToString();
+            if (text.Length < 512)
+            {
+                continue;
+            }
+            int start = 0;
+            int insertion = 0;
+            foreach (ValueMatch boundary in SentenceEnd.EnumerateMatches(text))
+            {
+                if (remaining < 11)
+                {
+                    break;
+                }
+                int end = boundary.Index + boundary.Length;
+                ReadOnlySpan<char> sentence = text.AsSpan(start, end - start).Trim();
+                start = end;
+                if (sentence.Length is < 8 or > 160 || sentence.Length + 3 > remaining)
+                {
+                    continue;
+                }
+                string line = sentence.ToString();
+                if (quotes.Contains(line) || !References.Matches(line).Any(m => !known.Contains(m.Value)))
+                {
+                    continue;
+                }
+                quotes.Insert(insertion++, line);
+                remaining -= line.Length + 3;
+            }
+        }
+        if (quotes.Count == 0)
+        {
+            return summary;
+        }
+        string prefix = IsPlaceholder(summary) ? heading.TrimStart() : summary + heading;
+        return prefix + "\n> " + string.Join("\n> ", quotes);
+    }
+
+    /// <summary>Small models sometimes return only the placeholder requested for empty sections.</summary>
+    internal static bool IsPlaceholder(string summary) => summary.Trim().Equals("None", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Keep decimal points and dots inside a filename intact.</summary>
+    private static readonly Regex SentenceEnd = new(@"[\r\n]|[.!?](?=\s)|\z", RegexOptions.CultureInvariant);
+
+    /// <summary>Amounts, dates and distinctive uppercase identifiers, without promoting every single digit or pronoun.</summary>
+    private static readonly Regex References = new(@"\b(?:\d{2,}(?:[.,]\d+)?|[A-Z]{3,}[A-Z0-9_-]*)\b", RegexOptions.CultureInvariant);
+
     /// <summary>The share of a task's longer words a summary must contain for the task to count as named, when the task is not quoted in full.</summary>
     public const double TaskWordShare = 0.6;
 
