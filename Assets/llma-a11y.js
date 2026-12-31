@@ -29,7 +29,7 @@ class LLMAAccessibility {
         this.lastOutside = null;
         /** The popovers of the chat: the button that opens each one, and how to tell that it is open. A click on the button closes it again. */
         this.popovers = [
-            { trigger: 'llma-params-btn', panel: 'llma-params-popover', label: 'Parameters', role: 'dialog', isOpen: panel => panel.style.display != 'none' },
+            { trigger: 'llma-params-btn', panel: 'llma-params-popover', label: 'Quick settings for this chat', role: 'dialog', isOpen: panel => panel.style.display != 'none' },
             { trigger: 'llma-export-btn', panel: 'llma-export-menu', label: 'Export this chat', role: 'dialog', isOpen: panel => panel.style.display != 'none' },
             { trigger: 'llma-thinking-toggle-btn', panel: 'llma-thinking-popover', label: 'Thinking and reasoning', role: 'dialog', isOpen: panel => panel.style.display != 'none' },
             { trigger: 'llma-enhance-btn', panel: 'llma-enhance-popover', label: 'Auto-enhance prompt', role: 'dialog', isOpen: panel => panel.style.display != 'none' },
@@ -392,6 +392,7 @@ class LLMAAccessibility {
             e.stopPropagation();
             trigger?.focus();
         };
+        if (document.getElementById('llma-settings-overlay')?.style.display != 'none') return;
         if (this.openDialog()?.classList.contains('llma-context-overlay')) {
             llmaContextUI.close();
             done(this.openDialog()?.classList.contains('llma-context-overlay') ? document.activeElement : document.getElementById('llma-ctx-open'));
@@ -488,7 +489,7 @@ class LLMAAccessibility {
             return;
         }
         list.setAttribute('role', 'tablist');
-        let tabs = () => Array.from(list.querySelectorAll(selector)).filter(t => t.style.display != 'none');
+        let tabs = () => Array.from(list.querySelectorAll(selector)).filter(t => !t.hidden && t.style.display != 'none');
         let sync = () => {
             for (let tab of list.querySelectorAll(selector)) {
                 let selected = tab.classList.contains('active');
@@ -510,6 +511,10 @@ class LLMAAccessibility {
             let all = tabs();
             let at = all.indexOf(e.target);
             let to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: all.length - 1 }[e.key];
+            if (list.getAttribute('aria-orientation') == 'vertical') {
+                if (e.key == 'ArrowUp') to = at - 1;
+                if (e.key == 'ArrowDown') to = at + 1;
+            }
             if (at < 0 || to === undefined) {
                 return;
             }

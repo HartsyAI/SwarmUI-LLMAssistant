@@ -32,6 +32,7 @@ function llmaCompanionState() {
             socket:      null,
             lastImage:   null,   // cached payload from LLMAssistantGetCompanionContext
             saveTimer:   null,
+            saveInFlight: null,
             booted:      false,
         };
     }
@@ -119,31 +120,49 @@ function llmaCompanionRender() {
 function llmaCompanionSetupDrag(root) {
     const handle = document.getElementById('llma-companion-portrait-wrap');
     if (!handle) return;
-    let startX = 0, startY = 0, originX = 0, originY = 0, dragging = false;
+    let gesture = null;
+    let suppressClick = false;
+    function canInteract() {
+        return LLMAState.settings?.companion?.enabled && root.style.display != 'none'
+            && !document.getElementById('llma-settings-overlay')?.inert;
+    }
+    function cancelDrag() {
+        if (gesture?.moved) llmaCompanionApplyPosition();
+        gesture = null;
+    }
+    window.addEventListener('blur', cancelDrag);
+    document.addEventListener('mouseleave', cancelDrag);
+    handle.addEventListener('click', (e) => {
+        if (!canInteract() || (e.detail && suppressClick)) e.stopImmediatePropagation();
+    }, true);
     handle.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
+        cancelDrag();
+        suppressClick = false;
+        if (e.button !== 0 || !canInteract()) return;
         if (e.target.closest('.llma-companion-close')) return;
+        e.preventDefault(); // Don't start the browser's native image drag.
         const rect = root.getBoundingClientRect();
-        startX = e.clientX; startY = e.clientY;
-        originX = rect.left; originY = rect.top;
-        dragging = false;
+        gesture = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, moved: false };
     });
     document.addEventListener('mousemove', (e) => {
-        if (e.buttons !== 1) return;
-        if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 4) return;
-        dragging = true;
+        if (!gesture) return;
+        if (e.buttons !== 1 || !canInteract()) return cancelDrag();
+        let dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+        if (!gesture.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+        gesture.moved = true;
+        suppressClick = true;
         // While dragging we use absolute positioning anchored to top-left.
         const w = root.offsetWidth, h = root.offsetHeight;
-        const left = Math.max(4, Math.min(window.innerWidth - w - 4, originX + (e.clientX - startX)));
-        const top  = Math.max(4, Math.min(window.innerHeight - h - 4, originY + (e.clientY - startY)));
+        const left = Math.max(4, Math.min(window.innerWidth - w - 4, gesture.left + dx));
+        const top  = Math.max(4, Math.min(window.innerHeight - h - 4, gesture.top + dy));
         root.style.left = left + 'px';
         root.style.top  = top + 'px';
         root.style.right = 'auto';
         root.style.bottom = 'auto';
     });
-    document.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
+    document.addEventListener('mouseup', (e) => {
+        if (!gesture?.moved || e.button !== 0 || !canInteract()) return cancelDrag();
+        gesture = null;
         // Snap to nearest corner and store offsets relative to that corner so the
         // overlay re-anchors correctly after window resize / reload.
         const rect = root.getBoundingClientRect();
@@ -159,19 +178,35 @@ function llmaCompanionSetupDrag(root) {
         cfg.offsetX = Math.round(offsetX);
         cfg.offsetY = Math.round(offsetY);
         llmaCompanionApplyPosition();
-        llmaCompanionPersistThrottled();
+        llmaCompanionPersistThrottled({ corner, offsetX: cfg.offsetX, offsetY: cfg.offsetY });
     });
 }
 
-function llmaCompanionPersistThrottled() {
+function llmaCompanionPersistThrottled(changes) {
     const s = llmaCompanionState();
+    s.pendingChanges = { ...s.pendingChanges, ...changes };
     if (s.saveTimer) clearTimeout(s.saveTimer);
-    s.saveTimer = setTimeout(() => {
-        s.saveTimer = null;
-        // Use the existing scalar-settings save path. The server's filter strips
-        // assistants/tools but lets `companion` through to the personal layer.
-        llmaSaveSettings?.();
-    }, LLMA_COMPANION_SAVE_THROTTLE_MS);
+    s.saveTimer = setTimeout(llmaFlushCompanionChanges, LLMA_COMPANION_SAVE_THROTTLE_MS);
+}
+
+/** Serialize overlay writes and coalesce any gestures made while the server is busy. */
+async function llmaFlushCompanionChanges() {
+    let s = llmaCompanionState();
+    clearTimeout(s.saveTimer);
+    s.saveTimer = null;
+    while (s.saveInFlight) {
+        await s.saveInFlight;
+    }
+    if (!s.pendingChanges) return;
+    let companion = s.pendingChanges;
+    s.pendingChanges = null;
+    s.saveInFlight = llmaSaveSettings({ companion }, undefined, true);
+    try {
+        await s.saveInFlight;
+    }
+    finally {
+        s.saveInFlight = null;
+    }
 }
 
 // -- Settings application ----------------------------------------
@@ -234,7 +269,7 @@ function llmaCompanionToggleExpanded() {
     if (cfg.expanded) {
         setTimeout(() => document.getElementById('llma-companion-input')?.focus(), 50);
     }
-    llmaCompanionPersistThrottled();
+    llmaCompanionPersistThrottled({ expanded: cfg.expanded });
 }
 
 function llmaCompanionApplyPortrait() {

@@ -70,7 +70,7 @@ jobs:
       - name: Unit tests
         if: matrix.shard == 1
         working-directory: SwarmUI
-        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
+        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj -warnaserror:MSB3277
 
       - name: Install e2e dependencies
         if: steps.specs.outputs.files != ''
@@ -153,7 +153,7 @@ jobs:
       - name: Unit tests
         if: matrix.group == 'features' && matrix.shard == '1/12'
         working-directory: SwarmUI
-        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj
+        run: dotnet test src/Extensions/SwarmUI-LLMAssistant/Tests/LLMAssistant.Tests.csproj -warnaserror:MSB3277
 
       - name: Install e2e dependencies
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant/E2E
