@@ -17,8 +17,12 @@ class LLMASettingsNavigation {
                 let matches = this.tabs.filter(tab => !tab.hidden);
                 let first = matches.find(tab => tab.textContent.toLowerCase() == query || tab.dataset.tab == query)
                     || matches.find(tab => tab.textContent.toLowerCase().startsWith(query)) || matches[0];
-                if (e.key == 'Enter') first?.click();
-                else first?.focus();
+                if (e.key == 'Enter') {
+                    first?.click();
+                }
+                else {
+                    matches[0]?.focus();
+                }
             }
         });
         for (let tab of this.tabs) {
