@@ -41,14 +41,16 @@ The screenshots use an isolated test server and scripted replies. Your models, a
    ![The first chat offers two editable prompts and optional setup details](Assets/screenshots/first-chat-setup.png)
 
 2. Pick an assistant if a gallery appears. Choose a model in the model picker. Leave **Ask** selected while learning the tools. Select the status below the message box to check the model route and external tools. **Local API** can still forward messages to a hosted provider. Tool approvals are separate from sending chat messages to that service.
-3. Try *I hand you a brass key with three notches. What does it open?* Press **Enter** to send. Use **Shift+Enter** for a new line.
+3. Try *I hand you a brass key with three notches. What does it open?* Select **Send** or press **Enter**. Use **Shift+Enter** for a new line. If you turned off **Enter to Send**, use **Ctrl+Enter** or **Cmd+Enter** to send.
 4. In the same conversation ask *What are you holding?* The assistant can use earlier messages in this chat. You can return to it from the sidebar.
 
    ![A roleplay assistant recalls the brass key in the next reply](Assets/screenshots/first-chat-followup.png)
 
 ## 4. Try one feature at a time
 
-- Open **Instructions** to inspect the prepared system prompt, estimated token costs and tool descriptions. If you enabled **Smart Tool Selection** under **Settings > Models**, check which tools were omitted for this request here too. Use **Thinking** to see what the model supports. **Display** controls visibility of reasoning already returned by the model.
+- Use the sliders above the chat to change the temperature or reply limit for this conversation until the page reloads. Use the gear and **Chat defaults** to save preferences for future replies.
+- Open **Instructions** to inspect the system prompt, estimated token costs and tool descriptions. To let the assistant offer fewer tools for a particular model, open **Settings > Context by model**, select that model and expand **Advanced model settings**. Enable **Smart Tool Selection** and choose **Save my overrides**. **Instructions** shows which tools were omitted.
+- Use **Thinking** to see what the model supports. **Display** controls visibility of reasoning already returned by the model.
 - Select **Tools** and search for *folder*. You can also type `/` in the message box. Choose **List Files** (`file_list`) to list your assistant folder. Leave the path empty for the top level. Code mode has its own workspace tools. Tool availability depends on the assistant and server. Review any proposed action before approving it.
 
   ![Searching for folder shows List Files, which browses the assistant folder](Assets/screenshots/first-chat-tools.png)
@@ -60,7 +62,7 @@ The screenshots use an isolated test server and scripted replies. Your models, a
 
 | Symptom | First check |
 | --- | --- |
-| Missing tab | Confirm the extension is directly under `src/Extensions` and check the update output and SwarmUI logs. |
+| Missing tab | Confirm the extension is directly under `src/Extensions` and check the SwarmUI logs. On a shared server, ask the administrator to check your role’s permission to view the LLM Assistant tab. |
 | Empty model picker | Check backend status, refresh the list and verify the GGUF folder or provider address on the server. |
 | Authentication failed | Check the provider, personal API key and account access. |
 | Model fails to load | Try a smaller model and check available memory. If an existing chat runs out of context, try compacting it or start a new chat. |
