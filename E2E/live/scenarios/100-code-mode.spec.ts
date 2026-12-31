@@ -38,11 +38,7 @@ function codeApprovals(allowedWrites: string[] = []) {
 
 /** A chat in code mode with the code tools offered, or a skip with the reason. Returns the thread id. */
 async function codeChat(live: import('../lib/live').Live, label: string, required: string[]): Promise<string> {
-    let threadId = await live.createChat(label, { tools: true });
-    let mode = await live.client.call('LLMAssistantSetThreadMode', { threadId, mode: 'code' });
-    if (mode?.success === false) {
-        live.skip(`Code mode was refused: ${mode.error ?? 'no reason'}.`);
-    }
+    let threadId = await live.createChat(label, { tools: true, code: true });
     let offered = await live.offeredTools(threadId);
     live.refuseUnaskedMcp(offered);
     let missing = required.filter(tool => !offered.includes(tool));
