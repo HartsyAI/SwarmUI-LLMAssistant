@@ -426,7 +426,7 @@
 
     /** Regenerate an assistant reply as a NEW sibling branch (the previous reply stays switchable via the
      *  ‹ k/n › pager). The server moves the branch point to the preceding turn and streams a fresh reply. */
-    function llmaRegenerateMessage(msgId) {
+    function llmaRegenerateMessage(msgId, finishReply = false) {
         if (llmaActions.refuseIfBusy('Stop generation before regenerating')) return;
         if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
         const clicked = llmaActions.node(msgId);
@@ -435,7 +435,7 @@
         const targetId = clicked.unsaved ? clicked.parentId : msgId;
         const target = llmaActions.node(targetId);
         // A user message (Retry) is answered itself; a reply is answered from the message before it.
-        const replyTo = target ? (target.role === 'user' ? target.id : target.parentId) : null;
+        const replyTo = target ? (finishReply || target.role === 'user' ? target.id : target.parentId) : null;
         if (!replyTo) { llmaShowToast('Nothing to regenerate from', 'info'); return; }
         LLMAState.allNodes = LLMAState.allNodes.filter(n => !n.unsaved);
         // Drop back to the turn being answered locally; the streamed reply becomes a new child of it.
@@ -444,6 +444,9 @@
         llmaRenderMessageHistory(LLMAState.messages);
 
         const payload = llmaBuildPayload('', 'chat');
+        if (finishReply) {
+            payload.finishReply = true;
+        }
         payload.messageId = targetId; // the reply to regenerate, or the user message to answer
         llmaStreamResponse(payload, null, { endpoint: 'LLMAssistantRegenerateWS', refused: error => llmaTakeBackRegenerate(payload.threadId, error) });
     }

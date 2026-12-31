@@ -233,14 +233,21 @@ public class ExtendedLLMInput
     /// by hand) is re-serialized and cut to <see cref="ToolConstants.MaxReplayedToolResultChars"/>, as before; one with no result gets a stand-in.</summary>
     internal static string ReplayedResultText(JObject call, int toolReplayChars = ToolConstants.MaxReplayedResultTextChars)
     {
+        int limit = call[Services.ToolTurnRunner.ToolResultTextKey]?.Type == JTokenType.String
+            ? toolReplayChars : Math.Min(toolReplayChars, ToolConstants.MaxReplayedToolResultChars);
+        return Cut(SavedResultText(call), limit);
+    }
+
+    /// <summary>The complete saved payload, before replay limits.</summary>
+    internal static string SavedResultText(JObject call)
+    {
         if (call[Services.ToolTurnRunner.ToolResultTextKey] is JValue { Type: JTokenType.String } exact)
         {
-            return Cut(exact.ToString(), toolReplayChars);
+            return exact.ToString();
         }
-        string resultText = call["result"] is { Type: not JTokenType.Null } result
+        return call["result"] is { Type: not JTokenType.Null } result
             ? result.Type == JTokenType.String ? result.ToString() : result.ToString(Newtonsoft.Json.Formatting.None)
             : NoResultStandIn;
-        return Cut(resultText, Math.Min(toolReplayChars, ToolConstants.MaxReplayedToolResultChars));
     }
 
     /// <summary>The characters a request with these instructions, messages and tool definitions carries: what <see cref="Services.Context.TokenCalibrationService"/>
