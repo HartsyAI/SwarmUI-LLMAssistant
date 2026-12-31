@@ -47,6 +47,19 @@ public class SmartToolSelectionTests
     }
 
     [Fact]
+    public void NamedFilesAndMultilingualRequestsKeepTheirInputTools()
+    {
+        List<JObject> tools = [Tool("file_read"), Tool("generate_image"), Tool("swarm_docs"), Tool("web_search")];
+        foreach (string request in new[] { "Draw from reference.md", "Dibuja una imagen del archivo", "Dessine le fichier", "Zeichne ein Bild aus der Datei" })
+        {
+            List<JObject> selected = SmartToolSelection.Select(tools, Thread(request), null, null);
+            Assert.Equal(tools.Take(2), selected);
+        }
+        Assert.Same(tools, SmartToolSelection.Select(tools, Thread("Tell me about MD"), null, null));
+        Assert.Same(tools[3], Assert.Single(SmartToolSelection.Select(tools, Thread("Météo à Paris"), null, null)));
+    }
+
+    [Fact]
     public void CompoundRequestsKeepAllRelevantGroupsAndTheActiveBranchWins()
     {
         List<JObject> tools = [Tool("generate_image"), Tool("swarm_docs"), Tool("list_loras"), Tool("memory_read")];
