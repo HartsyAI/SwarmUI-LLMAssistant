@@ -111,7 +111,7 @@ public static class SettingsService
         ["expanded"] = false,
         ["buttons"] = new JObject
         {
-            [InstructionIds.Companion + "_ask"] = true,
+            ["ask"] = true,
             ["critique_last_image"] = true,
             ["help_with_prompt"] = true,
             ["suggest_preset"] = true,
@@ -174,11 +174,28 @@ public static class SettingsService
         MergeNullValueHandling = MergeNullValueHandling.Merge
     };
 
+    /// <summary>Normalize each layer before merging, so a saved legacy choice takes precedence over
+    /// the default. The editor's current key wins when both were stored by an older build.</summary>
+    internal static void NormalizeCompanionButtons(JObject settings)
+    {
+        const string legacyKey = InstructionIds.Companion + "_ask";
+        if (settings["companion"] is JObject companion && companion["buttons"] is JObject buttons
+            && buttons[legacyKey] is JValue { Type: JTokenType.Boolean } previous)
+        {
+            if (buttons["ask"] is not JValue { Type: JTokenType.Boolean })
+            {
+                buttons["ask"] = previous.Value<bool>();
+            }
+            buttons.Remove(legacyKey);
+        }
+    }
+
     /// <summary>Gets the current settings, merged with defaults for any missing keys.</summary>
     public static JObject GetSettings()
     {
         string raw = GenericDataCache.Get(Program.Sessions.GenericSharedUser, DataName, ConfigKey);
         JObject settings = string.IsNullOrEmpty(raw) ? new JObject() : JObject.Parse(raw);
+        NormalizeCompanionButtons(settings);
         JObject result = DefaultSettings; // already a fresh clone per call
         result.Merge(settings, MergeSettings);
         if (result["tools"]?[ToolConstants.SwarmDocs] is JObject docs && docs.Value<string>("description") == Tools.BuiltIn.SwarmDocsTool.LegacyDescription)
@@ -242,7 +259,9 @@ public static class SettingsService
         }
         try
         {
-            return JObject.Parse(raw);
+            JObject personal = JObject.Parse(raw);
+            NormalizeCompanionButtons(personal);
+            return personal;
         }
         catch
         {

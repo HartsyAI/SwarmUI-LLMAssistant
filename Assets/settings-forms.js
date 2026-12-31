@@ -7,36 +7,40 @@ class LLMASettingsForms {
 
     /** Builds every form once. Safe to call again: a form that already has content is left alone. */
     build() {
+        let defaults = LLMA_DEFAULT_SETTINGS.parameters;
         this.fill('llma-settings-general-form', [
-            this.group('llma_general_generation', 'Generation', 'How replies are generated. A chat can override these from the sliders button in its top bar, and an assistant can override them too.', [
-                this.slider('llma-s-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', 0.8, 0, 2, 0.05),
-                this.number('llma-s-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
-                this.slider('llma-s-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0, 1, 0.05),
-                this.number('llma-s-seed', 'Seed', 'Makes replies repeatable on providers that support it. -1 means random.', -1, -1, 2147483647, 1),
-                this.number('llma-s-context', 'Context Messages', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. 0 sets no message count limit; the token budget may still shorten the history.', 0, 0, 200, 1),
-                this.number('llma-s-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory, 1 to 4. 0 means not set. Other models ignore it.', 0, 0, 4, 1),
-                this.checkbox('llma-s-stream', 'Stream', 'Show a reply as it is written instead of all at once.', true),
-                this.slider('llma-s-image-max', 'Vision Image Max Size', 'Longest edge, in pixels, an attached image is shrunk to before it is sent. Lower means fewer vision tokens.', 1536, 256, 2048, 128)
-            ]),
-            this.group('llma_general_context', 'Context', 'How a long chat is kept within the model\'s memory. When it grows near the limit, the start of it is replaced by a short summary the model writes, so the chat can go on.', [
-                this.number('llma-s-context-window', 'Context Window', 'The most tokens the model can hold, if you know better than the model\'s own listing. 0 uses the model\'s figure, and with none known, chats are never shortened on their own.', 0, 0, 2000000, 1024),
-                this.checkbox('llma-s-auto-compact', 'Shorten Long Chats', 'Summarize the start of a chat on its own when it nears the limit. You can also type /compact in a chat.', true),
-                this.slider('llma-s-compact-threshold', 'Shorten At', 'The share of the context window a chat may fill before it is shortened.', 0.8, 0.5, 0.95, 0.05)
-            ]),
-            llmaChatDocuments.settingsGroup(this),
-            this.group('llma_general_images', 'Image generation', 'What the assistant\'s generate_image tool uses when a chat does not say. Saved with Save & Close.', [
-                this.dropdown('llma-s-image-default-model', 'Default Image Model', 'The image model generate_image uses when no preset, model argument or params name one. Leave it on none and the assistant lists your models and picks one.', [''], '', ['(none)']),
-                this.number('llma-s-image-batch-max', 'Most Images Per Call', 'The most images one generate_image call may make (1 to 16). A server limit: only an admin (llm_shared_write) can change it.', 4, 1, 16, 1)
-            ]),
-            this.group('llma_general_interface', 'Interface', 'Place LLM model files in Models/llm/. Configure an LLM backend under Server > Backends.', [
+            this.group('llma_general_generation', 'Reply defaults', 'These settings apply unless you choose different values for an assistant or an individual chat.', this.replyFields(false)),
+            this.group('llma_general_interface', 'Interface', 'Choose how to send messages and display replies.', [
                 this.checkbox('llma-s-markdown', 'Markdown Rendering', 'Render replies as formatted text.', true),
-                this.checkbox('llma-s-enter-send', 'Enter to Send', 'Enter sends the message and Shift+Enter makes a new line. Off swaps them. Ctrl+Enter always sends.', true),
+                this.checkbox('llma-s-enter-send', 'Enter to Send', 'When on, Enter sends and Shift+Enter starts a new line. When off, Enter starts a new line. Use Ctrl+Enter or Cmd+Enter to send.', true),
                 this.checkbox('llma-s-show-tokens', 'Show Token Count', 'Show token counts and costs above the chat and under replies.', true)
+            ])
+        ]);
+        this.fill('llma-settings-context-form', [
+            this.group('llma_general_context', 'Chat history', 'These defaults apply unless a model or chat has its own settings.', [
+                this.number('llma-s-context-window', 'Context Window', 'Guides how much chat history to keep. Use 0 for the model’s reported limit. Set a working window for a specific model to reserve space for the full reply.', defaults.contextWindow, 0, 2000000, 1024),
+                this.number('llma-s-context', 'Message limit', 'Maximum recent conversation messages, including the current message. A saved summary may also be sent. Set 0 for no message count limit. The token budget still applies.', defaults.maxContextMessages, 0, 200, 1),
+                this.checkbox('llma-s-auto-compact', 'Shorten Long Chats', 'Automatically summarize older messages near the token limit. You can also type /compact in a chat.', defaults.autoCompact),
+                this.slider('llma-s-compact-threshold', 'Shorten At', 'The share of the context window to use before summarizing. For example, 0.8 means 80%.', defaults.compactThreshold, 0.5, 0.95, 0.05)
+            ])
+        ]);
+        this.fill('llma-settings-attachments-form', [
+            this.group('llma_general_vision', 'Images sent to the model', 'Resize attached images to limit how much space they use in a request.', [
+                this.slider('llma-s-image-max', 'Vision Image Max Size', 'Longest edge in pixels. A smaller image uses fewer vision tokens but may lose detail.', defaults.imageMaxDimension, 256, 2048, 128)
+            ]),
+            llmaChatDocuments.settingsGroup(this)
+        ]);
+        this.fill('llma-settings-images-form', [
+            this.group('llma_general_images', 'Image generation', 'Choose your preferred image model. The server limit applies to everyone.', [
+                this.dropdown('llma-s-image-default-model', 'Default Image Model', 'Your default when the assistant generates an image without a specific model or preset. Leave it unset to use the shared default if available.', [''], '', ['(none)']),
+                this.number('llma-s-image-batch-max', 'Most Images Per Call (server limit)', 'This limit applies to all users. Only an administrator can change it.', 4, 1, 16, 1)
             ])
         ]);
         this.fill('llma-settings-companion-form', [
             this.group('llma_companion_main', 'Floating Companion', 'A small in-page helper that floats over the SwarmUI UI. Ask it a quick question, send it your last image for a critique, or get prompt suggestions.', [
-                this.checkbox('llma-s-companion-enabled', 'Enable Companion', 'Show the floating helper.', false),
+                this.checkbox('llma-s-companion-enabled', 'Enable Companion', 'Show the floating helper.', false)
+            ]),
+            this.group('llma_companion_appearance', 'Appearance', 'Choose who replies and where the companion appears.', [
                 this.dropdown('llma-s-companion-persona', 'Persona', 'Which assistant speaks as the companion. By default it follows your active assistant.', [''], '', ['(Use my active assistant)']),
                 this.dropdown('llma-s-companion-corner', 'Snap Corner', 'Which corner of the page the companion rests in.', ['bottom-right', 'bottom-left', 'top-right', 'top-left'], 'bottom-right', ['Bottom-right', 'Bottom-left', 'Top-right', 'Top-left']),
                 this.slider('llma-s-companion-opacity', 'Opacity', 'How see-through the companion is.', 0.95, 0.4, 1, 0.05)
@@ -49,8 +53,8 @@ class LLMASettingsForms {
                 this.checkbox('llma-s-companion-btn-explain', 'Explain a feature', 'Open an inline question; the companion looks up the answer in SwarmUI\'s bundled docs.', true),
                 this.checkbox('llma-s-companion-btn-tip', 'Daily tip', 'Show one quick, useful SwarmUI tip.', true)
             ]),
-            this.group('llma_companion_chatter', 'Ambient Chatter', 'Lets the companion speak up on its own. Each trigger has its own switch; Quiet Mode is a master mute that overrides all of them.', [
-                this.checkbox('llma-s-companion-chat-quiet', 'Quiet Mode (master mute)', 'Keeps the overlay visible but suppresses every unsolicited message.', false),
+            this.group('llma_companion_chatter', 'Notifications', 'Choose when the companion can speak up without being asked.', [
+                this.checkbox('llma-s-companion-chat-quiet', 'Quiet Mode', 'Mute all notifications while keeping the companion available. Your notification preferences are preserved.', false),
                 this.checkbox('llma-s-companion-chat-greeting', 'Greet on session start', 'Say hi once per browser session when you first load SwarmUI.', true),
                 this.checkbox('llma-s-companion-chat-reactions', 'React to generations', 'One-line comment after a Generate-tab image finishes (throttled and capped).', false),
                 this.checkbox('llma-s-companion-chat-idle', 'Idle nudges', 'Pipe up after you have been idle for the number of minutes below.', false),
@@ -61,13 +65,54 @@ class LLMASettingsForms {
                 this.number('llma-s-companion-chat-qh-end', 'Quiet hours end', 'Hour the quiet period ends, 0 to 23.', 8, 0, 23, 1)
             ])
         ]);
-        this.fill('llma-params-form', [
-            this.slider('llma-p-temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', 0.8, 0, 2, 0.05),
-            this.number('llma-p-max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', 4096, 1, 32768, 1),
-            this.slider('llma-p-top-p', 'Top P', 'Nucleus sampling: only the most likely words that add up to this share of the probability are considered.', 0.9, 0.05, 1, 0.05),
-            this.number('llma-p-context', 'Message limit', 'Maximum recent conversation messages, including the current message; a saved summary may also be sent. This is not a token limit. 0 uses the general Context Messages setting. The token budget may still shorten the history; configure it under Settings > Models > Working Context Window.', 0, 0, 200, 1),
-            this.number('llma-p-loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory. 0 means not set. Other models ignore it.', 0, 0, 4, 1)
-        ]);
+        this.fill('llma-params-form', this.replyFields(true));
+        for (let id of ['auto-compact', 'companion-enabled', 'companion-chat-quiet', 'companion-chat-idle', 'companion-chat-qh']) {
+            document.getElementById('llma-s-' + id)?.addEventListener('change', this.refresh);
+        }
+        this.refresh();
+    }
+
+    /** Keep the two common controls visible in both scopes. A chat can override history length but cannot set a seed. */
+    replyFields(quick) {
+        let defaults = LLMA_DEFAULT_SETTINGS.parameters;
+        let prefix = quick ? 'llma-p-' : 'llma-s-';
+        let more = [
+            this.slider(prefix + 'top-p', 'Top P', 'Consider the most likely words until they reach this share of the probability. Choose a value above zero, up to 1.', defaults.topP, 0.05, 1, 0.05),
+            quick
+                ? this.number(prefix + 'context', 'Message limit', 'Maximum recent conversation messages, including the current message. A saved summary may also be sent. This is not a token limit. 0 uses the Message limit in Settings > Context by model > My defaults for all models. The token budget still applies.', 0, 0, 200, 1)
+                : this.number(prefix + 'seed', 'Seed', 'Makes replies repeatable on providers that support it. -1 means random.', defaults.seed, -1, 2147483647, 1),
+            this.number(prefix + 'loops', 'Loops', 'Recurrent-block passes for a looped model such as Nemotron Dory, 1 to 4. 0 means not set. Other models ignore it.', defaults.loops, 0, 4, 1)
+        ];
+        return [
+            this.slider(prefix + 'temperature', 'Temperature', 'How random the replies are. Lower is more focused, higher is more varied.', defaults.temperature, 0, 2, 0.05),
+            this.number(prefix + 'max-tokens', 'Max Tokens', 'The longest a reply may be, in tokens.', defaults.maxTokens, 1, 32768, 1),
+            `<details class="llma-reply-more" id="${quick ? 'llma-quick-more' : 'llma-advanced-reply'}">`
+                + `<summary class="translate">${quick ? 'More options' : 'Advanced reply options'}</summary>`
+                + `<div class="llma-reply-fields">${more.join('')}</div></details>`
+        ];
+    }
+
+    /** Only hide inactive controls. Their draft values survive changes to the switches that govern them. */
+    refresh() {
+        let checked = id => document.getElementById('llma-s-' + id)?.checked;
+        let show = (element, visible) => {
+            if (element) {
+                element.style.display = visible ? '' : 'none';
+            }
+        };
+        let field = (id, visible) => show(document.getElementById('llma-s-' + id)?.closest('.auto-input'), visible);
+        field('compact-threshold', checked('auto-compact'));
+        for (let group of ['appearance', 'actions', 'chatter']) {
+            show(document.getElementById('auto-group-llma_companion_' + group), checked('companion-enabled'));
+        }
+        let notifications = !checked('companion-chat-quiet');
+        for (let key of ['greeting', 'reactions', 'idle', 'cap', 'qh']) {
+            field('companion-chat-' + key, notifications);
+        }
+        field('companion-chat-idle-min', notifications && checked('companion-chat-idle'));
+        let quietHours = notifications && checked('companion-chat-qh');
+        field('companion-chat-qh-start', quietHours);
+        field('companion-chat-qh-end', quietHours);
     }
 
     /** Puts the built html into a container and switches its sliders on. Does nothing if the container is missing or already built. */

@@ -7,6 +7,20 @@
 (function () {
     'use strict';
 
+    /** Keep the visible help, keyboard announcement and phone keyboard in sync with the send preference. */
+    function llmaUpdateSendHint() {
+        let enterSends = LLMAState.enterToSend;
+        let hint = document.getElementById('llma-input-hint');
+        if (hint) {
+            hint.textContent = enterSends
+                ? translate('Enter to send · Shift+Enter for newline · / for tools')
+                : translate('Ctrl+Enter or Cmd+Enter to send · Enter for newline · / for tools');
+        }
+        document.getElementById('llma-send-btn')?.setAttribute('aria-keyshortcuts',
+            enterSends ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter');
+        document.getElementById('llma-input')?.setAttribute('enterkeyhint', enterSends ? 'send' : 'enter');
+    }
+
     /** Wire up the composer: send/stop buttons, textarea autoresize, attach/drop, paste. */
     function llmaSetupInput() {
         const input   = document.getElementById('llma-input');
@@ -43,7 +57,11 @@
         llmaUpdateApprovalControl();
 
         if (input) {
+            llmaUpdateSendHint();
             input.addEventListener('keydown', e => {
+                if (e.isComposing) {
+                    return;
+                }
                 // Let the "/" tool picker consume navigation/select/close keys first (plain Enter falls through).
                 if (typeof llmaPickerOnKeydown === 'function' && llmaPickerOnKeydown(e)) return;
                 if (e.key !== 'Enter' || e.shiftKey) return;
@@ -432,6 +450,7 @@
 
     // --- Public API (called by sibling files + other chat/ modules) ---
     window.llmaSetupInput        = llmaSetupInput;
+    window.llmaUpdateSendHint    = llmaUpdateSendHint;
     window.llmaSetApprovalMode   = llmaSetApprovalMode;
     window.llmaUpdateApprovalControl = llmaUpdateApprovalControl;
     window.llmaUpdateToolApprovalAvailability = llmaUpdateToolApprovalAvailability;

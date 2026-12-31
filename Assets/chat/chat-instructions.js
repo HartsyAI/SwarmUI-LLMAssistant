@@ -279,7 +279,7 @@ class LLMAInstructions {
                 let summary = document.createElement('summary');
                 summary.textContent = translate('Tools omitted for this request') + ' (' + data.omittedTools.length + ')';
                 let note = document.createElement('p');
-                note.textContent = translate('To offer every enabled tool, turn off Smart Tool Selection for this model in Settings > Models.');
+                note.textContent = translate('To offer every enabled tool, turn off Smart Tool Selection for this model in Settings > Context by model > Advanced model settings.');
                 let ids = document.createElement('p');
                 ids.textContent = data.omittedTools.join(', ');
                 details.append(summary, note, ids);

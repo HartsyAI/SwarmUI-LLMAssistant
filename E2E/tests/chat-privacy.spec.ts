@@ -98,7 +98,8 @@ test('Smart Tool Selection previews the same reduced tools that reach the model'
     let message = 'Explain SwarmUI backends';
     try {
         await llm.locator('#llma-settings-btn').click();
-        await llm.locator('#llma-settings-jump').selectOption('models');
+        await llm.locator('.llma-modal-tab[data-tab="models"]').click();
+        await llm.locator('#llma-profile-advanced > summary').click();
         await expect(llm.locator('#llma-profile-model')).toHaveValue(profile.modelId);
         await llm.locator('#llma-profile-smartTools').check();
         await llm.locator('.llma-profile-save').click();
@@ -109,7 +110,7 @@ test('Smart Tool Selection previews the same reduced tools that reach the model'
         let omitted = llm.locator('details').filter({ hasText: 'Tools omitted for this request' });
         await omitted.locator('summary').click();
         await expect(omitted).toContainText('web_search');
-        await expect(omitted).toContainText('Settings > Models');
+        await expect(omitted).toContainText('Settings > Context by model > Advanced model settings');
         let preview = llm.locator('details').filter({ hasText: 'Tool descriptions sent to the model' });
         let ids = await preview.locator('dt').allTextContents();
         expect(ids).toContain('swarm_docs');

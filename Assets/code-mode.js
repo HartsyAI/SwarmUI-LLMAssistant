@@ -30,7 +30,8 @@ class LLMACodeMode {
         this.workspaceId = '';
         this.scopeVersion = 0;
         this.workspaceChange = null;
-        this.waitingWorkspaceChoices = 0;
+        /** Only the last queued workspace choice may start panel reads. */
+        this.workspacePickSequence = 0;
         /** The chat whose workspace change is waiting for confirmation. */
         this.workspaceChangeThread = null;
         /** Control states owned temporarily by a workspace-change lock. */
@@ -869,14 +870,10 @@ class LLMACodeMode {
             return true;
         }
         let threadId = LLMAState.activeThreadId;
-        this.waitingWorkspaceChoices++;
-        try {
-            while (this.workspaceChange) {
-                await this.workspaceChange;
-            }
-        }
-        finally {
-            this.waitingWorkspaceChoices--;
+        let pick = ++this.workspacePickSequence;
+        let initialScopeVersion = this.scopeVersion;
+        while (this.workspaceChange) {
+            await this.workspaceChange;
         }
         if (threadId != LLMAState.activeThreadId) {
             return false;
@@ -900,6 +897,13 @@ class LLMACodeMode {
             this.fillPicker();
             this.syncWorkspaceControls();
             release();
+            // File and change listings hold server leases that would block a queued switch.
+            // If the last choice was cancelled, still draw the preceding confirmed workspace.
+            if (pick == this.workspacePickSequence && threadId == LLMAState.activeThreadId
+                && initialScopeVersion != this.scopeVersion && !this.workspaceBlocked) {
+                this.refreshChanges();
+                this.renderPanel();
+            }
         }
     }
 
@@ -1059,14 +1063,7 @@ class LLMACodeMode {
             this.changesError = null;
             this.openDiffs.clear();
             this.diffs.clear();
-            // File and change listings take read leases. Starting them between two picker choices
-            // would cause the server to reject the second choice as busy.
-            if (this.waitingWorkspaceChoices) {
-                return actual == requested && projectConfirmed;
-            }
-            this.refreshChanges();
         }
-        this.renderPanel();
         return actual == requested && projectConfirmed;
     }
 

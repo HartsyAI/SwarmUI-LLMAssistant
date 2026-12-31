@@ -323,13 +323,25 @@ public sealed class LlmAddendumTests
     public void TheAssistantEditorOnlyWritesItsOwnValueWhenItHadOneOrTheUserChangedIt()
     {
         string script = Read("Assets", "llmassistant.js");
-        int save = At(script, "function llmaReadAssistantDraft");
-        Assert.Contains("const assistant = llmaReadAssistantDraft(name);", script);
-        int write = At(script, "assistant.promptAddendum =", save);
-        Assert.True(save > 0 && write > save);
-        string guard = script[Math.Max(save, write - 160)..write];
-        Assert.Contains("_editingPromptAddendumOwn", guard);
-        Assert.Contains("_editingPromptAddendumTouched", guard);
+        string FunctionBody(string name)
+        {
+            int start = At(script, $"function {name}(");
+            Assert.True(start >= 0, $"Missing editor function {name}");
+            int end = At(script, "\n}", start);
+            Assert.True(end > start, $"Missing end of editor function {name}");
+            return script[start..end];
+        }
+
+        // Follow the actual save path. A call from preview or dirty checking alone is insufficient.
+        string save = FunctionBody("llmaSaveAssistantFromEditor");
+        Assert.Contains("payload = llmaAssistantPayload()", save);
+        Assert.Contains("llmaRequest('LLMAssistantSaveAssistant', payload)", save);
+        string payload = FunctionBody("llmaAssistantPayload");
+        Assert.Contains("assistant = llmaReadAssistantDraft(name)", payload);
+        Assert.Contains("return { assistant,", payload);
+        string draft = FunctionBody("llmaReadAssistantDraft");
+        Assert.Matches(@"if\s*\(LLMAState\._editingPromptAddendumOwn\s*\|\|\s*LLMAState\._editingPromptAddendumTouched\)\s*\{\s*assistant\.promptAddendum\s*=", draft);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(draft + payload + save, @"assistant\.promptAddendum\s*=(?!=)"));
     }
 
     // ---- what a turn is told about, as the real function decides it ----

@@ -1028,6 +1028,21 @@ video.llma-msg-image {
     .llma-chip-anchor .llma-model-chip { min-width: 0; max-width: min(200px, 100%); }
     .llma-model-compact .llma-chip-anchor ~ .llma-send-btn, .llma-model-compact .llma-chip-anchor ~ .llma-stop-btn { margin-left: 0; }
 }
+/* Keep the two states readable without shrinking the touch targets or pushing Send to a third row. */
+@media (max-width: 460px) {
+    .llma-container .llma-input-wrap { padding-inline: 7px; }
+    .llma-container .llma-input-actions { gap: 2px; }
+    .llma-container .llma-input-actions .llma-thinking-toggle-btn {
+        flex-direction: column;
+        justify-content: center;
+        gap: 1px;
+        padding-inline: 4px;
+        height: 44px;
+        line-height: 1.15;
+    }
+    .llma-input-actions .llma-thinking-toggle-btn[aria-controls="llma-thinking-popover"] svg { display: none; }
+    .llma-container.llma-model-compact .llma-input-actions .llma-chip-anchor { min-width: 78px; }
+}
 /* A touch keyboard has no Shift+Enter or "/" shortcut to point out, and a phone has no version badge to keep clear of. */
 @media (pointer: coarse) {
     .llma-input-hint { display: none; }

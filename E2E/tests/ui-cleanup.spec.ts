@@ -10,10 +10,15 @@ const userRows = (page: Page) => page.locator('#llma-messages .llma-msg-row.user
 const replyRows = (page: Page) => page.locator('#llma-messages .llma-msg-row.assistant');
 const tab = (page: Page, name: string) => page.locator(`.llma-modal-tab[data-tab="${name}"]`);
 
+async function chooseSection(page: Page, name: string) {
+    if (await page.locator('#llma-nav-toggle').isVisible()) await page.locator('#llma-nav-toggle').click();
+    await tab(page, name).click();
+}
+
 async function openSettings(page: Page, name = 'general') {
     await page.locator('#llma-settings-btn').click();
     await expect(page.locator('#llma-settings-overlay')).toBeVisible();
-    await tab(page, name).click();
+    await chooseSection(page, name);
 }
 
 /** What a reply shows, in order: its reasoning blocks, tool groups and text. */
@@ -36,52 +41,90 @@ const ROUNDS = [
     { text: '<think>now I answer</think>\n\nThe answer.' }
 ];
 
-// ---- the settings dialog ----
+// ---- the settings page ----
 
 for (let size of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
-    test(`the settings dialog fits a ${size.width}x${size.height} window, and its footer stays in view on long tabs`, async ({ llm }) => {
+    test(`the settings page fits a ${size.width}x${size.height} window with visible navigation and actions`, async ({ llm }) => {
         await llm.setViewportSize(size);
         await openSettings(llm);
         for (let name of ['general', 'tools', 'companion']) {
-            await tab(llm, name).click();
-            await expect(llm.locator(name == 'companion' ? '#llma-settings-save' : '#llma-settings-reset')).toBeInViewport({ ratio: 1 });
+            await chooseSection(llm, name);
+            if (name == 'tools') {
+                await expect(llm.locator('.llma-settings-footer')).toBeHidden();
+            }
+            else {
+                await expect(llm.locator('#llma-settings-save')).toBeInViewport({ ratio: 1 });
+            }
             await expect(llm.locator('#llma-settings-close')).toBeInViewport({ ratio: 1 });
-            await expect(tab(llm, name)).toBeInViewport({ ratio: 0.9 });
+            await expect(llm.locator('#llma-section-title')).toBeInViewport({ ratio: 1 });
+            if (size.width > 760) await expect(tab(llm, name)).toBeInViewport({ ratio: 0.9 });
         }
-        let box = (await llm.locator('.llma-settings-modal').boundingBox())!;
+        let box = (await llm.locator('.llma-settings-layout').boundingBox())!;
         expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.y + box.height).toBeLessThanOrEqual(size.height + 0.5);
         // The content is what scrolls.
-        await tab(llm, 'general').click();
-        expect(await llm.locator('.llma-settings-modal .llma-modal-body').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+        await chooseSection(llm, 'general');
+        let body = llm.locator('.llma-settings-layout .llma-modal-body');
+        await llm.locator('#llma-advanced-reply summary').click();
+        await llm.locator('.llma-reset-area summary').click();
+        await llm.locator('#llma-settings-reset').scrollIntoViewIfNeeded();
+        await expect(llm.locator('#llma-settings-reset')).toBeInViewport();
+        await expect(llm.locator('#llma-settings-save')).toBeInViewport();
+        expect(await body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     });
 }
 
-test('on a phone the settings tabs are one row that scrolls, and the tab showing is brought into view', async ({ llm }) => {
+test('on a phone the section list is searchable and can be dismissed with Escape', async ({ llm }) => {
     await llm.setViewportSize({ width: 390, height: 844 });
     await openSettings(llm);
-    let tops = await llm.locator('.llma-modal-tab').evaluateAll(tabs => [...new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top)))]);
-    expect(tops).toHaveLength(1);
-    expect((await llm.locator('#llma-settings-overlay .llma-modal-tabs').boundingBox())!.height).toBeLessThan(70);
+    await llm.locator('#llma-nav-toggle').click();
+    let search = llm.locator('#llma-settings-search');
+    await expect(search).toBeFocused();
+    await search.fill('xyzabcd');
+    await expect(llm.locator('.llma-nav-empty')).toBeVisible();
+    await llm.keyboard.press('Escape');
+    await expect(search).toHaveValue('');
+    await llm.keyboard.press('Escape');
+    await expect(search).toBeHidden();
+    await llm.locator('#llma-nav-toggle').click();
+    await search.fill('permissions');
     // The tool cards are one column, not two with the second cut off.
     await tab(llm, 'tools').click();
     await expect(llm.locator('.llma-tool-list-item').nth(1)).toBeAttached();
-    expect(await llm.locator('.llma-settings-modal .llma-modal-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await llm.locator('.llma-settings-layout .llma-modal-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await llm.locator('.llma-tool-list-item').evaluateAll(cards => new Set(cards.map(c => Math.round(c.getBoundingClientRect().left))).size)).toBe(1);
-    await tab(llm, 'companion').click();
-    await expect(tab(llm, 'companion')).toBeInViewport({ ratio: 1 });
+    await chooseSection(llm, 'companion');
+    await expect(llm.locator('#llma-settings-companion')).toBeInViewport();
     await llm.locator('#llma-settings-close').click();
     await llm.locator('#llma-settings-btn').click();
-    await expect(tab(llm, 'companion')).toBeInViewport({ ratio: 1 });
+    await expect(llm.locator('#llma-section-title')).toHaveText('Companion');
 });
 
-// Who may write the shared settings resets those (their own stay); anyone else resets their own. Each shows where it changes something.
-const SAVE_ON = ['general', 'companion'];
-const RESET_ON = {
-    shared: ['general', 'assistants', 'tools', 'hooks', 'mcp'],
-    own: ['general', 'assistants', 'tools', 'hooks', 'skills', 'prompt-styles', 'usage', 'companion']
-};
-const TABS = ['general', 'assistants', 'tools', 'hooks', 'mcp', 'skills', 'prompt-styles', 'schedules', 'knowledge', 'memory', 'usage', 'companion'];
+test('the mobile section list protects an assistant draft on navigation and exit', async ({ llm }) => {
+    await llm.setViewportSize({ width: 390, height: 844 });
+    await openSettings(llm, 'assistants');
+    await llm.locator('#llma-create-asst-btn').click();
+    await llm.locator('#llma-asst-name').fill('Unfinished assistant');
+    await llm.locator('#llma-nav-toggle').click();
+    let prompts: string[] = [];
+    llm.on('dialog', async dialog => {
+        prompts.push(dialog.message());
+        if (prompts.length < 3) await dialog.dismiss();
+        else await dialog.accept();
+    });
+    await tab(llm, 'tools').click();
+    await llm.locator('#llma-settings-close').click();
+    await llm.keyboard.press('Escape');
+    await expect(llm.locator('#llma-asst-name')).toBeVisible();
+    await expect(llm.locator('#llma-asst-name')).toHaveValue('Unfinished assistant');
+    await llm.locator('#llma-settings-close').click();
+    await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
+    expect(prompts).toHaveLength(3);
+});
+
+// Reset always lives on General. Only users with shared write access have the additional shared reset.
+const SAVE_ON = ['general', 'attachments', 'images', 'companion'];
+const TABS = ['general', 'models', 'attachments', 'companion', 'assistants', 'prompt-styles', 'tools', 'images', 'skills', 'hooks', 'mcp', 'knowledge', 'memory', 'schedules', 'usage'];
 
 for (let layer of ['shared', 'own'] as const) {
     test(`each footer button shows only where it applies, resetting the ${layer} settings`, async ({ llm }) => {
@@ -96,13 +139,17 @@ for (let layer of ['shared', 'own'] as const) {
         await openSettings(llm);
         let save = llm.locator('#llma-settings-save');
         let reset = llm.locator('#llma-settings-reset');
-        await expect(reset).toHaveText(layer == 'own' ? 'Reset My Defaults' : 'Reset Shared Defaults');
+        let sharedReset = llm.locator('#llma-settings-reset-shared');
+        await llm.locator('.llma-reset-area > summary').click();
+        await expect(reset).toHaveText('Reset My Defaults');
+        if (layer == 'shared') await expect(sharedReset).toHaveText('Reset Shared Defaults');
         for (let name of TABS) {
             await tab(llm, name).click();
             let saves = SAVE_ON.includes(name);
-            let resets = RESET_ON[layer].includes(name);
+            let resets = name == 'general';
             await expect(save, `Save & Close on ${name}`).toBeVisible({ visible: saves });
-            await expect(reset, `Reset on ${name}`).toBeVisible({ visible: resets });
+            await expect(reset, `Personal reset on ${name}`).toBeVisible({ visible: resets });
+            await expect(sharedReset, `Shared reset on ${name}`).toBeVisible({ visible: resets && layer == 'shared' });
             await expect(llm.locator('.llma-settings-footer'), `footer on ${name}`).toBeVisible({ visible: saves || resets });
         }
     });
@@ -123,6 +170,7 @@ test('an unsaved change can still be saved from any tab', async ({ llm }) => {
     await expect(llm.locator('.llma-settings-footer')).toBeHidden();
     // An unsaved price does the same, until its own button saves it.
     await tab(llm, 'usage').click();
+    await llm.locator('#llma-usage-costs > summary').click();
     await llm.locator('#llma-usage-currency').fill('GBP');
     await tab(llm, 'schedules').click();
     await expect(llm.locator('#llma-settings-save')).toBeVisible();

@@ -511,29 +511,36 @@ test('Escape closes each popover and puts focus back on its button', async ({ ll
     await expect(llm.locator('.llma-branch-label')).toBeFocused();
 });
 
-test('a dialog keeps Tab inside, and closing it returns focus to what opened it', async ({ llm }) => {
+test('settings use vertical keyboard navigation, preserve the draft and return focus to the opener', async ({ llm }) => {
+    await llm.locator('#llma-input').fill('Unsent chat message');
     await llm.locator('#llma-settings-btn').focus();
     await llm.keyboard.press('Enter');
     await expect(llm.locator('#llma-settings-close')).toBeFocused();
-    for (let i = 0; i < 40; i++) {
-        await llm.keyboard.press(i % 8 == 7 ? 'Shift+Tab' : 'Tab');
-        expect(await llm.evaluate(() => !!document.activeElement?.closest('#llma-settings-overlay'))).toBe(true);
-    }
+    await llm.keyboard.press('Tab');
+    await expect(llm.locator('#llma-settings-search')).toBeFocused();
+    await expect(llm.locator('#llma-announcer')).toHaveCSS('visibility', 'visible');
     let general = llm.locator('.llma-modal-tab[data-tab="general"]');
     await general.focus();
-    await llm.keyboard.press('ArrowRight');
+    await llm.keyboard.press('ArrowDown');
     let models = llm.locator('.llma-modal-tab[data-tab="models"]');
     await expect(models).toBeFocused();
     await expect(models).toHaveAttribute('aria-selected', 'true');
-    await llm.keyboard.press('ArrowRight');
+    await llm.locator('#llma-settings-search').fill('personas');
+    await llm.locator('#llma-settings-search').press('Enter');
     let assistants = llm.locator('.llma-modal-tab[data-tab="assistants"]');
-    await expect(assistants).toBeFocused();
+    await expect(llm.locator('#llma-settings-search')).toHaveValue('');
     await expect(assistants).toHaveAttribute('aria-selected', 'true');
     await expect(llm.locator('#llma-settings-assistants')).toBeVisible();
     await expect(llm.locator('#llma-settings-assistants')).toHaveAttribute('role', 'tabpanel');
+    await llm.keyboard.press('Control+k');
+    await expect(llm.locator('#llma-settings-search')).toBeFocused();
+    await llm.locator('#llma-settings-search').fill('Documents');
+    await llm.keyboard.press('Enter');
+    await expect(llm.locator('#llma-settings-knowledge')).toBeVisible();
     await llm.keyboard.press('Escape');
     await expect(llm.locator('#llma-settings-overlay')).toBeHidden();
     await expect(llm.locator('#llma-settings-btn')).toBeFocused();
+    await expect(llm.locator('#llma-input')).toHaveValue('Unsent chat message');
 });
 
 test('the first-run guide keeps keyboard focus when it redraws, and says what happened', async ({ llm }) => {
