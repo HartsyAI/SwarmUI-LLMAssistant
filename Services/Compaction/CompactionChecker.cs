@@ -10,7 +10,7 @@ public static class CompactionChecker
 {
     /// <summary>Short original statements can supply exact quantities and identifiers a model paraphrased away.
     /// Quote only covered user text, newest messages first. Never expand the estimated summary budget.</summary>
-    internal static string WithExcerpts(string summary, IReadOnlyList<JObject> covered, int maxTokens, double ratio)
+    internal static string WithExcerpts(string summary, IReadOnlyList<JObject> covered, int maxTokens, double ratio, string previous = null, IReadOnlyList<JObject> path = null)
     {
         const string heading = "\n\nEarlier user excerpts (details may have changed)";
         int remaining = Math.Min(384, (int)Math.Floor(maxTokens / ratio) - summary.Length) - heading.Length;
@@ -24,7 +24,7 @@ public static class CompactionChecker
                 continue;
             }
             string text = message["content"].ToString();
-            if (text.Length < 512)
+            if (text.Length < 512 && !Ticket.IsMatch(text))
             {
                 continue;
             }
@@ -52,6 +52,31 @@ public static class CompactionChecker
                 remaining -= line.Length + 3;
             }
         }
+        // Carry only prior quoted lines still present verbatim in an original user message on this branch.
+        // Never resurrect omitted content from the entire covered history.
+        int marker = previous?.LastIndexOf(heading.TrimStart(), StringComparison.Ordinal) ?? -1;
+        if (marker >= 0 && path is not null && remaining >= 11)
+        {
+            string tail = previous[(marker + heading.TrimStart().Length)..];
+            if (tail.Length <= 384)
+            {
+                foreach (string row in tail.Split('\n'))
+                {
+                    if (!row.StartsWith("> ", StringComparison.Ordinal) || row.Length is < 10 or > 162 || row.Length + 1 > remaining)
+                    {
+                        continue;
+                    }
+                    string line = row[2..];
+                    if (!quotes.Contains(line) && References.Matches(line).Any(m => !known.Contains(m.Value))
+                        && path.Any(m => m.Value<string>("role") == "user" && m["content"]?.Type == JTokenType.String
+                            && m.Value<string>("content").Contains(line, StringComparison.Ordinal)))
+                    {
+                        quotes.Add(line);
+                        remaining -= row.Length + 1;
+                    }
+                }
+            }
+        }
         if (quotes.Count == 0)
         {
             return summary;
@@ -62,6 +87,9 @@ public static class CompactionChecker
 
     /// <summary>Small models sometimes return only the placeholder requested for empty sections.</summary>
     internal static bool IsPlaceholder(string summary) => summary.Trim().Equals("None", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Short turns often contain a case or project number that must survive a paraphrase.</summary>
+    private static readonly Regex Ticket = new(@"\b[A-Z]{3,}-[0-9]{2,}\b", RegexOptions.CultureInvariant);
 
     /// <summary>Keep decimal points and dots inside a filename intact.</summary>
     private static readonly Regex SentenceEnd = new(@"[\r\n]|[.!?](?=\s)|\z", RegexOptions.CultureInvariant);

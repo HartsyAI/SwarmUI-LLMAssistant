@@ -42,6 +42,19 @@ public class CompactionCheckerTests
     }
 
     [Fact]
+    public void RepeatedSummariesKeepOnlyVerifiedPriorUserReferences()
+    {
+        JObject ticket = new() { ["role"] = "user", ["content"] = "Use ORCHID-742 for delivery." };
+        string first = CompactionChecker.WithExcerpts("Delivery scheduled.", [ticket], 512, .25);
+        Assert.Contains("ORCHID-742", first);
+        string second = CompactionChecker.WithExcerpts("Shipped.", [], 512, .25, first + "\n> Invented FAKE-123.", [ticket]);
+        Assert.Contains("ORCHID-742", second);
+        Assert.DoesNotContain("FAKE-123", second);
+        Assert.Equal("Shipped.", CompactionChecker.WithExcerpts("Shipped.", [], 512, .25, first, []));
+        Assert.Equal("ORCHID-742 shipped.", CompactionChecker.WithExcerpts("ORCHID-742 shipped.", [], 512, .25, first, [ticket]));
+    }
+
+    [Fact]
     public void ExcerptsRespectLimitsAndAvoidRepeatingKnownReferences()
     {
         JObject message = new() { ["role"] = "user", ["content"] = new string('x', 600) + ". Delivery is on 2028-04-22. Name is IBIS." };
