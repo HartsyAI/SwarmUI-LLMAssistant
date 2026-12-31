@@ -188,6 +188,22 @@ public class ContextFitTests
     }
 
     [Fact]
+    public void ATrimDropsAnUnpairedAnswerButRespectsTheRecentFloor()
+    {
+        List<ChatMessageData> edits = Conversation(9);
+        for (int i = 1; i < edits.Count; i += 2)
+        {
+            edits[i].Role = "assistant";
+        }
+        // Eight rows fit. The first answer has lost its question.
+        ModelContextProfile profile = ModelContextProfile.Defaults with { KeepRecentMessages = 4 };
+        Assert.Equal(edits.Skip(2), TurnSetupService.FitHistory(edits, false, 1000, profile, 0));
+        Assert.Equal(edits.Skip(1), TurnSetupService.FitHistory(edits, false, 1000, profile with { KeepRecentMessages = 8 }, 0));
+        Assert.Equal(9, edits.Count);
+        Assert.Equal("assistant", edits[1].Role);
+    }
+
+    [Fact]
     public void TheOldestMessagesGoFirstAndTheNewestStay()
     {
         // 10 messages of 100 tokens in a 1000-token window. The fit plans within 900 (a tenth is headroom), so 8 fit.
