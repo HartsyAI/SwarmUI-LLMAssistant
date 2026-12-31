@@ -491,7 +491,7 @@ Enabling **SwarmUI Docs** sends the tool definition. The assistant can call it o
 
 Open **Instructions → Tool descriptions sent to the model** to see the descriptions offered in the last prepared request or the next preview. The list shows which tools the assistant could call. A call appears as a separate step in the conversation.
 
-If an image finishes but the next reply fails with a **prefill** memory error, check the saved image before requesting another one. When both models share a GPU, try **Low VRAM → Maximum** on the **HartsyInference image backend** and leave the LLM backend on Auto. This can slow down generation. On a 12 GB RTX 3060 it let Qwen3.5 4B Q8 finish the reply after generating a 768×768 SD 1.5 image. A smaller chat model or quantization can also leave more room for the reply.
+If an image finishes but the next reply fails with a **prefill** memory error, check the saved image before requesting another one. When both models share a GPU, a smaller chat model or quantization can leave more room for the reply. On a 12 GB RTX 3060, Qwen3 4B Q4 finished a reply after generating a 768×768 SD 1.5 image. Qwen3.5 4B Q8 sometimes ran out of memory even with the image backend set to Maximum memory savings.
 
 If a long edit chain runs out of KV cache, **Compact chat** beside **Retry** asks the model to summarize earlier messages. It leaves the most recent turns intact and does not retry any image generation. You can also use `/compact`. Automatic shortening uses the configured context window, so low free GPU memory can still interrupt a shorter chat. If even the summary cannot run, unload idle image models or reduce Max Tokens.
 
