@@ -15,6 +15,22 @@ public class SmartToolSelectionTests
     private static JObject Tool(string id) => new() { ["id"] = id, ["handlerId"] = id, ["isBuiltIn"] = true };
 
     [Fact]
+    public void OnlyConfirmedNativeToolsDefaultOnAndOverridesWin()
+    {
+        LLMs.LLMModelInfo info = new() { Provider = "hartsy-local", SupportsTools = true };
+        ModelContextProfile profile = ModelContextProfile.Defaults;
+        Assert.True(ContextProfileService.WithToolDefault(profile, info, null).SmartTools);
+        Assert.False(ContextProfileService.WithToolDefault(profile, info, new JObject { ["smartTools"] = false }).SmartTools);
+        Assert.False(ContextProfileService.WithToolDefault(profile, info, null,
+            new JObject { ["contextProfile"] = new JObject { ["smartTools"] = false } }).SmartTools);
+        info.SupportsTools = null;
+        Assert.False(ContextProfileService.WithToolDefault(profile, info, null).SmartTools);
+        info.SupportsTools = true;
+        info.Provider = "remote";
+        Assert.False(ContextProfileService.WithToolDefault(profile, info, null).SmartTools);
+    }
+
+    [Fact]
     public void OnlyTheChosenModelOptsInAndTheValueMustBeBoolean()
     {
         JObject entry = ContextProfileService.CleanEntry(new JObject { ["smartTools"] = true });

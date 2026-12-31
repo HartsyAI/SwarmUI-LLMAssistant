@@ -83,6 +83,8 @@ public static class TurnSetupService
             forceToolId = null;
         }
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
+        profile = ContextProfileService.WithToolDefault(profile, modelInfo,
+            string.IsNullOrEmpty(model) ? null : settings?[ContextProfileService.ModelsKey]?[model] as JObject, thread);
         List<JObject> catalog = null;
         if (profile.SmartTools && !unattended && rawInput["models"] is not JArray { Count: >= 2 })
         {
