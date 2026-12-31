@@ -51,6 +51,7 @@ public class ToolDiscoveryTests
         Assert.DoesNotContain(docs, initial);
         Assert.False(plan.Offered("web_search"));
         Assert.True(plan.Offered("swarm_docs"));
+        Assert.Contains("Already available", plan.Search(new JObject { ["query"] = "swarm_docs" }).Value<string>("message"));
     }
 
     [Fact]

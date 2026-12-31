@@ -62,6 +62,17 @@ public static class ContextProfileService
         return profile;
     }
 
+    /// <summary>Use discovery by default only when the native local template advertises tools.
+    /// Explicit chat and model choices, including false, take priority.</summary>
+    internal static ModelContextProfile WithToolDefault(ModelContextProfile profile, LLMs.LLMModelInfo info, JObject modelEntry, JObject thread = null)
+    {
+        if (thread?[ThreadKey]?["smartTools"]?.Type == JTokenType.Boolean || modelEntry?["smartTools"]?.Type == JTokenType.Boolean)
+        {
+            return profile;
+        }
+        return profile with { SmartTools = info is { Provider: "hartsy-local", SupportsTools: true } };
+    }
+
     /// <summary>The fields a per-model or chat entry may set, with the range each must be in. Anything outside it is dropped by <see cref="CleanEntry"/>.</summary>
     public static readonly (string Key, double Min, double Max)[] EntryFields =
     [

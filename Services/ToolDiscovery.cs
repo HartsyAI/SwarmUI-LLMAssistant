@@ -146,6 +146,11 @@ internal sealed class ToolDiscovery
         {
             return new JObject { ["success"] = true, ["matches"] = new JArray() };
         }
+        if (pending.Count == 0 && matches.All(t => Offered(t.Value<string>("id"))))
+        {
+            return new JObject { ["success"] = true, ["matches"] = new JArray(matches.Select(t => t.Value<string>("id"))),
+                ["message"] = "Already available. Call a matching tool directly instead of searching again." };
+        }
         List<JObject> accepted = Pack(pending.Concat(matches), Budget);
         List<JObject> found = matches.Where(t => accepted.Contains(t)).ToList();
         if (found.Count == 0)
