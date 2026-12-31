@@ -356,6 +356,7 @@ test('the chat-model section fits a phone width without scrolling sideways', asy
     await saveStyle(llm, 'a-fairly-long-style-id-for-layout', 'glob:some-very-long-model-name-pattern-*', 'Text.', { description: 'A long description that has to wrap on a narrow screen without pushing the page wider than it is.' });
     await llm.setViewportSize({ width: 375, height: 800 });
     await llm.locator('#llma-settings-btn').click();
+    await llm.locator('#llma-nav-toggle').click();
     await llm.locator('.llma-modal-tab[data-tab="prompt-styles"]').click();
     let box = llm.locator('#llma-styles-llm');
     await expect(box.locator('.llma-addenda-master')).toBeAttached();
