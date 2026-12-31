@@ -520,6 +520,15 @@ class LLMAAccessibility {
             }
             e.preventDefault();
             let tab = all[(to + all.length) % all.length];
+            // On a phone, activating a section hides the list. Let users browse with
+            // the arrow keys and commit their choice with Enter or Space.
+            if (list.closest('.llma-list-open') && document.getElementById('llma-nav-toggle')?.offsetParent) {
+                for (let item of all) {
+                    item.tabIndex = item == tab ? 0 : -1;
+                }
+                tab.focus();
+                return;
+            }
             tab.click();
             tab.focus();
         });

@@ -118,6 +118,9 @@ class LLMASettingsNavigation {
         this.filter();
         this.showList(false);
         this.page.querySelector('.llma-modal-body').scrollTop = 0;
+        if (!opening && this.toggle.offsetParent) {
+            this.title.focus({ preventScroll: true });
+        }
         if (tab.offsetParent) {
             let bounds = tab.getBoundingClientRect();
             let navBounds = this.nav.getBoundingClientRect();
