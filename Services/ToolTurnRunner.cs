@@ -504,8 +504,12 @@ public static class ToolTurnRunner
         {
             List<LLMMessage> appended = replay.Carry([.. request.Messages.Skip(baseCount).Select(LLMMessageMapping.FromAppendedTextMessage)]);
             // The round's request is the input plus what the loop appended, so its size is measured with the appended messages in it.
-            sending(input.SentChars(appended));
             ExtendedLLMInput next = input.CloneForRound(appended, request.ForceToolId);
+            if (appended.Count > 0)
+            {
+                input.Discovery?.PrepareRound(next);
+            }
+            sending(next.SentChars());
             budget?.Reserve(next);
             return SuppressLengthStoppedCalls(provider.StreamAsync(next, token), token);
         };
@@ -686,6 +690,17 @@ public static class ToolTurnRunner
                     ["success"] = false,
                     ["error"] = $"The arguments for {call.Name} were not valid JSON ({problem}). Call the tool again with its arguments as one JSON object.",
                 }.ToString(Newtonsoft.Json.Formatting.None);
+            }
+            if (input.Discovery is { } discovery)
+            {
+                if (!discovery.Offered(call.Name))
+                {
+                    return new JObject { ["success"] = false, ["error"] = "Tool unavailable this round. Use find_tools first." }.ToString(Newtonsoft.Json.Formatting.None);
+                }
+                if (call.Name == ToolDiscovery.Id)
+                {
+                    return discovery.Search(ParseObject(call.Arguments)).ToString(Newtonsoft.Json.Formatting.None);
+                }
             }
             string key = null;
             if (call.Name == "code_edit")

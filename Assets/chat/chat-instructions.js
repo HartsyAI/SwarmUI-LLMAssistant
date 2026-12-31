@@ -281,6 +281,10 @@ class LLMAInstructions {
                 let note = document.createElement('p');
                 note.textContent = translate('To offer every enabled tool, turn off Smart Tool Selection for this model in Settings > Context by model > Advanced model settings.');
                 let ids = document.createElement('p');
+                if (data.budget?.toolBudget) {
+                    note.textContent = translate('The model can use find_tools to request these tools in a later round of this turn.') + ' '
+                        + translate('Approximate tool token target') + ' ' + data.budget.toolBudget + '. ' + note.textContent;
+                }
                 ids.textContent = data.omittedTools.join(', ');
                 details.append(summary, note, ids);
                 this.sections.append(details);
