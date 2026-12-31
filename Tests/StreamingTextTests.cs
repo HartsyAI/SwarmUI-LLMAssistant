@@ -5,6 +5,7 @@ using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
+using HartsyInference.Engine.Services;
 using SwarmUI.Backends;
 using Xunit;
 
@@ -96,6 +97,9 @@ public sealed class StreamingTextTests
             Assert.Equal(indexed ? dir : weight, entry.FullPath);
             Assert.Equal(entry.Id, LocalModelDiscovery.IdFor(entry.FullPath, [root.FullName]));
             Assert.Equal(LocalModelDiscovery.Mistral5Family, entry.Checkpoint.Family);
+            // Both the single-file and indexed fixtures are missing the vision encoder.
+            // Exercise the published engine probe used by discovery as well as admission.
+            Assert.False(TextService.InputCapabilities(entry.FullPath).Images);
             Assert.Equal(512, entry.Checkpoint.ContextLength);
             Assert.Equal(indexed ? 20L : 12L, entry.Checkpoint.SizeBytes);
 
@@ -266,6 +270,8 @@ public sealed class StreamingTextTests
         turn.Media.Add(still);
         Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
         turn.Media = [new LLMMediaAttachment { Data = "clip.mp4", MediaType = "video/mp4" }];
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        turn.Media = [new LLMMediaAttachment { Data = "", MediaType = "image/png" }];
         Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
         Assert.Equal(0, probes);
 
