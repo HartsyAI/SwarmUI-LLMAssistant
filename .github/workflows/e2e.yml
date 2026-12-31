@@ -45,7 +45,13 @@ jobs:
         id: specs
         working-directory: SwarmUI/src/Extensions/SwarmUI-LLMAssistant
         run: |
-          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- 'E2E/tests/*.spec.ts')
+          # Shared settings navigation affects several managers even when no spec was edited.
+          changed=$({
+            git diff --name-only --diff-filter=d HEAD^1 HEAD -- 'E2E/tests/*.spec.ts'
+            if ! git diff --quiet HEAD^1 HEAD -- Tabs/ 'Assets/*settings*' 'Assets/*memory*' 'Assets/*topbar*'; then
+              printf '%s\n' E2E/tests/{ui-cleanup,llm-addendum,memory-controls,memory-extraction}.spec.ts
+            fi
+          } | sort -u)
           files=$(echo "$changed" | sed 's|^E2E/||' | tr '\n' ' ' | xargs)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Changed specs: ${files:-none}"

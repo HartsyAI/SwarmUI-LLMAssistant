@@ -275,12 +275,12 @@ test('the Memory tab has the settings and lists the recent change with an Undo',
     await llm.locator('#llma-memx-never').fill('divorce\n/card \\d+/');
     await llm.locator('#llma-memx-save').click();
     await expect(llm.locator('#llma-memx-out')).toHaveText('Saved.');
+    await llm.locator('#llma-settings-close').click();
     await expect(llm.locator('#llma-memory-toggle-btn')).toBeVisible();
     // Kept on the server in the user's own settings.
     let saved = (await api(llm, 'LLMAssistantGetSettings')).settings;
     let settings = typeof saved === 'string' ? JSON.parse(saved) : saved;
     expect(settings.memoryExtraction).toEqual({ enabled: true, model: 'mock-model-b', neverSave: ['divorce', '/card \\d+/'] });
-    await llm.locator('#llma-settings-overlay .llma-modal-close, #llma-settings-close').first().click().catch(() => { });
 
     await setScenarios([extractor(addNurse), { match: 'I moved', rounds: [{ text: 'Congratulations.' }] }]);
     await reopen(llm);
