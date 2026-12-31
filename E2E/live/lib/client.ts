@@ -2,6 +2,21 @@
  * The session id is held here and never put in an error message, a log or the report. */
 export class SwarmClient {
     private sessionId = '';
+    private codeScopes = new Map<string, { expectedWorkspace: string, expectedScope: string }>();
+
+    /** Pin the scope once after entering Code. A later workspace change must invalidate the run. */
+    async pinCodeScope(threadId: string) {
+        let thread = (await this.ok('LLMAssistantGetThread', { threadId })).thread;
+        if (thread?.mode !== 'code' || !thread.scopeToken || (thread.workspace && thread.workspace !== 'user:default')) {
+            throw new Error('Expected a fresh Code chat in the default workspace.');
+        }
+        this.codeScopes.set(threadId, { expectedWorkspace: 'user:default', expectedScope: thread.scopeToken });
+    }
+
+    private scoped(body: object) {
+        let threadId = (body as { threadId?: string }).threadId;
+        return threadId && this.codeScopes.has(threadId) ? { ...body, ...this.codeScopes.get(threadId) } : body;
+    }
 
     /** Told when a request is given up at its time limit: SwarmUI may still be working on it. */
     onGivenUp: () => void = () => { };
@@ -46,6 +61,7 @@ export class SwarmClient {
 
     /** Calls a route and returns its reply as it is. */
     async call(route: string, body: object = {}, timeoutMs = 60_000): Promise<any> {
+        body = this.scoped(body);
         let reply = await this.post(route, { session_id: await this.session(), ...body }, timeoutMs);
         if (reply?.error_id === 'invalid_session_id') {
             this.sessionId = '';
@@ -95,7 +111,7 @@ export class SwarmClient {
                 }
             };
             let timer = setTimeout(() => fail(new Error(`${route}: no end of the reply after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
-            socket.addEventListener('open', () => socket.send(JSON.stringify({ session_id: sessionId, ...body })));
+            socket.addEventListener('open', () => socket.send(JSON.stringify({ session_id: sessionId, ...this.scoped(body) })));
             socket.addEventListener('message', event => {
                 handled = handled.then(async () => {
                     if (!ended) {

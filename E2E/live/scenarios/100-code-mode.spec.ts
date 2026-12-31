@@ -38,11 +38,7 @@ function codeApprovals(allowedWrites: string[] = []) {
 
 /** A chat in code mode with the code tools offered, or a skip with the reason. Returns the thread id. */
 async function codeChat(live: import('../lib/live').Live, label: string, required: string[]): Promise<string> {
-    let threadId = await live.createChat(label, { tools: true });
-    let mode = await live.client.call('LLMAssistantSetThreadMode', { threadId, mode: 'code' });
-    if (mode?.success === false) {
-        live.skip(`Code mode was refused: ${mode.error ?? 'no reason'}.`);
-    }
+    let threadId = await live.createChat(label, { tools: true, code: true });
     let offered = await live.offeredTools(threadId);
     live.refuseUnaskedMcp(offered);
     let missing = required.filter(tool => !offered.includes(tool));
@@ -73,19 +69,23 @@ test('100. a read-then-edit task lands in the workspace and the change journal',
             `Create a file named ${file} in the workspace containing exactly this JavaScript and nothing else:\n\nfunction greet(name) { return 'Hello, ' + name; }\n`,
             { maxTokens: 1024, requests: MAX_ROUNDS, approve: codeApprovals([file]), estimate: MAX_ROUNDS * (PROMPT_ALLOWANCE.tools + 1024), timeoutMs: config.turnTimeoutMs * 2 });
         live.expectFinished(made);
+        expect(made.approvals.some(a => a.name === 'code_write' && a.arguments.path === file && a.decision === 'allow')).toBe(true);
         expect(callNames(made), 'it wrote the fixture').toContain('code_write');
         let written = await live.client.ok('LLMAssistantReadWorkspaceFile', { threadId, path: file });
         expect(String(written.content ?? ''), 'the fixture holds the function').toContain('Hello, ');
 
         // Turn 2: a one-line change, asked for as read-then-edit.
         let edited = await live.chatTurn(threadId,
-            `Read ${file}, then change greet so it returns 'Hi, ' + name instead of 'Hello, ' + name. Keep everything else the same.`,
+            `First use code_read on ${file}. Then use code_edit on that file to replace the exact text Hello with Hi. Keep the comma, space and all other characters unchanged. Check that the edit succeeded before answering.`,
             { maxTokens: 1024, requests: MAX_ROUNDS, approve: codeApprovals([file]), estimate: MAX_ROUNDS * (PROMPT_ALLOWANCE.tools + 2048), timeoutMs: config.turnTimeoutMs * 2 });
         live.expectFinished(edited);
         let names = callNames(edited);
         live.note(`Calls: ${names.join(', ')}. Answer: "${edited.visible.slice(0, 160)}".`);
-        expect(names, 'it read before it changed').toEqual(expect.arrayContaining(['code_read']));
-        expect(names.filter(n => n === 'code_edit' || n === 'code_write').length, 'it made the change with an edit or a write').toBeGreaterThanOrEqual(1);
+        let read = names.indexOf('code_read');
+        expect(read, 'the model read the saved file').toBeGreaterThanOrEqual(0);
+        expect(names.findIndex(n => n === 'code_edit' || n === 'code_write'), 'the model read before writing').toBeGreaterThan(read);
+        expect(edited.approvals.some(a => ['code_edit', 'code_write'].includes(a.name) && a.arguments.path === file && a.decision === 'allow')).toBe(true);
+        expect(edited.toolResults.some(r => ['code_edit', 'code_write'].includes(r.name) && r.result?.success === true)).toBe(true);
         let after = await live.client.ok('LLMAssistantReadWorkspaceFile', { threadId, path: file });
         expect(String(after.content ?? ''), 'the file now greets with Hi').toContain('Hi, ');
         expect(String(after.content ?? ''), 'the old greeting is gone').not.toContain('Hello, ');

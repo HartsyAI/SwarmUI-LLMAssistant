@@ -11,4 +11,9 @@ test('a plain reply streams, ends and reports usage', async ({ live }) => {
     let saved = await live.savedReply(threadId);
     expect(saved?.content?.length ?? 0, 'the saved reply').toBeGreaterThan(0);
     expect(saved.meta.model, 'the saved reply names the model').toBe(config.chatModel);
+    let usage = saved.meta.usage;
+    expect(usage.firstOutputMs).toBeGreaterThanOrEqual(0);
+    expect(usage.turnMs).toBeGreaterThanOrEqual(usage.firstOutputMs);
+    expect(usage.turnMs).toBe(result.done.usage.turnMs);
+    expect(usage.firstOutputMs).toBe(result.done.usage.firstOutputMs);
 });
