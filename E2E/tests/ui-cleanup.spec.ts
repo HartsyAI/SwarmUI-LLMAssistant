@@ -100,6 +100,35 @@ test('on a phone the section list is searchable and can be dismissed with Escape
     await expect(llm.locator('#llma-section-title')).toHaveText('Companion');
 });
 
+test('a phone keyboard can browse filtered sections before opening one', async ({ llm }) => {
+    await llm.setViewportSize({ width: 375, height: 800 });
+    let thinking = llm.locator('#llma-thinking-toggle-btn');
+    await expect(thinking.locator('svg')).toBeVisible();
+    await expect(thinking).toHaveAccessibleName(/thinking/i);
+    await openSettings(llm);
+    await llm.locator('#llma-nav-toggle').click();
+    let search = llm.locator('#llma-settings-search');
+    for (let [term, name] of [['list files', 'tools'], ['remember', 'memory'], ['smart tool selection', 'models']]) {
+        await search.fill(term);
+        await expect(tab(llm, name)).toBeVisible();
+    }
+    await search.fill('memory');
+    let matches = llm.locator('#llma-preferences-nav [role="tab"]:visible');
+    await search.press('ArrowDown');
+    await expect(matches.first()).toBeFocused();
+    await llm.keyboard.press('ArrowDown');
+    await expect(matches.nth(1)).toBeFocused();
+    await llm.keyboard.press('End');
+    await expect(matches.last()).toBeFocused();
+    let section = await matches.last().innerText();
+    await llm.keyboard.press('Enter');
+    await expect(search).toBeHidden();
+    await expect(llm.locator('#llma-section-title')).toHaveText(section);
+    await expect(llm.locator('#llma-section-title')).toBeFocused();
+    await llm.locator('#llma-settings-close').click();
+    await expect(llm.locator('#llma-settings-btn')).toBeFocused();
+});
+
 test('the mobile section list protects an assistant draft on navigation and exit', async ({ llm }) => {
     await llm.setViewportSize({ width: 390, height: 844 });
     await openSettings(llm, 'assistants');

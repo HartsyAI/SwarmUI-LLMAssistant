@@ -17,8 +17,12 @@ class LLMASettingsNavigation {
                 let matches = this.tabs.filter(tab => !tab.hidden);
                 let first = matches.find(tab => tab.textContent.toLowerCase() == query || tab.dataset.tab == query)
                     || matches.find(tab => tab.textContent.toLowerCase().startsWith(query)) || matches[0];
-                if (e.key == 'Enter') first?.click();
-                else first?.focus();
+                if (e.key == 'Enter') {
+                    first?.click();
+                }
+                else {
+                    matches[0]?.focus();
+                }
             }
         });
         for (let tab of this.tabs) {
@@ -118,6 +122,9 @@ class LLMASettingsNavigation {
         this.filter();
         this.showList(false);
         this.page.querySelector('.llma-modal-body').scrollTop = 0;
+        if (!opening && this.toggle.offsetParent) {
+            this.title.focus({ preventScroll: true });
+        }
         if (tab.offsetParent) {
             let bounds = tab.getBoundingClientRect();
             let navBounds = this.nav.getBoundingClientRect();
