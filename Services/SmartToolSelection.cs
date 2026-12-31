@@ -13,15 +13,18 @@ internal static class SmartToolSelection
     private static readonly (string[] Cues, string[] Ids)[] Groups =
     [
         (["image", "images", "picture", "pictures", "photo", "photos", "draw", "paint", "illustrate", "render", "portrait", "caption",
-          "preset", "presets", "lora", "loras", "wildcards", "img2img", "inpaint", "checkpoint", "checkpoints"],
+          "preset", "presets", "lora", "loras", "wildcards", "img2img", "inpaint", "checkpoint", "checkpoints",
+          "imagen", "imágenes", "dibuja", "foto", "fotos", "dessine", "bild", "bilder", "zeichne"],
          [ToolConstants.GenerateImage, ToolConstants.CaptionImage, ToolConstants.FuseImageDescriptions, ToolConstants.BatchCaptionFolder,
           ToolConstants.CreateImagePreset, ToolConstants.ListPresets, ToolConstants.ListImageModels, ToolConstants.ListLoras, ToolConstants.ListWildcards]),
-        (["folder", "folders", "directory", "directories", "files", "file", "filename", "filenames", "txt", "csv", "markdown"],
+        (["folder", "folders", "directory", "directories", "files", "file", "filename", "filenames", "txt", "csv", "markdown",
+          "archivo", "archivos", "carpeta", "carpetas", "fichier", "fichiers", "dossier", "datei", "dateien", "ordner"],
          [ToolConstants.FileList, ToolConstants.FileRead, ToolConstants.FileWrite]),
-        (["web", "internet", "online", "http", "https", "url", "website", "news", "weather", "search", "latest"],
+        (["web", "internet", "online", "http", "https", "url", "website", "news", "weather", "search", "latest",
+          "noticias", "actualités", "météo", "nachrichten", "wetter"],
          [ToolConstants.WebSearch, ToolConstants.HttpRequest]),
-        (["swarmui", "swarm", "docs", "documentation", "backend", "backends"], [ToolConstants.SwarmDocs]),
-        (["remember", "memory", "recall", "memories", "preferences"], [ToolConstants.MemoryRead, ToolConstants.MemoryWrite]),
+        (["swarmui", "swarm", "docs", "documentation", "backend", "backends", "documentación", "dokumentation"], [ToolConstants.SwarmDocs]),
+        (["remember", "memory", "recall", "memories", "preferences", "recuerda", "memoria", "mémoire", "erinnere"], [ToolConstants.MemoryRead, ToolConstants.MemoryWrite]),
         (["library", "knowledge", "documents", "document", "search", "pdf"], [ToolConstants.SearchKnowledge]),
     ];
 
@@ -49,6 +52,11 @@ internal static class SmartToolSelection
             return tools;
         }
         HashSet<string> words = Regex.Matches(text, @"\w+").Select(match => match.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A named file can be the input to another tool even when "file" isn't in the request.
+        if (Regex.IsMatch(text, @"\w\.(?:md|json|ya?ml|tsv|log|xml)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            words.Add("file");
+        }
         HashSet<string> needed = [];
         HashSet<string> unrelated = [];
         foreach ((string[] cues, string[] ids) in Groups)
