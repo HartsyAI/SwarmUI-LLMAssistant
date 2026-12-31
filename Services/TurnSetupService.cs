@@ -66,7 +66,9 @@ public static class TurnSetupService
         preview?.Describe(assistantId, instructionId, modelInfo, session.User);
         preview?.Record("Assistant instructions", systemPrompt);
         // Attach the tools enabled for this assistant, unless tool calling is switched off for this thread or assistant (see EffectiveToolsEnabled).
-        bool toolsOn = ChatEndpoints.EffectiveToolsEnabled(thread, assistantId, settings, session.User);
+        // A child of a failed reply with a saved result (including regeneration of that child) is text only.
+        bool finishReply = MessageActions.CanFinishReply(MessageActions.Find(thread, thread.Value<string>("activeLeafId")));
+        bool toolsOn = !finishReply && ChatEndpoints.EffectiveToolsEnabled(thread, assistantId, settings, session.User);
         List<JObject> enabledTools = toolsOn
             ? ToolRegistryService.GetEnabledTools(assistantId, settings, session.User)
             : [];
@@ -74,6 +76,11 @@ public static class TurnSetupService
         enabledTools = CodeModeService.WithCodeTools(enabledTools, thread, settings, session.User);
         // A chat with skills to offer gets the skill tool and a one-line-per-skill index (see PromptAssetService).
         enabledTools = PromptAssetService.WithSkillTool(enabledTools, thread, settings, session.User, toolsOn);
+        if (finishReply)
+        {
+            enabledTools = [];
+            forceToolId = null;
+        }
         ModelContextProfile profile = ContextProfileService.Resolve(model, settings, thread);
         List<JObject> catalog = null;
         if (profile.SmartTools && !unattended && rawInput["models"] is not JArray { Count: >= 2 })
@@ -154,7 +161,14 @@ public static class TurnSetupService
         }
         PrepareTools();
         bool wouldCompact = false;
-        if (dryRun)
+        if (finishReply)
+        {
+            // Keep the exact result and the original branch intact even if compaction would normally run.
+            enabledTools = [];
+            offeredTools = [];
+            toolTokens = 0;
+        }
+        else if (dryRun)
         {
             wouldCompact = ChatEndpoints.CompactionDue(thread, settings, modelInfo, systemPrompt, toolTokens, session.User, rawInput, replyTokens, model);
         }
@@ -179,6 +193,10 @@ public static class TurnSetupService
         string effectiveMode = ApprovalPolicy.ForModel(approvalMode ?? ChatEndpoints.ResolveApprovalMode(rawInput, thread), enabledTools.Count > 0, modelInfo?.SupportsTools);
         CodeModePromptService.AddTurnNote(history, CodeModePromptService.TurnNoteFor(session.User, thread, enabledTools, effectiveMode, unattended));
         CodeModePromptService.AddTurnNote(history, RoleplayTurnNote(thread, roleplay));
+        if (finishReply)
+        {
+            history.Add(new ChatMessageData { Role = "user", Content = "Finish the reply using the saved tool results above. Do not repeat any actions." });
+        }
         // Each message's size before any trim, for the budget's recent/older split.
         List<long> fullSizes = history.Select(m => (long)MessageTokens(m, profile.ToolReplayChars, tokensPerChar)).ToList();
         long fixedTokens = CompactionPlanner.Tokens(systemPrompt, tokensPerChar) + toolTokens;
@@ -227,6 +245,10 @@ public static class TurnSetupService
         if (fitWindow < window) budget["residentKvTarget"] = fitWindow;
         if (omittedMedia > 0) budget["omittedMedia"] = omittedMedia;
         ExtendedLLMInput input = ExtendedLLMInput.CreateFromHistory(history, systemPrompt, model, session.User, profile.ToolReplayChars);
+        if (finishReply && (history.Count < 2 || history[^2].ToolCalls is not { Count: > 0 }))
+        {
+            throw new InvalidOperationException("The saved tool result does not fit in this request. Increase the chat context or message limit.");
+        }
         input.RequestSession = session;
         input.ConversationId = ChatEndpoints.ThreadConversationId(threadId);
         input.EnableThinking = enableThinking;

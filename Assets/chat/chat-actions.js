@@ -356,10 +356,17 @@ class LLMAMessageActions {
         }
         let canRetry = last.role == 'user' && last.kind != 'session_report';
         let canContinue = llmaChildrenOf(last.id).some(n => !n.unsaved);
-        if (!canRetry && !canContinue) {
+        let canFinish = last.role == 'assistant' && (last.meta?.error || last.meta?.stopReason == 'error')
+            && last.toolCalls?.some(call => call.name != 'find_tools' && call.result?.success === true);
+        if (!canRetry && !canContinue && !canFinish) {
             return;
         }
         let row = createDiv(null, 'llma-msg-tail');
+        if (canFinish) {
+            let finish = llmaCreateActionBtn(translate('Finish reply'), () => llmaRegenerateMessage(last.id, true), 'basic-button llma-msg-finish');
+            finish.title = translate('Answer from saved results without running tools again.');
+            row.appendChild(finish);
+        }
         if (canRetry && !canContinue && !this.saidBelow(container, last.id)) {
             row.appendChild(this.noReplyNote(last.id));
         }

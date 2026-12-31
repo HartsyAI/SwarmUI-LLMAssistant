@@ -237,6 +237,28 @@ test('Smart Tool Selection previews the same reduced tools that reach the model'
     }
 });
 
+test('finish a failed follow-up using the saved result without tools', async ({ llm }) => {
+    await setScenarios([
+        { match: 'Which guides exist?', rounds: [
+            { toolCalls: [{ name: 'swarm_docs', arguments: { action: 'list' } }] },
+            { error: { status: 500, message: 'Prefill failed after the lookup' } }
+        ] },
+        { match: 'Finish the reply using', rounds: [{ text: 'The guides are available.' }] }
+    ]);
+    await send(llm, 'Which guides exist?');
+    let finish = llm.locator('.llma-msg-finish');
+    await expect(finish).toBeVisible();
+    if (process.env.LLMA_SCREENSHOTS) {
+        await llm.screenshot({ path: process.env.LLMA_SCREENSHOTS + '/recover.png' });
+    }
+    await finish.click();
+    await expect(lastAssistant(llm)).toContainText('The guides are available.');
+    let recovered = (await mockRequests()).find(r => r.messages.at(-1)?.content?.startsWith('Finish the reply using'));
+    expect(recovered.tools ?? []).toHaveLength(0);
+    expect(recovered.messages.filter((m: any) => m.role === 'tool')).toHaveLength(1);
+    await expect(finish).toHaveCount(0);
+});
+
 test('prefill failures explain tool results and retain GPU and CPU figures without replaying the request', async ({ llm }) => {
     let message = 'Prefill on cuda:0 needs 5,576.06 MiB. 4,508.26 MiB available. Free 1,067.80 MiB. CPU fallback also failed. The CPU prefill phase needs 23.44 GiB of host RAM. 9.84 GiB available.';
     await setScenarios([{ match: 'read a large document', rounds: [{ error: { status: 500, message } }] }]);

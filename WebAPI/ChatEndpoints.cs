@@ -1116,6 +1116,15 @@ public static class ChatEndpoints
             if (executionLease is null) return Refuse(executionError);
             // Read again: stopping saved what the turn had.
             if (!MessageActions.TryResolveReplyPoint(ThreadStorageService.GetThread(session.User, threadId), messageId, out string replyTo, out error)) { return Refuse(error); }
+            if (rawInput["finishReply"]?.Type == JTokenType.Boolean && rawInput.Value<bool>("finishReply"))
+            {
+                thread = ThreadStorageService.GetThread(session.User, threadId);
+                if (thread?.Value<string>("activeLeafId") != messageId || !MessageActions.CanFinishReply(MessageActions.Find(thread, messageId)))
+                {
+                    return Refuse("The completed tool result is no longer the last message. Reload the chat.");
+                }
+                replyTo = messageId;
+            }
             // Move the active leaf to the turn being answered; the streamed reply appends as a new child of it.
             if (ThreadStorageService.SetActiveLeaf(session.User, threadId, replyTo) is null)
             {
