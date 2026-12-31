@@ -22,6 +22,12 @@ public sealed class LLMUsage
     /// <summary>The last round's output size.</summary>
     public long LastCompletionTokens;
 
+    /// <summary>Elapsed server time until first text, reasoning or tool call, in milliseconds.</summary>
+    public long? FirstOutputMs;
+
+    /// <summary>Wall time including tool execution and approvals, in milliseconds.</summary>
+    public long? TurnMs;
+
     /// <summary>How many rounds reported usage.</summary>
     public int Rounds;
 
@@ -69,6 +75,14 @@ public sealed class LLMUsage
             json["lastPromptTokens"] = LastPromptTokens;
             json["sentChars"] = LastSentChars;
         }
+        if (TurnMs.HasValue)
+        {
+            json["turnMs"] = TurnMs;
+            if (FirstOutputMs.HasValue)
+            {
+                json["firstOutputMs"] = FirstOutputMs;
+            }
+        }
         if (Incomplete)
         {
             json["incomplete"] = true;
@@ -86,6 +100,8 @@ public sealed class LLMUsage
         long context = obj.Value<long?>("contextTokens") ?? 0;
         return new LLMUsage
         {
+            FirstOutputMs = obj.Value<long?>("firstOutputMs"),
+            TurnMs = obj.Value<long?>("turnMs"),
             PromptTokens = obj.Value<long?>("promptTokens") ?? 0,
             CompletionTokens = obj.Value<long?>("completionTokens") ?? 0,
             CachedTokens = obj.Value<long?>("cachedTokens") ?? 0,

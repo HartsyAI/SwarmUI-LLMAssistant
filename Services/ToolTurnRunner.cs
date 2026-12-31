@@ -152,6 +152,7 @@ public static class ToolTurnRunner
         ArgumentNullException.ThrowIfNull(sink);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, ct);
         DateTime startTime = DateTime.UtcNow;
+        System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         ILLMProvider provider = ctx.VoiceRound is null ? await (ctx.ResolveProvider ?? LLMDispatcher.GetProvider)(input) : null;
         ToolTurnContext resolved = WithDefaults(ctx, input.Model, sink);
         StringBuilder fullText = new();
@@ -219,6 +220,11 @@ public static class ToolTurnRunner
                     fullText.Append("</think>");
                     roundText.Append("</think>");
                     await sink.ReasoningEnd();
+                }
+                if (chunk.Kind == TextChunkKind.NativeToolCall
+                    || (chunk.Kind is TextChunkKind.Chunk or TextChunkKind.Reasoning or TextChunkKind.Result && !string.IsNullOrEmpty(chunk.Text)))
+                {
+                    usage.FirstOutputMs ??= elapsed.ElapsedMilliseconds;
                 }
                 switch (chunk.Kind)
                 {
@@ -323,6 +329,7 @@ public static class ToolTurnRunner
             await sink.ToolNotRun(new JObject { ["id"] = entry["id"]?.ToString(), ["name"] = entry["name"]?.ToString(), ["result"] = stub });
         }
         spokenText.Append(speech.Flush());
+        usage.TurnMs = elapsed.ElapsedMilliseconds;
         usage.Incomplete = usage.Any && (reports < requests || stopReason == "error");
         // A reply whose counts are whole teaches the model's tokenizer rate (the last round's prompt tokens over what that round sent).
         if (usage.Any && !usage.Incomplete && usage.LastSentChars > 0)
