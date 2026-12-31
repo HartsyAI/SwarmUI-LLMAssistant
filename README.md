@@ -4,7 +4,9 @@ A full LLM workspace inside [SwarmUI](https://github.com/mcmonkeyprojects/SwarmU
 
 ![The LLM Assistant tab](Assets/screenshots/chat-overview.png)
 
-It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# local GGUF engine** and **any OpenAI-compatible endpoint** (OpenAI, Anthropic Claude, Ollama, LM Studio, vLLM, OpenRouter, …). Pick one under `Server > Backends` and the tab lights up.
+The built-in **local GGUF engine** needs model weights on the SwarmUI server. You can also connect to an **OpenAI-compatible endpoint** such as Ollama, LM Studio or a hosted provider.
+
+**New here?** Follow the [illustrated installation and first-chat guide](TUTORIAL.md).
 
 | | |
 |---|---|
@@ -112,8 +114,6 @@ If a build reports `NU1102` because a new HartsyInference release is missing a m
 
 Go to `Server > Backends` and leave **Show Advanced** off. Choose one of these two LLM Assistant buttons in the "Add new backend" row.
 
-![LLM backend types](Assets/screenshots/backend-types.png)
-
 | Backend type | What it is |
 |---|---|
 | **LLM: Local (HartsyInference GGUF)** | Runs `.gguf` files from `Models/llm/` in SwarmUI using the built-in C# engine. |
@@ -124,8 +124,6 @@ Each card groups its settings into sections. **Basics** starts open; **Memory** 
 Dropdowns list only what works here: the local card's **Device** and **GPU** come from the engine's own device check, and **Default Model** comes from the server. A saved value that a dropdown no longer lists stays selected, marked *(saved value)*, so saving the card never changes it behind your back. The device lists are built once per SwarmUI start, so restart SwarmUI after changing a GPU or driver.
 
 ### Local engine settings
-
-![Local LLM backend settings](Assets/screenshots/backend-local.png)
 
 The local card groups settings under **Basics**, **Memory**, **Devices and offload**, **Memory limits** and **Advanced**. New backends start with **Device** set to **Auto**. Existing backends keep their saved settings. The card shows a warning if a saved GPU or placement conflicts with a new restriction.
 
