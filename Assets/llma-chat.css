@@ -1215,7 +1215,8 @@ mark.llma-find-mark.active {
         justify-content: center;
         padding: 0;
     }
-    .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn svg { width: 18px; height: 18px; }
+    /* Below 680px the labels are hidden, so restore the bulb hidden by the compact layout. */
+    .llma-input-actions .llma-enhance-anchor .llma-thinking-toggle-btn svg { display: block; width: 18px; height: 18px; }
     .llma-input-wrap { padding-inline: 8px; }
     .llma-input-actions { column-gap: 2px; }
     .llma-input-actions .llma-input-actions-left > .llma-thinking-toggle-btn { max-width: 78px; overflow: hidden; text-overflow: ellipsis; }

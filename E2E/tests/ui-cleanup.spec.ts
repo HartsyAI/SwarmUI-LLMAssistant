@@ -102,6 +102,9 @@ test('on a phone the section list is searchable and can be dismissed with Escape
 
 test('a phone keyboard can browse filtered sections before opening one', async ({ llm }) => {
     await llm.setViewportSize({ width: 375, height: 800 });
+    let thinking = llm.locator('#llma-thinking-toggle-btn');
+    await expect(thinking.locator('svg')).toBeVisible();
+    await expect(thinking).toHaveAccessibleName(/thinking/i);
     await openSettings(llm);
     await llm.locator('#llma-nav-toggle').click();
     let search = llm.locator('#llma-settings-search');
