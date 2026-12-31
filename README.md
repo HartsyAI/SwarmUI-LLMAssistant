@@ -433,7 +433,7 @@ Each assistant has:
 
 Prompt variables are substituted at request time: `{{assistantName}}`, `{{userName}}`, `{{userProfile}}`, `{{currentDate}}`.
 
-The built-in **Swarmie** assistant is a SwarmUI-savvy helper that answers how-to questions by actually reading the bundled docs with the `swarm_docs` tool and citing them.
+The built-in **Swarmie** assistant can look up SwarmUI how-to questions with `swarm_docs`. The default instructions ask it to cite only pages it read. A citation in a reply is generated text. To verify the lookup, expand the tool call and check the path and result. The **Instructions** preview shows what the assistant was told before sending.
 
 ---
 

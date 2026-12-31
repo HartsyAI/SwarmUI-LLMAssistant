@@ -28,6 +28,14 @@ npm run test:live
 
 One scenario: add its file name, as in `npm run test:live -- 40-stop`. The report is printed at the end and saved to `E2E/.run/live/report.md`. Do not wrap a run in a time limit that kills it: clean-up and unloading happen at the end.
 
+### Check a small chat model
+
+Use an isolated SwarmUI profile and run one model at a time. Start with `10-reply` and `15-continuity` to check streaming and follow-up turns without tool schemas. Then run `20-tool-call` with an assistant that has SwarmUI Docs enabled. This test explicitly asks for the tool. It checks argument handling and the result round trip, not whether the model would choose the tool on its own.
+
+To compare prompt size, open **Instructions** in ordinary chat before sending. Record the model, assistant, tool definitions and total estimate. Enable **Settings > Context by model > Advanced model settings > Smart Tool Selection** for the same model, then preview the same text again. Check both the retained tools and **Tools omitted for this request**. Restore the original setting after testing. Unattended runs keep the original tools, so their estimates can differ.
+
+For a browser check, start a fresh chat, request a short Python function and inspect the code block. Try a second chat with the harbor scene from `15-continuity`. Check that the reply survives a reload. At phone width, open **Settings > Sections**, search for `remember`, and return to the composer. Check that the Thinking bulb is visible and that returning from settings preserves an unsent draft. Capture only disposable test chats.
+
 `npm run test:live-selftest` checks the suite's own safety rules (which backends it refuses, which image call it approves, what it deletes, unloads and counts) offline, with no server and no model.
 
 ## What is checked
@@ -35,6 +43,7 @@ One scenario: add its file name, as in `npm run test:live -- 40-stop`. The repor
 | File | Scenario |
 |---|---|
 | `10-reply` | A plain reply streams, ends, reports usage and is saved with the model's name |
+| `15-continuity` | A two-turn harbor roleplay keeps the ship name in the visible and saved reply, with tools disabled |
 | `20-tool-call` | A tool call (`swarm_docs`, forced for the first round) with arguments that parse, a result, and an answer after it |
 | `30-approval` | Ask mode: a denied `create_image_preset` call saves nothing; an allowed one saves the preset |
 | `40-stop` | Stop mid-stream: the turn ends, the partial reply is saved, the next request is answered |
