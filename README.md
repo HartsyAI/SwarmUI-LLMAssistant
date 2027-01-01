@@ -4,7 +4,9 @@ A full LLM workspace inside [SwarmUI](https://github.com/mcmonkeyprojects/SwarmU
 
 ![The LLM Assistant tab](Assets/screenshots/chat-overview.png)
 
-It ships its own LLM runtimes, so there is nothing else to install: a **pure-C# local GGUF engine** and **any OpenAI-compatible endpoint** (OpenAI, Anthropic Claude, Ollama, LM Studio, vLLM, OpenRouter, …). Pick one under `Server > Backends` and the tab lights up.
+The built-in **local GGUF engine** needs model weights on the SwarmUI server. You can also connect to an **OpenAI-compatible endpoint** such as Ollama, LM Studio or a hosted provider.
+
+**New here?** Follow the [illustrated installation and first-chat guide](TUTORIAL.md).
 
 | | |
 |---|---|
@@ -112,8 +114,6 @@ If a build reports `NU1102` because a new HartsyInference release is missing a m
 
 Go to `Server > Backends` and leave **Show Advanced** off. Choose one of these two LLM Assistant buttons in the "Add new backend" row.
 
-![LLM backend types](Assets/screenshots/backend-types.png)
-
 | Backend type | What it is |
 |---|---|
 | **LLM: Local (HartsyInference GGUF)** | Runs `.gguf` files from `Models/llm/` in SwarmUI using the built-in C# engine. |
@@ -124,8 +124,6 @@ Each card groups its settings into sections. **Basics** starts open; **Memory** 
 Dropdowns list only what works here: the local card's **Device** and **GPU** come from the engine's own device check, and **Default Model** comes from the server. A saved value that a dropdown no longer lists stays selected, marked *(saved value)*, so saving the card never changes it behind your back. The device lists are built once per SwarmUI start, so restart SwarmUI after changing a GPU or driver.
 
 ### Local engine settings
-
-![Local LLM backend settings](Assets/screenshots/backend-local.png)
 
 The local card groups settings under **Basics**, **Memory**, **Devices and offload**, **Memory limits** and **Advanced**. New backends start with **Device** set to **Auto**. Existing backends keep their saved settings. The card shows a warning if a saved GPU or placement conflicts with a new restriction.
 
@@ -267,6 +265,8 @@ The frame goes to the selected local backend on your Swarm server, which might b
 
 ## First-run guide and starter set <a id="onboarding"></a>
 
+When a model is ready, choose **Start chatting** or pick **Write an image prompt** or **Start a story**. Examples put editable text into the message box and leave existing drafts alone. Only Send submits your draft. Expand **Setup details** to check the backend again, or **Optional starter set** to add examples. If setup is incomplete, the checklist opens automatically.
+
 **The guide** opens by itself over an empty chat for a new user: one who has never dismissed it, sent a message or been seen with chats. It says what is ready, with the same numbers as the [setup check](#headless): a running **LLM backend**, a **chat model** to pick, the **tools** you can use, and **embeddings** (optional). With no backend it says to add one under `Server > Backends` and has a button that opens that page (a user who may not add backends is told to ask an administrator). It recommends no engine or provider.
 - **It blocks nothing.** The message box, chat list and settings stay usable, and the assistant gallery and chats with messages hide it. **Skip for now** closes it, **Start chatting** (shown once a message can be sent), the first reply you ask for (a message, an edit or a regenerate) or the first tool you run in a chat finishes it; **Check again** asks the backends for their models again after you changed something.
 - **Per user, and kept on the server** (`new`, `pending`, `skipped` or `completed`), apart from your settings, so a settings reset does not bring it back. A new user who already has chats is saved as `completed`, so deleting them all does not start a first run. `Settings > Chat defaults > Setup checks and getting started` > **Show the guide again** runs it for anyone.
@@ -315,12 +315,17 @@ If a saved backend or device is unavailable, Compare keeps your message unsent. 
 
 ### Long chats <a id="long-chats"></a>
 
+If the model runs out of memory while reading a request, check the error for system RAM or GPU memory (VRAM). **Compact and retry** summarizes older messages and retries an unanswered request once if the summary succeeds. **Retry** sends it again without manually shortening the chat. If a tool already succeeded, use **Finish reply** to answer from its saved result without repeating the action. If the model itself cannot load, free memory or choose a smaller model first.
+
+In Code mode, typing in **Files** filters the open folders. Press **Enter** to search the whole workspace. In ordinary Chat, use `/file_list` to browse the assistant folder. Leave the path empty to start at the top.
+
 The bar above the chat shows, as **Context**, how many **tokens** the conversation holds, out of the model's **context window**. The count is what the model itself reported for its last reply (a `~` in front means it is an estimate, for a provider that reports none). The window is what you set in `Settings > Context by model > My defaults for all models`, else what the model's own listing says; a model that states none (many local endpoints do not) shows the count without a limit, and is never shortened on its own.
 
 When a chat reaches **80%** of the window (`Shorten At`), the start of it is replaced, for the next request, by a short **summary** the model writes (`Shorten Long Chats`, on by default). The newest messages are kept as they are. You can also type **`/compact`** in the composer to do it now, and add what the summary should dwell on (`/compact keep the file names`). A marker row in the chat shows where the summary ends and opens to show its text.
 
 - Nothing is deleted. The summary is a side record on the chat, not a message in the tree, so branching, editing and deleting work as before. The full conversation stays on screen and in exports; only what is **sent to the model** is shortened.
 - A summary applies only while the messages it covers are exactly the start of the branch showing. Fork the chat before it, or edit one of those messages, and the summary quietly stops applying (the full history is sent again). A later compaction builds on the earlier summary rather than starting over.
+- Look for **Earlier user excerpts** in the summary. When space permits, the assistant quotes short sentences from long user messages or short turns with ticket IDs like ORCHID-742 if the model missed a number or uppercase identifier. Earlier quotes can carry forward if still present in the covered user messages. Excerpts use at most 384 characters including the label. They can include outdated details, so check the summary before relying on a figure or code. Roleplay and `/compact` with custom instructions skip these excerpts.
 - If writing the summary fails, the reply goes ahead with the whole chat and the failure is shown. Compare mode applies an existing summary but does not start one.
 - The summary is written by the chat's own model, with no tools, in a request of its own, so it cannot call anything and does not disturb the chat's prompt cache beyond the one time the history changes.
 - Until a reply reports a count (and just after a summary), the server estimates the chat's size to decide whether to shorten it. That estimate counts the instructions and the offered tools' definitions too. When only the definitions make a chat due, it is shortened only if the instructions and tools leave room in the window and the messages to fold away are at least as long as a summary may be (about 1,500 tokens). A `~` figure in the bar covers the conversation only.
@@ -360,6 +365,7 @@ Under each message (shown on hover, on keyboard focus, and always on a touch scr
 | **Copy** | any message | Copies plain text. A reply's Markdown marks and its reasoning are left out; math stays as written. | none (changes nothing) |
 | **Copy as Markdown** | replies | Copies the reply's Markdown source, without the reasoning. | none (`LLMAssistantGetThread` returns each message's `content`) |
 | **Regenerate** | replies | Asks again. The new reply is a sibling of the old one, which stays. | `LLMAssistantRegenerateWS` with the reply's id |
+| **Finish reply** | after a tool succeeded and the reply failed | Asks the model to answer from saved results with tools disabled for this reply. The earlier result stays in the chat. | `LLMAssistantRegenerateWS` with `finishReply` |
 | **Retry** | under a last message of yours that has no reply | Asks for a reply to it: after a request that failed or was stopped before any text (neither saves a reply). After a reload the row also says what failed, as this browser saw it, else that the message has no reply. A failed or stopped reply directly under that message offers no **Regenerate** of its own beside it; once another message follows, it does again. | `LLMAssistantRegenerateWS` with the user message's id |
 | **Edit** | your messages | **Save & resend** (`Ctrl/Cmd+Enter`) sends the new wording as a sibling branch. The messages after the old one leave the view and are kept on its branch. **Cancel** or `Esc` changes nothing. | `LLMAssistantEditMessageWS` (`LLMAssistantEditMessage` rewrites the text in place and sends nothing) |
 | **Branch from here** | any message | Shows the chat up to this message; your next message starts a new branch there. **Show later messages**, under it, goes back. | `LLMAssistantSetActiveLeaf` |
@@ -397,6 +403,20 @@ Choose **Instructions** below the message box. **Last prepared request** shows t
 
 Choose **Edit assistant** to change the current assistant. **Chat** covers ordinary messages including attachments. A matching model override (including one inherited from a parent) replaces the default. The editor identifies the winning rule. **Preview effective prompt** includes unsaved changes. **Test with current model** sends a single sample with the selected task, effective prompt, parameters, tool definitions and, for the current assistant, the history that fits. It never runs a tool or saves the sample.
 
+### What goes to the model
+
+Select the route and tool status below the message box to see where the chat goes. **Local model** runs on the SwarmUI server. **Local API** connects to an API on that server, which can forward requests. **Network API** uses a non-loopback address. **Route unknown** means the route could not be confirmed. The separate tool indicator describes potential external access. The wrench switches tool calling for this chat.
+
+Open **Instructions** and expand **Estimated context including reply** to see the estimated token costs and the order, roles and sizes of messages in the prepared request. A preview can change if the chat is shortened before sending. This view does not repeat attachment data or raw tool results. Model formatting, images and additional tool rounds can affect actual usage.
+
+**Settings > Context by model > Advanced model settings > Smart Tool Selection** defaults on for local Hartsy models whose template supports tools. Other models default off. Personal, shared and chat overrides still apply. Use it to reduce the space used by built-in tool definitions in Chat. Open **Instructions → Tools omitted for this request** to see which tools were deferred and the estimated token target.
+
+- Ordinary chat prioritizes tool names, common filenames and keywords in English, Spanish, French and German. When tools are deferred, the model can call `find_tools` with a name or keyword. This searches enabled built-ins locally. Matching schemas become available on the next model request in this turn. Using one still requires the usual permissions and approvals. Discovery costs an extra round and smaller models can miss a tool. Turn the option off to always send the full set.
+- The target uses one sixth of the estimated working space left after instructions and reply reserve, bounded to 384–2,048 tokens (1,024 for an unknown window). The extension estimates definitions using the model’s measured token rate when available. Custom tools, skills, history recall and a single large matching schema can exceed this target. It is no guarantee of GPU memory availability.
+- Explicit `/generate_image` omits unrelated standard tools for one turn, without discovery. Use ordinary chat for multi-tool work. Other forced commands, Code mode, unattended runs, sessions and model comparisons keep their normal tool sets.
+
+With automatic shortening enabled and no manual context window, the local backend can use a loaded model's current cache size as a temporary target after image generation or a memory-related upload retry. It protects the recent turns and reply allowance. A cold model or ambiguous placement uses the normal window. Older image data that the local provider cannot consume is skipped. Under context pressure, compatible APIs retain recent attachments and the latest user image batch. The saved conversation is unchanged by this filtering.
+
 ### Thinking and reasoning
 
 Open **Thinking** beside **Instructions**. Auto follows backend defaults. On and Off request a change when supported. A local model can also accept an effort level when On. Local templates vary. For an OpenAI-compatible server that explicitly accepts a thinking switch, set **Server > Backends > Thinking Control** to the appropriate protocol, either `chat_template_kwargs.enable_thinking` or `reasoning_effort` (high or none). Leave it disabled for servers without that support. The mode is remembered in this browser, and local effort resets on reload.
@@ -423,11 +443,13 @@ Each assistant has:
 
 Prompt variables are substituted at request time: `{{assistantName}}`, `{{userName}}`, `{{userProfile}}`, `{{currentDate}}`.
 
-The built-in **Swarmie** assistant is a SwarmUI-savvy helper that answers how-to questions by actually reading the bundled docs with the `swarm_docs` tool and citing them.
+The built-in **Swarmie** assistant can look up SwarmUI how-to questions with `swarm_docs`. The default instructions ask it to cite only pages it read. A citation in a reply is generated text. To verify the lookup, expand the tool call and check the path and result. The **Instructions** preview shows what the assistant was told before sending.
 
 ---
 
 ## Tool calling
+
+Select **Tools** above the access summary and search by name. Type **folder** to find **List Files** in assistants that have it enabled. Select a tool to review its arguments, then choose **Run tool**. Search text stays in the browser, separate from your draft. The slash shortcut in the message box still works.
 
 The model can call tools, get real results back, and keep going, up to **8 rounds** per user turn before the loop is cut off with `truncated: true`. Every chat turn runs through one loop, and the model's tool calls go through the same permission, rate limit and audit checks whichever provider served the turn.
 
@@ -477,6 +499,8 @@ Images in Markdown replies from other sites appear as links with the destination
 Enabling **SwarmUI Docs** sends the tool definition. The assistant can call it on its own to list filenames or read one document. Earlier results can remain in history after you turn off tools. Use a fresh chat to compare, and look for `swarm_docs` calls and tool results in the verbose request logs.
 
 Open **Instructions → Tool descriptions sent to the model** to see the descriptions offered in the last prepared request or the next preview. The list shows which tools the assistant could call. A call appears as a separate step in the conversation.
+
+If an image finishes but the next reply fails with a **prefill** memory error, check the saved image before requesting another one. When both models share a GPU, a smaller chat model or quantization can leave more room for the reply. On a 12 GB RTX 3060, Qwen3 4B Q4 finished a reply after generating a 768×768 SD 1.5 image. Qwen3.5 4B Q8 sometimes ran out of memory even with the image backend set to Maximum memory savings.
 
 If a long edit chain runs out of KV cache, **Compact chat** beside **Retry** asks the model to summarize earlier messages. It leaves the most recent turns intact and does not retry any image generation. You can also use `/compact`. Automatic shortening uses the configured context window, so low free GPU memory can still interrupt a shorter chat. If even the summary cannot run, unload idle image models or reduce Max Tokens.
 

@@ -166,6 +166,28 @@ class LLMAContextUI {
         this.renderBudget(reply);
     }
 
+    /** Keep observed last-turn timing separate from estimates for an unsent request. */
+    replyPerformance() {
+        let last = LLMAState.messages.slice().reverse().find(m => m.role == 'assistant');
+        let usage = last?.meta?.usage;
+        if (!usage || !Number.isFinite(usage.turnMs) || usage.turnMs <= 0 || usage.incomplete) {
+            return '';
+        }
+        let rows = [
+            [translate('Model'), llmaEscapeHtml(last.meta.model || '')],
+            [translate('Total time'), (usage.turnMs / 1000).toFixed(2) + ' s'],
+            [translate('Output tokens per second'), (usage.completionTokens * 1000 / usage.turnMs).toFixed(1)],
+            [translate('Model requests'), Number(usage.rounds)]
+        ];
+        if (Number.isFinite(usage.firstOutputMs)) {
+            rows.splice(1, 0, [translate('First output'), (usage.firstOutputMs / 1000).toFixed(2) + ' s']);
+        }
+        return '<details class="llma-reply-more my-2"><summary>' + translate('Last reply performance') + '</summary>'
+            + rows.map(([label, value]) => '<div class="d-flex justify-content-between gap-2 small"><span>' + label
+                + '</span><span class="text-break">' + value + '</span></div>').join('')
+            + '<div class="small text-muted">' + translate('First output includes reasoning and tool calls. Total time and average speed include tools and approval waits.') + '</div></details>';
+    }
+
     /** The stacked bar and the per-slice list of a budget reply. */
     renderBudget(reply) {
         let body = document.getElementById('llma-context-body');
@@ -199,6 +221,14 @@ class LLMAContextUI {
                 + `</li>`;
         }).join('');
         let notes = [];
+        if (budget.deferredTools > 0) {
+            notes.push('<div class="small mb-1">' + translate('Tools available on demand') + ' ' + Number(budget.deferredTools)
+                + ' · ' + translate('Tool token target') + ' ' + Number(budget.toolBudget).toLocaleString() + '</div>');
+        }
+        if (budget.residentKvTarget > 0) {
+            notes.push('<div class="small mb-1">' + translate('Current cache target') + ' ' + Number(budget.residentKvTarget).toLocaleString()
+                + ' ' + translate('tokens') + '</div>');
+        }
         if (window_ > 0 && budget.fits === false) {
             notes.push(`<div class="alert alert-warning py-1 px-2 small">${translate('The request does not fit the window even after trimming. The oldest messages are left out, or the chat is summarized first.')}</div>`);
         }
@@ -223,6 +253,7 @@ class LLMAContextUI {
             + `<div class="small text-end mt-1">${translate('Allocated / requested')}</div>`
             + `<ul class="list-unstyled mb-2">${rows}</ul>`
             + notes.join('')
+            + this.replyPerformance()
             + `<div class="small text-muted">${translate('Estimates at this model\'s measured token rate; the reply\'s own reserve is kept back.')}</div>`
             + `</div>`;
         let draft = document.getElementById('llma-char-count')?.textContent;

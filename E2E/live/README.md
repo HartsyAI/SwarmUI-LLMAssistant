@@ -28,6 +28,14 @@ npm run test:live
 
 One scenario: add its file name, as in `npm run test:live -- 40-stop`. The report is printed at the end and saved to `E2E/.run/live/report.md`. Do not wrap a run in a time limit that kills it: clean-up and unloading happen at the end.
 
+### Check a small chat model
+
+Use an isolated SwarmUI profile and run one model at a time. Start with `10-reply` and `15-continuity` to check streaming and follow-up turns without tool schemas. Then run `20-tool-call` with an assistant that has SwarmUI Docs enabled. This test explicitly asks for the tool. It checks argument handling and the result round trip, not whether the model would choose the tool on its own.
+
+To compare prompt size, open **Instructions** in ordinary chat before sending. Record the model, assistant, tool definitions and total estimate. Enable **Settings > Context by model > Advanced model settings > Smart Tool Selection** for the same model, then preview the same text again. Check both the retained tools and **Tools omitted for this request**. Restore the original setting after testing. Unattended runs keep the original tools, so their estimates can differ.
+
+For a browser check, start a fresh chat, request a short Python function and inspect the code block. Try a second chat with the harbor scene from `15-continuity`. Check that the reply survives a reload. At phone width, open **Settings > Sections**, search for `remember`, and return to the composer. Check that the Thinking bulb is visible and that returning from settings preserves an unsent draft. Capture only disposable test chats.
+
 `npm run test:live-selftest` checks the suite's own safety rules (which backends it refuses, which image call it approves, what it deletes, unloads and counts) offline, with no server and no model.
 
 ## What is checked
@@ -35,11 +43,14 @@ One scenario: add its file name, as in `npm run test:live -- 40-stop`. The repor
 | File | Scenario |
 |---|---|
 | `10-reply` | A plain reply streams, ends, reports usage and is saved with the model's name |
+| `15-continuity` | Five turns across two chats verify the corrected ship name survives a detour into a different story, with tools disabled |
+| `25-tool-discovery` | Search for local help, use the returned documentation tool, and complete the reply in a new round. Requires Smart Tool Selection. |
 | `20-tool-call` | A tool call (`swarm_docs`, forced for the first round) with arguments that parse, a result, and an answer after it |
 | `30-approval` | Ask mode: a denied `create_image_preset` call saves nothing; an allowed one saves the preset |
 | `40-stop` | Stop mid-stream: the turn ends, the partial reply is saved, the next request is answered |
 | `50-dry-run` | A headless dry run's token estimate against the real turn's count, with tools off and on (within a factor of 2) |
-| `60-compaction` | A chat just past the threshold of the model's window is summarized before the reply |
+| `65-endurance` | Set `LLMA_LIVE_ENDURANCE=1` and allow at least 24 requests and 132,000 tokens for this scenario alone. Checks a delivery ticket over twenty turns and two explicit summaries on a disposable chat. |
+| `60-compaction` | Checks that a long chat is shortened, then reports which details survived in the summary and which the model recalled in its reply |
 | `70-rewrite` | A prompt rewrite with no model named (what automatic rewriting does) and with the chat model named |
 | `80-knowledge` | Knowledge search matches by meaning (only with an embedding model) |
 | `90-image` | An image made through the assistant in Ask mode, with automatic rewriting on for the chat; the file is not a flat frame |
@@ -56,6 +67,7 @@ All are environment variables. **None holds a key or password**, and a SwarmUI t
 |---|---|---|
 | `LLMA_LIVE_BASE_URL` | *(required)* | The running SwarmUI |
 | `LLMA_LIVE_MODEL` | *(required)* | Chat model id, as the extension lists it |
+| `LLMA_LIVE_ASSISTANT` | | Existing assistant id for new smoke chats. For example, `default` tests Swarmie without switching the active assistant. |
 | `LLMA_LIVE_IMAGE_MODEL` | | Image model name, exactly as SwarmUI lists it. Without it no image is made |
 | `LLMA_LIVE_EMBED_MODEL` | | Embedding model. The knowledge library must already be set to it (Settings > Knowledge) |
 | `LLMA_LIVE_EXPECT_ENGINE` | | Text the local engine's listed version must contain (a version or an engine commit), for a run pinned to one build |
@@ -65,7 +77,7 @@ All are environment variables. **None holds a key or password**, and a SwarmUI t
 | `LLMA_LIVE_MAX_TOKENS` | `120000` | Most tokens in a run (reported counts, else estimates) |
 | `LLMA_LIVE_MAX_REPLY_TOKENS` | `400` | Token cap of an ordinary reply |
 | `LLMA_LIVE_MAX_IMAGES` | `1` | Most image scenarios in a run |
-| `LLMA_LIVE_MIN_FREE_RAM_GB` / `_VRAM_GB` | `6` / `5` | Free memory wanted before the chat model is loaded |
+| `LLMA_LIVE_MIN_FREE_RAM_GB` / `_VRAM_GB` | `6` / `5` | Minimum free memory before each chat scenario, including when the model is already loaded. Allow room for prefill and cache growth. |
 | `LLMA_LIVE_MIN_FREE_RAM_IMAGE_GB` / `LLMA_LIVE_MIN_FREE_VRAM_IMAGE_GB` | `10` / `6` | The same before the image |
 | `LLMA_LIVE_MAX_GPU_UTIL` | `30` | Percent GPU use above which the server counts as busy |
 | `LLMA_LIVE_IDLE_TIMEOUT_S` | `600` | How long each scenario waits for a free server before it is skipped |

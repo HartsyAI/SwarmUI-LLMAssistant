@@ -199,10 +199,12 @@ test('switching chats while saving draft settings is blocked and keeps the draft
     let release!: () => void;
     let gate = new Promise<void>(resolve => release = resolve);
     let reached = false;
-    await llm.route('**/API/LLMAssistantSetThreadToolsEnabled', async route => {
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
+        // The chat and its tool override are already saved. Delay only the acknowledgement.
+        let response = await route.fetch();
         reached = true;
         await gate;
-        await route.continue();
+        await route.fulfill({ response });
     });
     try {
         await send(llm, 'delayed first send');
@@ -903,7 +905,17 @@ test('the Files tab shows what the assistant made, opens folders and files, and 
 
     let tree = llm.locator('.llma-code-tree');
     await expect(tree.locator('.llma-code-entry')).toHaveText([/src\//, /README\.md/]);
-    await tree.locator('.llma-code-entry[data-path="src"]').click();
+    let filter = llm.locator('#llma-code-body .llma-filter');
+    await filter.fill('app.js');
+    await expect(llm.locator('.llma-file-status')).toContainText('Press Enter');
+    await filter.press('Enter');
+    await expect(tree.locator('.llma-code-entry[data-path="src/app.js"]')).toBeVisible();
+    await expect(llm.locator('.llma-file-status')).toBeEmpty();
+    await filter.fill('');
+    let folder = tree.locator('.llma-code-entry[data-path="src"]');
+    await expect(folder).toHaveAttribute('aria-expanded', 'false');
+    await folder.click();
+    await expect(folder).toHaveAttribute('aria-expanded', 'true');
     await expect(tree.locator('.llma-code-entry[data-path="src/app.js"]')).toBeVisible();
     await tree.locator('.llma-code-entry[data-path="src/app.js"]').click();
     let viewer = llm.locator('.llma-code-viewer');

@@ -25,6 +25,22 @@ public static class ContextWindowService
         return model is { ContextLength: > 0 } ? model.ContextLength : 0;
     }
 
+    /// <summary>Reuse an already allocated local cache when an image job just competed for memory, or the model
+    /// needed an upload retry. Allocations can grow, so never substitute this for the advertised or user-set window.
+    /// Unknown windows, ambiguous slots, manual settings and ordinary text chats retain the usual policy.</summary>
+    internal static int ResidentTarget(LLMModelInfo model, JObject settings, ModelContextProfile profile, List<JObject> path)
+    {
+        if (model is not { Provider: "hartsy-local", IsLoaded: true, ResidentKvTokens: > 0 }
+            || model.ContextLength <= model.ResidentKvTokens || !profile.AutoCompact || profile.ContextWindow > 0
+            || (settings?["parameters"] as JObject)?.Value<int?>("contextWindow") > 0)
+        {
+            return 0;
+        }
+        bool imageJob = path.TakeLast(Math.Max(2, profile.KeepRecentMessages)).Any(message =>
+            message["toolCalls"] is JArray calls && calls.OfType<JObject>().Any(call => call.Value<string>("name") == ToolConstants.GenerateImage));
+        return imageJob || model.RetriedUpload ? model.ResidentKvTokens : 0;
+    }
+
     /// <summary>A token count for <paramref name="text"/> from its length alone (about four characters a token), for the places that cannot
     /// ask a tokenizer. Counts the text as it would be sent, so it is a little low for code and a little high for prose.</summary>
     public static int EstimateTokens(string text) => string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(text.Length / 4.0);

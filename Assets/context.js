@@ -214,6 +214,7 @@ class LLMAContext {
                 this.renderMarker();
                 this.updateBar();
                 llmaShowToast(translate('Earlier messages were summarized.'), 'success');
+                return true;
             }
         }
         catch (ex) {

@@ -628,6 +628,7 @@ function llmaUpdateModelStatus() {
 
 /** Composer model chip (narrow screens): shows which model will answer; llmaSetupModelMenu opens the picker from it. */
 function llmaUpdateModelChip() {
+    llmaUpdateModelDestination();
     const chip = document.getElementById('llma-model-chip');
     if (!chip) {
         return;

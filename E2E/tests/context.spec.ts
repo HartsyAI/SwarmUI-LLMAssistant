@@ -4,6 +4,21 @@ import type { Page } from '@playwright/test';
 // How full a chat is (token usage and the model's window), and shortening a long chat with a summary. The mock states a 4000-token window for
 // "mock-model" and none for "mock-model-b", and every reply can report its own usage.
 
+test('reply timing stays separate from next request estimates', async ({ llm }) => {
+    await setScenarios([exchange('Timing sample', 'Measured reply.', 240, 20)]);
+    await send(llm, 'Timing sample');
+    await expect(lastAssistant(llm)).toContainText('Measured reply.');
+    await llm.locator('#llma-ctx-open').click();
+    let panel = llm.locator('#llma-context-body');
+    await panel.getByText('Last reply performance').click();
+    await expect(panel).toContainText('First output');
+    await expect(panel).toContainText('Output tokens per second');
+    await expect(panel).toContainText('approval waits');
+    if (process.env.LLMA_SCREENSHOTS) {
+        await llm.screenshot({ path: process.env.LLMA_SCREENSHOTS + '/performance.png' });
+    }
+});
+
 const HEADING = '[Summary of the earlier conversation, which was shortened to save space]';
 
 /** One scripted exchange whose reply reports `prompt` + `completion` tokens, so the chat looks that big to the client and the server. */
@@ -163,7 +178,8 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
         exchange('finish bounded', 'Bounded complete.', 400)
     ]);
     for (let i = 0; i < 6; i++) {
-        await exchangeWith(llm, 'long turn ' + i + ' ' + 'x'.repeat(3000), 'reply ' + i);
+        let detail = i === 0 ? '. Project CITRUS has a budget of 3700 euros.' : '';
+        await exchangeWith(llm, 'long turn ' + i + ' ' + 'x'.repeat(3000) + detail, 'reply ' + i);
     }
     await setContext(llm, { auto: true });
     await llm.locator('#llma-settings-btn').click();
@@ -185,10 +201,12 @@ test('a long existing chat is summarized in bounded chunks for a smaller model w
     expect(JSON.stringify(summaryCalls.at(-1).messages)).toContain('Summary so far:');
     let [chat] = await requestsFor('finish bounded');
     expect(JSON.stringify(conversation(chat))).toContain('SUMMARY: all earlier notes remain available.');
+    expect(JSON.stringify(conversation(chat))).toContain('Project CITRUS has a budget of 3700 euros.');
     await expect(llm.locator('.llma-compaction-marker')).toHaveCount(1);
     let threads = (await api(llm, 'LLMAssistantGetThreads')).threads;
     let thread = (await api(llm, 'LLMAssistantGetThread', { threadId: threads[0].id })).thread;
     let record = thread.compactions.at(-1);
+    expect(record.summary).toContain('Project CITRUS has a budget of 3700 euros.');
     let index = thread.messages.findIndex((m: any) => m.id === record.upToMessageId);
     expect(index + 1).toBe(record.messageCount);
     expect(record.messageCount).toBeGreaterThan(2);

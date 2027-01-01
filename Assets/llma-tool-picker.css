@@ -13,8 +13,6 @@
     right: 0;
     bottom: calc(100% + 8px);
     z-index: 220;
-    max-height: 280px;
-    overflow-y: auto;
     background: var(--background-soft);
     border: 1px solid var(--border-color);
     border-radius: 10px;
@@ -23,6 +21,24 @@
        edge — any bottom padding leaves a band under it where the scrolled list peeks through. */
     padding: 4px 4px 0;
     animation: llma-popover-in 0.12s ease;
+}
+.llma-tool-results {
+    overflow-y: auto;
+    max-height: min(280px, 37dvh);
+    scroll-padding-bottom: 32px;
+}
+.llma-tool-search.form-control {
+    margin-bottom: 5px;
+    font-size: 14px;
+}
+.llma-tool-popup-name strong {
+    font-family: var(--bs-body-font-family, sans-serif);
+    margin-right: 10px;
+    font-size: 13px;
+}
+.llma-tool-popup-item:has(strong) .llma-tool-popup-name {
+    font-weight: normal;
+    overflow-wrap: anywhere;
 }
 .llma-tool-popup-item {
     padding: 7px 10px;

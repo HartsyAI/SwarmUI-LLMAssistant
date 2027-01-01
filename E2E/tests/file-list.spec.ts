@@ -1,4 +1,4 @@
-import { test, expect, setScenarios, send, lastAssistant, turn, toolResults, api, setMode, enableCodeTools, resetCodeTools, reopen } from './fixtures';
+import { test, confirmChatWorkspace, expect, setScenarios, send, lastAssistant, turn, toolResults, api, setMode, enableCodeTools, resetCodeTools, reopen } from './fixtures';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,7 @@ test('a code workspace that holds the data folder leaves it out, and the data fo
     expect(refused.error).toContain('data folder');
     expect((await api(llm, 'LLMAssistantSaveWorkspaceRoot', { id: 'run', path: RUN })).success).toBe(true);
 
+    confirmChatWorkspace(llm);
     await enableCodeTools(llm);
     await reopen(llm);
     await setScenarios([turn('look around', [
@@ -89,6 +90,7 @@ test('a code workspace that holds the data folder leaves it out, and the data fo
     await expect(lastAssistant(llm)).toContainText('Looked.');
     let threadId = (await api(llm, 'LLMAssistantGetThreads')).threads[0].id;
     expect((await api(llm, 'LLMAssistantSetThreadWorkspace', { threadId, workspaceId: 'root:run' })).success).toBe(true);
+    await llm.evaluate(id => (0, eval)('llmaSwitchThread')(id), threadId);
     await send(llm, 'look around');
     await expect(llm.locator('.llma-msg-row.assistant')).toHaveCount(2);
     await expect(lastAssistant(llm)).toContainText('Looked.');

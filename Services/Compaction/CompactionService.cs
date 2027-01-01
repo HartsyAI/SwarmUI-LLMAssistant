@@ -39,7 +39,7 @@ public static class CompactionService
     /// (a short conversation, or one already compacted as far as it can be). Throws when the model fails or writes nothing, and when the
     /// thread is already being compacted, so the caller can report it; the thread is not changed in that case.</summary>
     public static async Task<CompactionRecord> CompactAsync(Session session, string threadId, string model, string extraInstructions, CancellationToken ct,
-        Summarizer summarize = null)
+        Summarizer summarize = null, LLMModelInfo modelInfo = null)
     {
         string key = $"{session.User.UserID}|{threadId}";
         lock (Running)
@@ -52,7 +52,7 @@ public static class CompactionService
         try
         {
             JObject thread = ThreadStorageService.GetThread(session.User, threadId) ?? throw new SwarmReadableErrorException($"Chat '{threadId}' not found.");
-            (CompactionRecord record, JObject update) = await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize);
+            (CompactionRecord record, JObject update) = await SummarizeWithUpdateAsync(thread, session, model, extraInstructions, ct, summarize, modelInfo);
             ct.ThrowIfCancellationRequested();
             if (record is not null)
             {
@@ -82,7 +82,7 @@ public static class CompactionService
     /// A summary that does not name every open task and every touched file is asked for once more, with the gaps listed (see <see cref="CompactionChecker"/>). The second
     /// summary is kept even when it still leaves some out: working memory carries the task list and the touched files whole, so the model still has them.</summary>
     public static async Task<(CompactionRecord Record, JObject Update)> SummarizeWithUpdateAsync(JObject thread, Session session, string model, string extraInstructions,
-        CancellationToken ct, Summarizer summarize = null)
+        CancellationToken ct, Summarizer summarize = null, LLMModelInfo modelInfo = null)
     {
         List<JObject> path = ThreadStorageService.GetActivePath(thread);
         CompactionRecord active = CompactionPlanner.FindActive(thread, path);
@@ -101,6 +101,14 @@ public static class CompactionService
         string summary = null;
         JObject update = null;
         bool bounded = ContextProfileService.HasWorkingWindow(model, profileSettings, thread);
+        // An automatic summary must also fit the measured cache. Chunk the transcript using the same
+        // checks as an explicit working window, without writing the temporary budget into the profile.
+        int target = ContextWindowService.ResidentTarget(modelInfo, profileSettings, profile, path);
+        if (!bounded && target > profile.SummaryMaxTokens)
+        {
+            profile = profile with { ContextWindow = target };
+            bounded = true;
+        }
         if (!bounded && CompactionPlanner.TranscriptWouldClip(plan.ToSummarize))
         {
             throw new SwarmReadableErrorException("A message or tool argument is too long to summarize safely. Set a working context window for this model or shorten the message, then try again.");
@@ -191,6 +199,10 @@ public static class CompactionService
                 }
                 extra = string.IsNullOrWhiteSpace(extraInstructions) ? CompactionChecker.RetryInstruction(gaps) : $"{extraInstructions.Trim()} {CompactionChecker.RetryInstruction(gaps)}";
             }
+            if (previous is not null && CompactionChecker.IsPlaceholder(chunkSummary))
+            {
+                throw new SwarmReadableErrorException("The model returned an empty summary instead of updating the previous one. The original chat was left unchanged.");
+            }
             summary = chunkSummary;
             if (chunkUpdate is not null)
             {
@@ -202,6 +214,18 @@ public static class CompactionService
             }
             offset += chunk.ToSummarize.Count;
             previous = new CompactionRecord("", path[chunk.AnchorIndex]["id"]?.ToString(), "", summary, chunk.AnchorIndex + 1, 0, model ?? "", "");
+        }
+        // Only enrich the final result. Intermediate summaries must leave room for the next chunk.
+        // Respect a requested focus or omission and keep roleplay summaries in their own format.
+        if (!roleplay && string.IsNullOrWhiteSpace(extraInstructions))
+        {
+            summary = CompactionChecker.WithExcerpts(summary, plan.ToSummarize, profile.SummaryMaxTokens,
+                bounded ? ratio : TokenCalibrationService.DefaultTokensPerChar, plan.Previous?.Summary,
+                plan.Previous is null ? null : path.Take(plan.Previous.MessageCount).ToList());
+            if (CompactionChecker.IsPlaceholder(summary))
+            {
+                throw new SwarmReadableErrorException("The model returned only an empty summary placeholder. The original chat was left unchanged.");
+            }
         }
         // Attached documents count as far as a request would carry them.
         int documentBudget = int.MaxValue;

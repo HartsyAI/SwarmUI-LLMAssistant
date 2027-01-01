@@ -265,15 +265,14 @@
      * client's view of the server's rule (see TurnSetupService), so the choices are only greyed where the server would really run Ask. */
     function llmaToolsOfferedHere() {
         // Code tools come with a code chat unless the chat itself pins tool calling off, whatever the assistant's switch says (see CodeModeService.BringsCodeTools).
-        const pinnedOff = typeof LLMAState.activeThreadToolsEnabled === 'boolean' && !LLMAState.activeThreadToolsEnabled;
-        if (!pinnedOff && typeof llmaCodeMode !== 'undefined' && llmaCodeMode.canUse && llmaCodeMode.isCode) return true;
+        if (llmaChatBringsCodeTools()) return true;
         if (typeof llmaEffectiveToolsEnabled !== 'function' || !llmaEffectiveToolsEnabled()) return false;
         if (typeof llmaPickerTools === 'function' && llmaPickerTools().length > 0) return true;
         return typeof llmaPromptAssets !== 'undefined' && llmaPromptAssets.pickerItems().some(i => i.kind === 'skill');
     }
 
     function llmaUpdateToolApprovalAvailability() {
-        llmaUpdateToolAccess();
+        llmaUpdateToolsToggleBtn();
         const model = (LLMAState.availableModels || []).find(m => m.id === LLMAState.currentModel);
         // A chat that offers no tools runs Ask, Auto or Plan alike, so there is nothing to grey out.
         const noTools = model?.supports_tools === false && llmaToolsOfferedHere();
@@ -427,7 +426,7 @@
 
     /** Regenerate an assistant reply as a NEW sibling branch (the previous reply stays switchable via the
      *  ‹ k/n › pager). The server moves the branch point to the preceding turn and streams a fresh reply. */
-    function llmaRegenerateMessage(msgId) {
+    function llmaRegenerateMessage(msgId, finishReply = false) {
         if (llmaActions.refuseIfBusy('Stop generation before regenerating')) return;
         if (llmaLeafCoordinator.refuse(LLMAState.activeThreadId)) return;
         const clicked = llmaActions.node(msgId);
@@ -436,7 +435,7 @@
         const targetId = clicked.unsaved ? clicked.parentId : msgId;
         const target = llmaActions.node(targetId);
         // A user message (Retry) is answered itself; a reply is answered from the message before it.
-        const replyTo = target ? (target.role === 'user' ? target.id : target.parentId) : null;
+        const replyTo = target ? (finishReply || target.role === 'user' ? target.id : target.parentId) : null;
         if (!replyTo) { llmaShowToast('Nothing to regenerate from', 'info'); return; }
         LLMAState.allNodes = LLMAState.allNodes.filter(n => !n.unsaved);
         // Drop back to the turn being answered locally; the streamed reply becomes a new child of it.
@@ -445,6 +444,9 @@
         llmaRenderMessageHistory(LLMAState.messages);
 
         const payload = llmaBuildPayload('', 'chat');
+        if (finishReply) {
+            payload.finishReply = true;
+        }
         payload.messageId = targetId; // the reply to regenerate, or the user message to answer
         llmaStreamResponse(payload, null, { endpoint: 'LLMAssistantRegenerateWS', refused: error => llmaTakeBackRegenerate(payload.threadId, error) });
     }

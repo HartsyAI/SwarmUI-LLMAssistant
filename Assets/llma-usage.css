@@ -30,6 +30,28 @@
 .llma-context-bar .llma-ctx-left { white-space: nowrap; }
 .llma-context-bar { column-gap: 10px; }
 
+/* Keep the two tap targets side by side and let the usage text wrap inside its own column. */
+@media (max-width: 680px) {
+    .llma-context-bar {
+        flex-wrap: nowrap;
+        gap: 6px;
+        padding: 2px 10px;
+    }
+    .llma-context-bar .llma-ctx-left {
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        max-width: 40%;
+        white-space: normal;
+    }
+    .llma-context-bar .llma-ctx-track { max-width: 100%; }
+    .llma-context-bar .llma-ctx-right {
+        justify-content: flex-end;
+        text-align: right;
+        overflow-wrap: anywhere;
+    }
+}
+
 .llma-usage-popover {
     max-width: min(24rem, calc(100vw - 16px));
     max-height: calc(100vh - 16px);

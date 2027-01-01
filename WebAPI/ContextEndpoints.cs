@@ -23,6 +23,7 @@ public static class ContextEndpoints
         ("keepRecentMessages", "Keep Recent Messages", "How many of the newest messages a summary leaves as they are, 1 to 64."),
         ("summaryMaxTokens", "Summary Max Tokens", "The most tokens a summary may take, 200 to 8000."),
         ("reserveOutputTokens", "Reply Reserve", "Tokens kept back for the reply, 0 to 131072."),
+        ("smartTools", "Smart Tool Selection", "On by default for local Hartsy models with a tool-capable template. Fit built-in tools to this model’s context. In Chat the model can find more enabled tools on demand. /generate_image keeps only relevant tools. Check Instructions for details. Code mode keeps its tools."),
         ("toolReplayChars", "Tool Result Replay", "Characters of a tool result a later request replays, 200 to 100000."),
         ("memoryBudgetChars", "Memory Budget", "Characters of memory notes a turn's prompt may carry, 500 to 100000."),
     ];
@@ -44,6 +45,7 @@ public static class ContextEndpoints
         ModelContextProfile profile = ContextProfileService.Resolve(modelId, settings);
         JObject sharedEntry = (shared[ContextProfileService.ModelsKey] as JObject)?[modelId] as JObject;
         JObject personalEntry = (personal[ContextProfileService.ModelsKey] as JObject)?[modelId] as JObject;
+        profile = ContextProfileService.WithToolDefault(profile, info, settings[ContextProfileService.ModelsKey]?[modelId] as JObject);
         JObject parameters = settings["parameters"] as JObject;
         // Exclude the layer being edited and any higher-priority layer.
         ModelContextProfile personalBase = ContextProfileService.Resolve(modelId, new JObject
@@ -51,7 +53,8 @@ public static class ContextEndpoints
             ["parameters"] = parameters,
             [ContextProfileService.ModelsKey] = shared[ContextProfileService.ModelsKey]
         });
-        ModelContextProfile sharedBase = ContextProfileService.Resolve(null, shared);
+        personalBase = ContextProfileService.WithToolDefault(personalBase, info, sharedEntry);
+        ModelContextProfile sharedBase = ContextProfileService.WithToolDefault(ContextProfileService.Resolve(null, shared), info, null);
         JObject personalDefaults = [], sharedDefaults = [], limits = [];
         foreach ((string key, double min, double max) in ContextProfileService.EntryFields)
         {
@@ -89,7 +92,6 @@ public static class ContextEndpoints
     /// all-invalid <c>values</c> removes the layer's entry for the model. Returns the profile as resolved afterwards.</summary>
     public static async Task<JObject> LLMAssistantSaveContextProfile(Session session, JObject rawInput)
     {
-        await Task.CompletedTask;
         string modelId = rawInput["modelId"]?.ToString()?.Trim();
         if (string.IsNullOrEmpty(modelId))
         {
@@ -115,6 +117,8 @@ public static class ContextEndpoints
         }
         JObject settings = SettingsService.GetMergedSettings(session.User);
         ModelContextProfile profile = ContextProfileService.Resolve(modelId, settings);
+        profile = ContextProfileService.WithToolDefault(profile, await LLMModelLookup.GetByIdAsync(modelId, session),
+            settings[ContextProfileService.ModelsKey]?[modelId] as JObject);
         JObject values = [];
         foreach ((string key, _, _) in ProfileFields)
         {
@@ -417,7 +421,7 @@ public static class ContextEndpoints
         {
             return false;
         }
-        if (key == "autoCompact")
+        if (key is "autoCompact" or "smartTools")
         {
             return entry[key] is JValue { Type: JTokenType.Boolean };
         }
@@ -433,6 +437,7 @@ public static class ContextEndpoints
     private static JToken ProfileValue(ModelContextProfile profile, string key) => key switch
     {
         "autoCompact" => profile.AutoCompact,
+        "smartTools" => profile.SmartTools,
         "contextWindow" => profile.ContextWindow,
         "compactThreshold" => profile.CompactThreshold,
         "keepRecentMessages" => profile.KeepRecentMessages,

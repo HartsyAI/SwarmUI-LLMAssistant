@@ -10,6 +10,8 @@ public sealed class InstructionPreview
     public readonly JObject Settings;
     public readonly JObject Source = [];
     public readonly JArray Sections = [];
+    /// <summary>Built-in tool ids omitted for this request by Smart Tool Selection.</summary>
+    public readonly JArray OmittedTools = [];
     private string previous = "";
 
     public InstructionPreview(User user, JObject settings = null)
@@ -32,10 +34,20 @@ public sealed class InstructionPreview
         Source["pattern"] = fallback ? "" : winner.Matcher.Pattern;
     }
 
-    public JObject Snapshot(ExtendedLLMInput input, string assistantId) => new()
+    public JObject Snapshot(ExtendedLLMInput input, string assistantId, JObject budget = null) => new()
     {
         ["assistantId"] = assistantId, ["model"] = input.Model, ["prompt"] = input.SystemPrompt,
         ["source"] = Source, ["sections"] = Sections, ["tools"] = input.Tools?.Count ?? 0,
+        ["budget"] = budget,
+        ["omittedTools"] = OmittedTools,
+        // Describe the actual selected branch after context fitting. Avoid duplicating attachments or tool results.
+        ["history"] = new JArray(input.Messages.Where(message => message.Role != LLMRoles.System).Select(message => new JObject
+        {
+            ["role"] = message.Role,
+            ["characters"] = message.Content?.Length ?? 0,
+            ["attachments"] = message.Media?.Count ?? 0,
+            ["calls"] = message.ToolCalls?.Count ?? 0
+        })),
         // Show the descriptions prepared for this turn. Never include handler settings or tool results.
         ["toolDescriptions"] = new JArray((input.Tools ?? []).Select(tool => new JObject
         {

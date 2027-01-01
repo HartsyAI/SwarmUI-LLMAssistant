@@ -14,6 +14,118 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class ContextFitTests
 {
     [Fact]
+    public void RepeatedImageEditsCanCompactWithinTheResidentCacheWithoutOverridingUserChoices()
+    {
+        LLMModelInfo model = new() { Id = "local", Provider = "hartsy-local", IsLoaded = true, ContextLength = 131072, ResidentKvTokens = 8192 };
+        JArray messages = [];
+        for (int i = 0; i < 9; i++)
+        {
+            JObject message = new()
+            {
+                ["id"] = $"m{i}", ["parentId"] = i == 0 ? null : $"m{i - 1}",
+                ["role"] = i % 2 == 0 ? "user" : "assistant",
+                ["content"] = i == 0 ? new string('x', 40000) : $"Change colour {i}"
+            };
+            if (i % 2 == 1)
+            {
+                message["toolCalls"] = new JArray(new JObject { ["name"] = ToolConstants.GenerateImage, ["result"] = new JObject { ["url"] = $"View/me/{i}.png" } });
+            }
+            messages.Add(message);
+        }
+        JObject thread = new() { ["messages"] = messages, ["activeLeafId"] = "m8" };
+        JObject before = (JObject)thread.DeepClone();
+        bool Due() => ChatEndpoints.CompactionDue(thread, new JObject(), model, "instructions", replyTokens: 1024);
+        Assert.True(Due());
+        Assert.True(JToken.DeepEquals(before, thread));
+        Assert.False(ChatEndpoints.CompactionDue(thread, new JObject(), model, "", replyTokens: 8192));
+        Assert.False(ChatEndpoints.CompactionDue(thread, new JObject(), model, "", rawInput: new JObject { ["maxContextMessages"] = 2 }, replyTokens: 1024));
+        thread["contextProfile"] = new JObject { ["contextWindow"] = 65536 };
+        Assert.False(Due());
+        thread["contextProfile"] = new JObject { ["autoCompact"] = false };
+        Assert.False(Due());
+        thread.Remove("contextProfile");
+        model.Provider = "openai_api";
+        Assert.False(Due());
+        model.Provider = "hartsy-local";
+        model.IsLoaded = false;
+        Assert.False(Due());
+        model.IsLoaded = true;
+        foreach (JObject message in messages) message.Remove("toolCalls");
+        Assert.False(Due());
+        model.RetriedUpload = true;
+        Assert.True(Due());
+        model.ResidentKvTokens = 0;
+        Assert.False(Due());
+    }
+
+    [Fact]
+    public void SoftTargetProtectsRecentEditPairsAndDoesNotReduceReplyLimits()
+    {
+        List<ChatMessageData> edits = Conversation(9);
+        for (int i = 1; i < edits.Count; i += 2) edits[i].Role = "assistant";
+        List<long> sizes = edits.Select(m => (long)TurnSetupService.MessageTokens(m, 1000)).ToList();
+        ModelContextProfile profile = ModelContextProfile.Defaults with { KeepRecentMessages = 4, ReserveOutputTokens = 150 };
+        (int window, ModelContextProfile fitted) = TurnSetupService.FitTarget(edits, sizes, false, profile, 50, 10000, 1040, 200);
+        Assert.Equal(1040, window);
+        Assert.Equal(200, fitted.ReserveOutputTokens);
+        List<ChatMessageData> kept = TurnSetupService.FitHistory(edits, false, window, fitted, 50 + 128);
+        Assert.Equal(edits.TakeLast(5), kept);
+        Assert.Equal((10000, profile), TurnSetupService.FitTarget(edits, sizes, false, profile, 50, 10000, 900, 200));
+        Assert.Equal((10000, profile), TurnSetupService.FitTarget(edits, sizes, true, profile, 50, 10000, 1000, 200));
+    }
+
+    [Fact]
+    public void MediaFilteringKeepsTheLatestBatchAndAllReferencesWithoutTouchingOtherLanes()
+    {
+        List<ChatMessageData> history = Conversation(8);
+        foreach (int i in new[] { 0, 1, 7 })
+        {
+            history[i].Content += $" [Attached image URL: View/me/{i}.png]";
+            history[i].Media = [new() { Type = "url", Data = $"View/me/{i}.png" }];
+        }
+        history[7].Media.Add(new() { Type = "url", Data = "View/me/second.png" });
+        ModelContextProfile profile = ModelContextProfile.Defaults;
+        LLMModelInfo model = new() { Provider = "openai_api" };
+        Assert.Same(history, TurnSetupService.FilterMedia(history, model, profile, false, out _));
+        Assert.Same(history, TurnSetupService.FilterMedia(history, model, profile with { AutoCompact = false }, true, out _));
+        Assert.Same(history, TurnSetupService.FilterMedia(history, null, profile, true, out _));
+        List<ChatMessageData> api = TurnSetupService.FilterMedia(history, model, profile, true, out int omitted);
+        Assert.Equal(2, omitted);
+        Assert.Null(api[0].Media);
+        Assert.Contains("View/me/0.png", api[0].Content);
+        Assert.Equal(2, api[^1].Media.Count);
+        Assert.Single(history[0].Media);
+        model.Provider = "hartsy-local";
+        Assert.Equal(2, TurnSetupService.FilterMedia(history, model, profile, false, out _)[^1].Media.Count);
+        history.Add(Msg(8));
+        model.Provider = "anthropic";
+        Assert.Equal(2, TurnSetupService.FilterMedia(history, model, profile, true, out _)[7].Media.Count);
+        model.Provider = "hartsy-local";
+        Assert.All(TurnSetupService.FilterMedia(history, model, profile, false, out _), message => Assert.Null(message.Media));
+        Assert.Equal(2, history[7].Media.Count);
+    }
+
+    [Fact]
+    public void TrimmedLocalFollowupKeepsTheImageOnItsJoinedUserTurn()
+    {
+        List<ChatMessageData> fitted = [Msg(0), Msg(1, "assistant"), Msg(2), Msg(3)];
+        fitted[0].Media = [new() { Type = "url", Data = "View/me/old.png" }];
+        fitted[2].Media = [new() { Type = "url", Data = "View/me/portrait.png" }];
+        fitted[3].Content = "Change the background to blue.";
+        List<ChatMessageData> sent = TurnSetupService.PrepareFittedHistory(fitted, 2,
+            new LLMModelInfo { Provider = "hartsy-local" }, ModelContextProfile.Defaults, true, out int omittedMedia);
+        Assert.Equal(4, fitted.Count);
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(1, omittedMedia);
+        Assert.Null(sent[0].Media);
+        Assert.Contains("2 earlier messages", sent[0].Content);
+        Assert.DoesNotContain("2 earlier messages", fitted[0].Content);
+        Assert.Equal("View/me/portrait.png", Assert.Single(sent[^1].Media).Data);
+        Assert.Contains(fitted[3].Content, sent[^1].Content);
+        Assert.Single(fitted[0].Media);
+    }
+
+    [Fact]
     public void CompareFitsEachLaneIndependentlyWithoutChangingSavedHistory()
     {
         List<ChatMessageData> history = Conversation(10);
@@ -73,6 +185,22 @@ public class ContextFitTests
     {
         List<ChatMessageData> history = Conversation(20);
         Assert.Same(history, TurnSetupService.FitHistory(history, false, 0, ModelContextProfile.Defaults, 0));
+    }
+
+    [Fact]
+    public void ATrimDropsAnUnpairedAnswerButRespectsTheRecentFloor()
+    {
+        List<ChatMessageData> edits = Conversation(9);
+        for (int i = 1; i < edits.Count; i += 2)
+        {
+            edits[i].Role = "assistant";
+        }
+        // Eight rows fit. The first answer has lost its question.
+        ModelContextProfile profile = ModelContextProfile.Defaults with { KeepRecentMessages = 4 };
+        Assert.Equal(edits.Skip(2), TurnSetupService.FitHistory(edits, false, 1000, profile, 0));
+        Assert.Equal(edits.Skip(1), TurnSetupService.FitHistory(edits, false, 1000, profile with { KeepRecentMessages = 8 }, 0));
+        Assert.Equal(9, edits.Count);
+        Assert.Equal("assistant", edits[1].Role);
     }
 
     [Fact]

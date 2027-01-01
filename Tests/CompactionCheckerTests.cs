@@ -9,6 +9,65 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 /// <summary>The checker that every open task and touched file must still be named after a summary, and the one retry it allows when they are not.</summary>
 public class CompactionCheckerTests
 {
+    [Fact]
+    public async Task LongUserMessagesKeepExactReferencesEvenWhenTheModelReturnsNone()
+    {
+        JObject thread = Thread(20);
+        thread.Remove("todos");
+        string padding = new string('x', 800) + ". ";
+        thread["messages"][0]["content"] = "Project ORCHID costs 12.50 euros. " + padding + "The reference is EGRET.";
+        thread["messages"][1]["content"] = padding + "Assistant says WRONG.";
+        thread["messages"][16]["content"] = padding + "Recent message LATER.";
+        thread["messages"][2]["content"] = padding + "Ticket 51234 is open.";
+        CompactionRecord record = await CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None,
+            (_, _) => Task.FromResult(new LLMGenerateResult("None", "", LLMGenerateResult.Stop)));
+        Assert.Contains("Project ORCHID costs 12.50 euros.", record.Summary);
+        Assert.StartsWith("Earlier user excerpts", record.Summary);
+        Assert.Contains("The reference is EGRET.", record.Summary);
+        Assert.Contains("Ticket 51234 is open.", record.Summary);
+        Assert.DoesNotContain("WRONG", record.Summary);
+        Assert.DoesNotContain("LATER", record.Summary);
+        Assert.DoesNotContain(padding, record.Summary);
+    }
+
+    [Fact]
+    public async Task PlaceholderAloneCannotMarkMessagesAsSummarized()
+    {
+        JObject thread = Thread(20);
+        thread.Remove("todos");
+        await Assert.ThrowsAsync<SwarmUI.Utils.SwarmReadableErrorException>(() =>
+            CompactionService.SummarizeAsync(thread, null, "model-a", null, CancellationToken.None,
+                (_, _) => Task.FromResult(new LLMGenerateResult("None", "", LLMGenerateResult.Stop))));
+        Assert.Null(thread["compactions"]);
+    }
+
+    [Fact]
+    public void RepeatedSummariesKeepOnlyVerifiedPriorUserReferences()
+    {
+        JObject ticket = new() { ["role"] = "user", ["content"] = "Use ORCHID-742 for delivery." };
+        string first = CompactionChecker.WithExcerpts("Delivery scheduled.", [ticket], 512, .25);
+        Assert.Contains("ORCHID-742", first);
+        string second = CompactionChecker.WithExcerpts("Shipped.", [], 512, .25, first + "\n> Invented FAKE-123.", [ticket]);
+        Assert.Contains("ORCHID-742", second);
+        Assert.DoesNotContain("FAKE-123", second);
+        Assert.Equal("Shipped.", CompactionChecker.WithExcerpts("Shipped.", [], 512, .25, first, []));
+        Assert.Equal("ORCHID-742 shipped.", CompactionChecker.WithExcerpts("ORCHID-742 shipped.", [], 512, .25, first, [ticket]));
+    }
+
+    [Fact]
+    public void ExcerptsRespectLimitsAndAvoidRepeatingKnownReferences()
+    {
+        JObject message = new() { ["role"] = "user", ["content"] = new string('x', 600) + ". Delivery is on 2028-04-22. Name is IBIS." };
+        string complete = "IBIS on 2028-04-22";
+        Assert.Equal(complete, CompactionChecker.WithExcerpts(complete, [message], 512, 0.25));
+        string nearLimit = new('z', 790);
+        Assert.Equal(nearLimit, CompactionChecker.WithExcerpts(nearLimit, [message], 200, 0.25));
+        string result = CompactionChecker.WithExcerpts("IBIS", [message, message], 200, 0.5);
+        Assert.Equal(2, result.Split("Delivery is on 2028-04-22.").Length);
+        Assert.DoesNotContain("Name is IBIS", result);
+        Assert.True(result.Length <= 400);
+    }
+
     private static JObject OpenTodo(string content, string status = "pending") => new() { ["content"] = content, ["status"] = status };
 
     /// <summary>A linear chat of <paramref name="count"/> alternating messages, <c>m0</c> onward, with one open task on its task list.</summary>
@@ -133,11 +192,18 @@ public class CompactionCheckerTests
         Assert.NotNull(record);
     }
 
-    [Fact]
-    public async Task LongHistoryIsSummarizedInBoundedConsecutiveChunks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongHistoryIsSummarizedInBoundedConsecutiveChunks(bool useResidentCache)
     {
         JObject thread = Thread(20);
-        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = 4096, ["summaryMaxTokens"] = 500 };
+        LLMModelInfo model = useResidentCache ? new LLMModelInfo
+        {
+            Id = "model-a", Provider = "hartsy-local", ContextLength = 65536,
+            IsLoaded = true, ResidentKvTokens = 4096, RetriedUpload = true
+        } : null;
+        thread[ContextProfileService.ThreadKey] = new JObject { ["contextWindow"] = useResidentCache ? 0 : 4096, ["summaryMaxTokens"] = 500 };
         foreach (JObject message in ((JArray)thread["messages"]).OfType<JObject>())
         {
             message["content"] = message["id"] + ":" + new string('x', 3000);
@@ -154,7 +220,8 @@ public class CompactionCheckerTests
         {
             calls.Add(input);
             return Task.FromResult(new LLMGenerateResult($"Write calibration tests; chunk {calls.Count}\nWORKING_MEMORY: {{\"decisions\":[\"step {calls.Count}\"]}}", "", LLMGenerateResult.Stop));
-        });
+        }, modelInfo: model);
+        Assert.Equal(useResidentCache ? 0 : 4096, thread[ContextProfileService.ThreadKey].Value<int>("contextWindow"));
         Assert.True(calls.Count > 1);
         Assert.All(calls, input => Assert.True(CompactionService.SummaryFitsWindow(4096, input.SentChars(), 0.25, input.MaxTokens)));
         Assert.DoesNotContain("Summary so far:", calls[0].UserMessage);
@@ -365,5 +432,7 @@ public class CompactionCheckerTests
             Assert.Contains(heading, CompactionPlanner.SummarizerSystemPrompt);
         }
         Assert.Contains("WORKING_MEMORY:", CompactionPlanner.SummarizerSystemPrompt);
+        Assert.Contains("exact names and identifiers", CompactionPlanner.SummaryPrompt(false));
+        Assert.Contains("latest correction", CompactionPlanner.SummaryPrompt(true));
     }
 }

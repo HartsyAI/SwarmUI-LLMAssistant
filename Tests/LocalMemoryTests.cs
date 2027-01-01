@@ -454,6 +454,8 @@ public class LocalMemoryTests
         ]);
         LLMModelInfo info = new() { Id = "model" };
         HartsyLocalLLMProvider.AddPlacementMetadata(info, placed[path].ToArray());
+        Assert.Equal(0, info.ResidentKvTokens);
+        Assert.False(info.RetriedUpload);
         Assert.Equal("CPU / Offload on cuda:1 / GPU vulkan:2", info.Metadata["placement"]);
         Assert.Equal("CPU — Fits on CPU. F32 KV cache holds up to 8,192 tokens.\n"
             + "Offload on cuda:1 — Upload ran out of VRAM. Using a bounded cache. F16 KV cache holds up to 12,288 tokens.\n"
@@ -482,6 +484,7 @@ public class LocalMemoryTests
         LLMModelInfo info = new() { Id = "model" };
         HartsyLocalLLMProvider.AddPlacementMetadata(info, plan);
         Assert.Equal("GPU cuda:2", info.Metadata["placement"]);
+        Assert.Equal(capacity ?? 0, info.ResidentKvTokens);
         Assert.Equal(expected, info.Metadata["placement_reason"]);
     }
 

@@ -59,6 +59,9 @@ test('a new user sees the guide over an empty chat, with the setup checked and t
     await expect(guide.locator('li[data-check="model"]')).toHaveAttribute('data-status', 'ok');
     await expect(llm.locator('#llma-onboarding-nobackend')).toHaveCount(0);
     await expect(guide.locator('li[data-item]')).toHaveCount(TOTAL);
+    await expect(guide.locator('li[data-check="backend"]')).toBeHidden();
+    await expect(guide.locator('#llma-onboarding-install')).toBeHidden();
+    await expect(guide.locator('.btn-primary')).toHaveText('Start chatting');
     await expect(llm.locator('#llma-empty-greeting')).toBeHidden();
     await expect(llm.locator('#llma-input')).toBeVisible();
     // The first message sent ends the first run: the guide does not come back over the next empty chat.
@@ -70,6 +73,25 @@ test('a new user sees the guide over an empty chat, with the setup checked and t
     await expect(llm.locator('#llma-empty-greeting')).toBeVisible();
     await expect(guide).toBeHidden();
     expect(await api(llm, 'LLMAssistantGetOnboarding', { checks: false })).toMatchObject({ status: 'completed', show: false });
+});
+
+test('a first prompt stays editable, never replaces a draft and only sends on request', async ({ llm }) => {
+    await asNewUser(llm);
+    let input = llm.locator('#llma-input');
+    await input.fill('My draft');
+    await llm.locator('#llma-example-prompt').click();
+    await expect(input).toHaveValue('My draft');
+    await input.clear();
+    await clearRequests();
+    await llm.locator('#llma-example-scene').click();
+    await expect(llm.locator('#llma-onboarding')).toBeHidden();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(/keeper of an island lighthouse/);
+    expect(await mockRequests()).toHaveLength(0);
+    await setScenarios([{ match: 'before sunrise', rounds: [{ text: 'The lantern flickers.' }] }]);
+    await input.fill((await input.inputValue()) + ' It is before sunrise.');
+    await input.press('Enter');
+    await expect(lastAssistant(llm)).toContainText('The lantern flickers.');
 });
 
 test('switching assistant shows the gallery, not the guide, which is still there in the next empty chat', async ({ llm }) => {
@@ -93,6 +115,7 @@ test('installing keeps the assistant on screen, and the next message goes to it'
     await expect(llm.locator('#llma-onboarding li[data-check]')).toHaveCount(4);
     // A chat opened with an assistant that is not the saved active one.
     await llm.evaluate(() => (0, eval)(`llmaStartChatWithAssistant('e2e-onboarding-other', { persist: false })`));
+    await llm.locator('#llma-starter-summary').click();
     await llm.locator('#llma-onboarding-install').click();
     await expect(llm.locator('#llma-onboarding-result')).toContainText(`Added: ${TOTAL}`);
     await setScenarios([{ match: 'who are you', rounds: [{ text: 'The other one.' }] }]);
@@ -137,6 +160,7 @@ test('running the guide again while an install is still going leaves its buttons
         }
         await route.continue();
     });
+    await llm.locator('#llma-starter-summary').click();
     await llm.locator('#llma-onboarding-install').click();
     await llm.locator('#llma-settings-btn').click();
     await llm.locator('.llma-settings-help summary').click();
@@ -146,6 +170,7 @@ test('running the guide again while an install is still going leaves its buttons
     await expect(llm.locator('#llma-onboarding-result')).toContainText(`Added: ${TOTAL}`);
     answer();
     let checked = llm.waitForRequest(request => request.url().endsWith('LLMAssistantGetOnboarding') && request.postDataJSON().refresh === true);
+    await llm.locator('#llma-checks-summary').click();
     await llm.locator('#llma-onboarding-recheck').click();
     await checked;
     await expect(llm.locator('#llma-onboarding-recheck')).toBeEnabled();
@@ -195,7 +220,9 @@ test('with no backend it says how to set one up, links to the backend page, and 
     await expect(advice).toContainText('Show Advanced off');
     await expect(guide.locator('li[data-check="backend"]')).toContainText('Server > Backends');
     await expect(llm.locator('#llma-onboarding-done')).toHaveCount(0);
+    await expect(llm.locator('#llma-example-prompt')).toHaveCount(0);
     // The starter set does not need a backend.
+    await llm.locator('#llma-starter-summary').click();
     await llm.locator('#llma-onboarding-install').click();
     await expect(llm.locator('#llma-onboarding-install')).toBeDisabled();
     await llm.locator('#llma-onboarding-backends').click();
@@ -280,6 +307,7 @@ test('skipping is remembered over a reload, and Settings runs it again', async (
 test('one click adds the starter set as the user\'s own items, without asking any model', async ({ llm }) => {
     await asNewUser(llm);
     await clearRequests();
+    await llm.locator('#llma-starter-summary').click();
     await llm.locator('#llma-onboarding-install').click();
     await expect(llm.locator('#llma-onboarding-result')).toContainText(`Added: ${TOTAL}`);
     await expect(llm.locator('#llma-onboarding li[data-installed="true"]')).toHaveCount(TOTAL);
@@ -347,6 +375,7 @@ test('on a phone the guide fits the screen, scrolls to its buttons and installs'
     expect(await guide.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     await expect(llm.locator('#llma-onboarding-skip')).toBeInViewport();
     await expect(llm.locator('#llma-input')).toBeInViewport();
+    await llm.locator('#llma-starter-summary').click();
     await llm.locator('#llma-onboarding-install').click();
     await expect(llm.locator('#llma-onboarding-result')).toContainText(`Added: ${TOTAL}`);
     await llm.locator('#llma-onboarding-skip').click();

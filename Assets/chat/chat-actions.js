@@ -356,23 +356,39 @@ class LLMAMessageActions {
         }
         let canRetry = last.role == 'user' && last.kind != 'session_report';
         let canContinue = llmaChildrenOf(last.id).some(n => !n.unsaved);
-        if (!canRetry && !canContinue) {
+        let canFinish = last.role == 'assistant' && (last.meta?.error || last.meta?.stopReason == 'error')
+            && last.toolCalls?.some(call => call.name != 'find_tools' && call.result?.success === true);
+        if (!canRetry && !canContinue && !canFinish) {
             return;
         }
         let row = createDiv(null, 'llma-msg-tail');
+        if (canFinish) {
+            let note = createDiv(null, 'llma-msg-tail-note');
+            note.textContent = translate('Results saved. Finish the reply without running tools again.');
+            row.appendChild(note);
+            let finish = llmaCreateActionBtn(translate('Finish reply'), () => llmaRegenerateMessage(last.id, true), 'basic-button llma-msg-finish');
+            finish.title = translate('Answer from saved results without running tools again.');
+            row.appendChild(finish);
+        }
         if (canRetry && !canContinue && !this.saidBelow(container, last.id)) {
             row.appendChild(this.noReplyNote(last.id));
         }
         if (canRetry) {
             // Summarizing is a separate user action. Never replay a tool turn to recover memory.
-            if (llmaKvCacheShortfall(this.failures().get(last.id)) && llmaContext.canCompact()) {
-                let compact = llmaCreateActionBtn(translate('Compact chat'), async () => {
+            let failure = this.failures().get(last.id);
+            if ((llmaKvCacheShortfall(failure) || llmaPrefillShortfall(failure)) && llmaContext.canCompact()) {
+                let retryAfter = llmaPrefillShortfall(failure) && !llmaKvCacheShortfall(failure);
+                let compact = llmaCreateActionBtn(retryAfter ? translate('Compact and retry') : translate('Compact chat'), async () => {
+                    let thread = LLMAState.activeThreadId;
+                    let model = LLMAState.currentModel;
+                    let approval = LLMAState.approvalMode;
+                    let summarized = false;
                     let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
                     if (!release) {
                         return;
                     }
                     try {
-                        await llmaContext.compact();
+                        summarized = await llmaContext.compact();
                     }
                     finally {
                         release();
@@ -380,9 +396,16 @@ class LLMAMessageActions {
                             this.syncTail();
                         }
                     }
+                    // Only retry this unanswered user turn after a successful summary.
+                    if (retryAfter && summarized && thread == LLMAState.activeThreadId && model == LLMAState.currentModel
+                        && approval == LLMAState.approvalMode && last.id == LLMAState.activeLeafId
+                        && !llmaChildrenOf(last.id).some(n => !n.unsaved)) {
+                        llmaRegenerateMessage(last.id);
+                    }
                 }, 'basic-button llma-msg-compact');
                 compact.type = 'button';
-                compact.title = translate('Summarize earlier messages without retrying this request');
+                compact.title = retryAfter ? translate('Summarize earlier messages and retry once if the summary succeeds')
+                    : translate('Summarize earlier messages without retrying this request');
                 row.appendChild(compact);
             }
             let retry = llmaCreateActionBtn(translate('Retry'), () => llmaRegenerateMessage(last.id), 'basic-button llma-msg-retry');

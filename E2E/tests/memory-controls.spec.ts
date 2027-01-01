@@ -34,6 +34,9 @@ async function seed(page: Page, entries: Array<Record<string, unknown>>) {
 
 async function openMemory(page: Page) {
     await page.locator('#llma-settings-btn').click();
+    if (await page.locator('#llma-nav-toggle').isVisible()) {
+        await page.locator('#llma-nav-toggle').click();
+    }
     await page.locator('.llma-modal-tab[data-tab="memory"]').click();
     await expect(page.locator('#llma-memory-toolbar')).toContainText('Your notes');
 }

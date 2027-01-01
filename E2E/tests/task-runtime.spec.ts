@@ -46,7 +46,7 @@ test('task state controls drive ordered silent actions and the daily limit also 
     }, { prompt: '' });
     await llm.locator('#llma-tasks-btn').click();
     let row = llm.locator('[data-schedule-id="' + id + '"]');
-    await row.locator('summary').click();
+    await row.locator('.llma-task-history > summary').click();
     await row.getByLabel('Task state key').fill('count');
     await row.getByLabel('Task state value').fill('3');
     await row.getByRole('button', { name: 'Set variable' }).click();
@@ -67,8 +67,8 @@ test('history explains start and finish events for one run', async ({ llm }, tes
     await run(llm, id);
     await llm.locator('#llma-tasks-btn').click();
     let row = llm.locator('[data-schedule-id="' + id + '"]');
-    await expect(row.locator('summary')).toContainText('running');
-    await row.locator('summary').click();
+    await expect(row.locator('.llma-task-history > summary')).toContainText('running');
+    await row.locator('.llma-task-history > summary').click();
     await expect(row.locator('.llma-task-history')).toContainText('A run can have several history entries.');
     await expect(row.locator('.llma-task-history')).toContainText('Started');
     await llm.screenshot({ path: testInfo.outputPath('history-started.png') });
@@ -77,8 +77,8 @@ test('history explains start and finish events for one run', async ({ llm }, tes
     expect(finished.history.map((entry: any) => entry.status)).toEqual(['done', 'running']);
     await llm.locator('#llma-task-refresh').click();
     row = llm.locator('[data-schedule-id="' + id + '"]');
-    await expect(row.locator('summary')).toContainText('Run limit reached');
-    await row.locator('summary').click();
+    await expect(row.locator('.llma-task-history > summary')).toContainText('Run limit reached');
+    await row.locator('.llma-task-history > summary').click();
     await expect(row.locator('.llma-task-history')).toContainText('Started');
     await expect(row.locator('.llma-task-history')).toContainText('done');
     await expect(row.locator('.llma-task-history')).toContainText('Run limit reached');

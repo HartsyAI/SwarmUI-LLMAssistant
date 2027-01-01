@@ -662,8 +662,11 @@ public class RemoteOpenAILLMProvider : LLMProviderBackend, IEmbeddingProvider
                 return models;
             }
             models = ParseModelList(JObject.Parse(body), AbstractBackendData?.ID ?? -1, IsAnthropic);
+            // Report the first hop only. A loopback server can still proxy a remote service.
+            bool loopback = Uri.TryCreate(address, UriKind.Absolute, out Uri endpoint) && endpoint.IsLoopback;
             foreach (LLMModelInfo model in models)
             {
+                model.Metadata["endpoint"] = loopback ? "loopback" : "network";
                 model.Metadata["thinkingControl"] = IsAnthropic ? "disabled" : Settings.ThinkingControl;
             }
         }

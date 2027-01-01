@@ -212,10 +212,11 @@ test('workspace stays locked during post-creation setup, then can be changed nor
     let releaseSetup!: () => void;
     let setupGate = new Promise<void>(resolve => { releaseSetup = resolve; });
     let setupReached = false, workspaceWrites = 0;
-    await llm.route('**/API/LLMAssistantSetThreadToolsEnabled', async route => {
+    await llm.route('**/API/LLMAssistantCreateThread', async route => {
+        let response = await route.fetch();
         setupReached = true;
         await setupGate;
-        await route.continue();
+        await route.fulfill({ response });
     });
     await llm.route('**/API/LLMAssistantSetThreadWorkspace', async route => {
         workspaceWrites++;
@@ -228,7 +229,9 @@ test('workspace stays locked during post-creation setup, then can be changed nor
         expect(workspaceWrites).toBe(0);
         expect((await mockRequests()).filter(r => JSON.stringify(r.messages).includes('late setup'))).toHaveLength(0);
         let created = (await api(llm, 'LLMAssistantGetThreads')).threads.find((t: any) => t.mode == 'code');
-        expect((await api(llm, 'LLMAssistantGetThread', { threadId: created.id })).thread.workspace).toBe(first);
+        let saved = (await api(llm, 'LLMAssistantGetThread', { threadId: created.id })).thread;
+        expect(saved.workspace).toBe(first);
+        expect(saved.toolsEnabled).toBe(false);
         releaseSetup();
         await expect(lastAssistant(llm)).toContainText('Setup done.');
         await expect(llm.locator('#llma-workspace-select')).toBeEnabled();
@@ -238,7 +241,7 @@ test('workspace stays locked during post-creation setup, then can be changed nor
     }
     finally {
         releaseSetup();
-        await llm.unroute('**/API/LLMAssistantSetThreadToolsEnabled');
+        await llm.unroute('**/API/LLMAssistantCreateThread');
         await llm.unroute('**/API/LLMAssistantSetThreadWorkspace');
     }
 });

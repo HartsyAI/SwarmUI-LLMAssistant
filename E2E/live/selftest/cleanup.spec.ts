@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { SwarmClient } from '../lib/client';
 import { config, timing } from '../lib/config';
-import { deleteCreated, unloadWhatWasLoaded } from '../lib/server';
+import { busyReason, deleteCreated, unloadWhatWasLoaded } from '../lib/server';
 import { hold, newState, readState, settleUsage, writeState } from '../lib/state';
 import type { Hold, RunState } from '../lib/state';
 
@@ -18,6 +18,8 @@ type Server = {
     loadingFor?: number;
     /** A further model of the local engine, which reads "not loaded" wherever it is. */
     unseen?: { id: string; device: string };
+    ram?: number;
+    vram?: number;
     gpus?: number[];
     resourcesHidden?: boolean;
     imageModel?: string | null;
@@ -47,7 +49,7 @@ function swarm(server: Server) {
         }
         if (route === 'GetServerResourceInfo') {
             return server.resourcesHidden ? { error: 'no permission' }
-                : { system_ram: { free: 2e10 }, gpus: Object.fromEntries((server.gpus ?? [0]).map((use, i) => [i, { utilization_gpu: use, free_memory: 1e10 }])) };
+                : { system_ram: { free: server.ram ?? 2e10 }, gpus: Object.fromEntries((server.gpus ?? [0]).map((use, i) => [i, { utilization_gpu: use, free_memory: server.vram ?? 1e10 }])) };
         }
         if (route === 'ListBackends') {
             return Object.fromEntries(['2', '3'].map(id => [id, { id, type: 'hartsyinference', current_model: server.imageModel === undefined ? MODEL : server.imageModel }]));
@@ -63,6 +65,25 @@ function swarm(server: Server) {
 function run(change: Partial<RunState>) {
     writeState({ ...newState(), runId: 'run1', usedLlm: true, ...change });
 }
+
+test('a loaded model still needs both RAM and VRAM before prefill', async () => {
+    for (let [resources, expected] of [
+        [{ ram: 0 }, 'free system RAM'],
+        [{ vram: 0 }, 'free GPU memory'],
+        [{}, null]
+    ] as const) {
+        let { client, did } = swarm({ loaded: ['chat-model'], ...resources });
+        let state = await busyReason(client, 'llm');
+        expect(state.seen).toContain('already loaded');
+        if (expected) {
+            expect(state.reason).toContain(expected);
+        }
+        else {
+            expect(state.reason).toBeNull();
+        }
+        expect(did).toEqual([]);
+    }
+});
 
 const made = (url: string, id = 'c1') => ({ messages: [{ role: 'assistant', toolCalls: [{ id, name: 'generate_image', result: { success: true, imageUrl: url } }] }] });
 const allowed = (threadId: string) => [{ threadId, callId: 'c1', at: new Date().toISOString() }];
