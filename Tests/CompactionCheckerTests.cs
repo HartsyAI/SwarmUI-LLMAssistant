@@ -432,5 +432,7 @@ public class CompactionCheckerTests
             Assert.Contains(heading, CompactionPlanner.SummarizerSystemPrompt);
         }
         Assert.Contains("WORKING_MEMORY:", CompactionPlanner.SummarizerSystemPrompt);
+        Assert.Contains("exact names and identifiers", CompactionPlanner.SummaryPrompt(false));
+        Assert.Contains("latest correction", CompactionPlanner.SummaryPrompt(true));
     }
 }

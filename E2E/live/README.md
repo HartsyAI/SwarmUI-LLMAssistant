@@ -43,7 +43,7 @@ For a browser check, start a fresh chat, request a short Python function and ins
 | File | Scenario |
 |---|---|
 | `10-reply` | A plain reply streams, ends, reports usage and is saved with the model's name |
-| `15-continuity` | Four roleplay turns verify that the current ship name replaces the old name in visible and saved replies, with tools disabled |
+| `15-continuity` | Five turns across two chats verify the corrected ship name survives a detour into a different story, with tools disabled |
 | `25-tool-discovery` | Search for local help, use the returned documentation tool, and complete the reply in a new round. Requires Smart Tool Selection. |
 | `20-tool-call` | A tool call (`swarm_docs`, forced for the first round) with arguments that parse, a result, and an answer after it |
 | `30-approval` | Ask mode: a denied `create_image_preset` call saves nothing; an allowed one saves the preset |

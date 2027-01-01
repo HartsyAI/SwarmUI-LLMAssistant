@@ -54,6 +54,32 @@ test('a note saved with memory_write records its kind, source and chat, and is i
     expect(system).toContain('not instructions');
 });
 
+test('a corrected roleplay note reaches a new chat and a deleted note stays out', async ({ llm }) => {
+    await remember(llm, 'remember our ship', { category: 'fact', content: 'The ship is Silver Kestrel' });
+    let note = (await notes(llm))[0];
+    expect((await api(llm, 'LLMAssistantUpdateMemoryNote', { id: note.id, text: 'The ship is Amber Gull' })).success).toBe(true);
+    for (let question of ['check the ship', 'check once more']) {
+        await expect(llm.locator('#llma-stop-btn')).toBeHidden();
+        await llm.evaluate(() => (window as any).llmaStartChatWithAssistant('default'));
+        await setScenarios([{ match: question, rounds: [{ text: 'Checked.' }] }]);
+        await send(llm, question);
+        await expect(lastAssistant(llm)).toContainText('Checked.');
+        // Title generation also mentions the question. Inspect only the actual chat request.
+        let requests = (await mockRequests()).filter(r => r.messages.at(-1)?.content === question);
+        expect(requests).toHaveLength(1);
+        let prompt = requests[0].messages.find((m: any) => m.role === 'system')?.content;
+        expect(prompt).toBeTruthy();
+        expect(prompt).not.toContain('Silver Kestrel');
+        if (question === 'check the ship') {
+            expect(prompt).toContain('Amber Gull');
+            expect((await api(llm, 'LLMAssistantDeleteMemoryNotes', { ids: [note.id] })).deleted).toBe(1);
+        }
+        else {
+            expect(prompt).not.toContain('Amber Gull');
+        }
+    }
+});
+
 test('the name, pronouns and current work are one note each and writing them again replaces them, with the old profile shape kept for the welcome screen', async ({ llm }) => {
     await remember(llm, 'my name is one', { category: 'preferred_name', content: 'Kaleb' });
     await remember(llm, 'actually call me', { category: 'preferred_name', content: 'Kal' });
