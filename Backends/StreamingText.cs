@@ -22,7 +22,7 @@ internal static class StreamingText
             ? request with { MaxTokens = DefaultReply(context) }
             : request;
 
-    internal static string Rejection(ExtendedLLMInput input, string device)
+    internal static string Rejection(ExtendedLLMInput input, string device, Func<bool> supportsSingleImage = null)
     {
         if (device != "cpu")
         {
@@ -32,9 +32,16 @@ internal static class StreamingText
         {
             return "Turn off tools for streamed text checkpoints.";
         }
-        if (input.Messages?.FindLast(m => m.Role == LLMRoles.User)?.Media is { Count: > 0 })
+        if (input.Messages?.FindLast(m => m.Role == LLMRoles.User)?.Media is { Count: > 0 } media)
         {
-            return "Remove image and video attachments for streamed text checkpoints.";
+            if (supportsSingleImage is null)
+            {
+                return "Remove image and video attachments for streamed text checkpoints.";
+            }
+            if (media is not [{ IsVideo: false, Data.Length: > 0 }] || !supportsSingleImage())
+            {
+                return "This Mistral 5 checkpoint requires a supported vision encoder and one still image on the last user turn.";
+            }
         }
         return null;
     }

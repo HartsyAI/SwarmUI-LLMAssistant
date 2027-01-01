@@ -5,6 +5,7 @@ using Hartsy.Extensions.LLMAssistant.WebAPI;
 using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
+using HartsyInference.Engine.Services;
 using SwarmUI.Backends;
 using Xunit;
 
@@ -96,6 +97,9 @@ public sealed class StreamingTextTests
             Assert.Equal(indexed ? dir : weight, entry.FullPath);
             Assert.Equal(entry.Id, LocalModelDiscovery.IdFor(entry.FullPath, [root.FullName]));
             Assert.Equal(LocalModelDiscovery.Mistral5Family, entry.Checkpoint.Family);
+            // Both the single-file and indexed fixtures are missing the vision encoder.
+            // Exercise the published engine probe used by discovery as well as admission.
+            Assert.False(TextService.InputCapabilities(entry.FullPath).Images);
             Assert.Equal(512, entry.Checkpoint.ContextLength);
             Assert.Equal(indexed ? 20L : 12L, entry.Checkpoint.SizeBytes);
 
@@ -242,6 +246,44 @@ public sealed class StreamingTextTests
         Assert.Equal(4096, StreamingText.FitDefaultReply(request, model.ContextLength, input.UseDefaultReplyLimit).MaxTokens);
         ChatEndpoints.ApplyParameters(input, parameters, 0, -1);
         Assert.Equal(64, StreamingText.FitDefaultReply(request, model.ContextLength, input.UseDefaultReplyLimit).MaxTokens);
+    }
+
+    [Fact]
+    public void NativeImageCapableCheckpointAdmitsOnlyOneCurrentStillOnCpu()
+    {
+        LLMMediaAttachment still = new() { Data = "still.png", MediaType = "image/png" };
+        LLMMessage turn = new() { Role = LLMRoles.User, Media = [still] };
+        ExtendedLLMInput input = new() { Messages = [turn] };
+        bool supportsImages = true;
+        int probes = 0;
+        bool Probe()
+        {
+            probes++;
+            return supportsImages;
+        }
+
+        Assert.NotNull(StreamingText.Rejection(input, "cpu"));
+        Assert.NotNull(StreamingText.Rejection(input, "cuda:0", Probe));
+        input.ForceToolId = "some-tool";
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        input.ForceToolId = null;
+        turn.Media.Add(still);
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        turn.Media = [new LLMMediaAttachment { Data = "clip.mp4", MediaType = "video/mp4" }];
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        turn.Media = [new LLMMediaAttachment { Data = "", MediaType = "image/png" }];
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(0, probes);
+
+        turn.Media = [still];
+        Assert.Null(StreamingText.Rejection(input, "cpu", Probe));
+        supportsImages = false;
+        Assert.NotNull(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(2, probes);
+
+        input.Messages.Add(new LLMMessage { Role = LLMRoles.User, Content = "A later text turn" });
+        Assert.Null(StreamingText.Rejection(input, "cpu", Probe));
+        Assert.Equal(2, probes);
     }
 
     [Fact]
