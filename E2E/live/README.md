@@ -77,7 +77,7 @@ All are environment variables. **None holds a key or password**, and a SwarmUI t
 | `LLMA_LIVE_MAX_TOKENS` | `120000` | Most tokens in a run (reported counts, else estimates) |
 | `LLMA_LIVE_MAX_REPLY_TOKENS` | `400` | Token cap of an ordinary reply |
 | `LLMA_LIVE_MAX_IMAGES` | `1` | Most image scenarios in a run |
-| `LLMA_LIVE_MIN_FREE_RAM_GB` / `_VRAM_GB` | `6` / `5` | Free memory wanted before the chat model is loaded |
+| `LLMA_LIVE_MIN_FREE_RAM_GB` / `_VRAM_GB` | `6` / `5` | Minimum free memory before each chat scenario, including when the model is already loaded. Allow room for prefill and cache growth. |
 | `LLMA_LIVE_MIN_FREE_RAM_IMAGE_GB` / `LLMA_LIVE_MIN_FREE_VRAM_IMAGE_GB` | `10` / `6` | The same before the image |
 | `LLMA_LIVE_MAX_GPU_UTIL` | `30` | Percent GPU use above which the server counts as busy |
 | `LLMA_LIVE_IDLE_TIMEOUT_S` | `600` | How long each scenario waits for a free server before it is skipped |
