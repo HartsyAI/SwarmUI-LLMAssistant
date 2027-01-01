@@ -84,11 +84,11 @@ export async function busyReason(client: SwarmClient, kind: 'llm' | 'image'): Pr
     let minVram = kind === 'image' ? config.minFreeVramImageGb : config.minFreeVramGb;
     let gb = (value: number) => value === Infinity ? 'unknown' : `${value.toFixed(1)} GB`;
     let seen = `free RAM ${gb(now.ram)}, free VRAM ${gb(now.vram)}, GPU use ${now.util}%${loaded ? ', chat model already loaded' : ''}${now.known ? '' : ' (not everything is visible to this user)'}`;
-    // A chat model that is already in memory needs no more of it.
-    if (!loaded && now.ram < minRam) {
+    // Loaded weights still need space for prefill, cache growth and temporary buffers.
+    if (now.ram < minRam) {
         return { reason: `free system RAM is ${now.ram.toFixed(1)} GB, under the ${minRam} GB wanted`, seen };
     }
-    if (!loaded && now.vram < minVram) {
+    if (now.vram < minVram) {
         return { reason: `free GPU memory is ${now.vram.toFixed(1)} GB, under the ${minVram} GB wanted`, seen };
     }
     if (now.util > config.maxGpuUtil) {
