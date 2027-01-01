@@ -1,4 +1,4 @@
-import { test, expect, send, lastAssistant, setScenarios, mockRequests, setMode, api } from './fixtures';
+import { test, expect, send, lastAssistant, setScenarios, mockRequests, clearRequests, setMode, api } from './fixtures';
 
 test('the open composer reflects an edited assistant without switching chats', async ({ llm }) => {
     await expect(llm.locator('#llma-model-destination')).toHaveText('Local API');
@@ -270,6 +270,50 @@ test('prefill failures explain tool results and retain GPU and CPU figures witho
     await expect(llm.locator('.llma-msg-compact')).toHaveCount(0);
     await expect(llm.locator('.llma-msg-retry')).toBeVisible();
     expect((await mockRequests()).filter(r => r.messages.at(-1)?.content === 'read a large document')).toHaveLength(1);
+});
+
+test('host prefill can compact and retry exactly once after a successful summary', async ({ llm }) => {
+    let message = 'Prefill needs 1.35 GiB of host RAM. 911.10 MiB available.';
+    let profile = { modelId: 'mock-model', scope: 'personal' };
+    try {
+        await api(llm, 'LLMAssistantSaveContextProfile', { ...profile, values: { keepRecentMessages: 1 } });
+        await llm.evaluate(() => (window as any).llmaLoadSettings());
+        await setScenarios([
+            { match: 'first draft', rounds: [{ text: 'A short draft.' }] },
+            { match: 'revise draft', rounds: [{ error: { status: 500, message } }] }
+        ]);
+        await llm.locator('#llma-tools-toggle-btn').click();
+        await send(llm, 'first draft');
+        await expect(lastAssistant(llm)).toContainText('A short draft.');
+        await expect(llm.locator('#llma-stop-btn')).toBeHidden();
+        await send(llm, 'revise draft');
+        await expect(llm.locator('.llma-msg-error')).toContainText('Free system RAM');
+        await setScenarios([
+            { regex: 'Conversation to summarize:|Summary so far:', rounds: [{ text: 'Draft summary.' }] },
+            { match: 'revise draft', rounds: [{ text: 'Revised.' }] }
+        ]);
+        let retry = llm.getByRole('button', { name: 'Compact and retry', exact: true });
+        await expect(retry).toBeVisible();
+        if (process.env.LLMA_SCREENSHOTS) {
+            await llm.screenshot({ path: process.env.LLMA_SCREENSHOTS + '/prefill.png' });
+        }
+        await clearRequests();
+        await llm.route('**/API/LLMAssistantCompactThread', route => route.fulfill({
+            json: { success: false, error: 'Insufficient memory for a summary.' }
+        }), { times: 1 });
+        await retry.click();
+        await expect(llm.locator('.llma-toast')).toContainText('Insufficient memory for a summary.');
+        expect(await mockRequests()).toHaveLength(0);
+        await retry.click();
+        await expect(lastAssistant(llm)).toContainText('Revised.');
+        let sent = (await mockRequests()).filter(r => JSON.stringify(r.messages).includes('revise draft'));
+        expect(sent).toHaveLength(1);
+        expect(JSON.stringify(sent[0].messages)).toContain('Draft summary.');
+        expect(JSON.stringify(sent[0].messages)).not.toContain('A short draft.');
+    }
+    finally {
+        await api(llm, 'LLMAssistantResetContextProfile', profile);
+    }
 });
 
 test('KV pressure gives a recovery hint and retains the engine figures', async ({ llm }) => {
