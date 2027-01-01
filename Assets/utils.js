@@ -739,7 +739,7 @@ function llmaKvCacheShortfall(error) {
 
 /** The engine can run out of working memory while reading a prompt, including a new tool result. */
 function llmaPrefillShortfall(error) {
-    return /\bprefill (?:on [\w:.-]+|phase) needs [\d.,]+ [kmgt]i?b\b[^.]*\.\s*[\d.,]+ [kmgt]i?b available\b/i.test(error || '');
+    return /\bprefill(?: on [\w:.-]+| phase| with f32 expansion)? needs [\d.,]+ [kmgt]i?b(?: of (?:host ram|[\w:.-]+))?\.\s*[\d.,]+ [kmgt]i?b available\b/i.test(error || '');
 }
 
 // Maps a raw error (server string, WS transport event, or thrown exception) to a friendly
@@ -770,8 +770,20 @@ function llmaHumanizeError(raw) {
         return found;
     }
     if (llmaPrefillShortfall(low)) {
+        let primary = low.split('cpu fallback')[0];
+        let location = /host ram|cpu prefill/.test(primary) ? 'ram' : /cuda|vulkan|gpu/.test(primary) ? 'vram' : '';
         let found = make('Not enough memory to read this request',
             'Unload idle models or send less text. Large tool results also count. Check which tools already ran before retrying.');
+        if (location) {
+            let cause = location == 'ram' ? translate('Free system RAM by closing other applications.') : translate('Free GPU memory (VRAM) by unloading idle models.');
+            found.hint = cause + ' ' + translate('Large tool results also count. In a long chat, summarize earlier messages before retrying.');
+        }
+        found.showDetail = true;
+        return found;
+    }
+    if (/\b(?:cuda|vulkan):\d+ admission needs [\d.,]+ [kmgt]i?b/i.test(low)) {
+        let found = make('Not enough GPU memory (VRAM) to load the model',
+            'Wait for other GPU work to finish, unload an idle model or choose a smaller model.');
         found.showDetail = true;
         return found;
     }

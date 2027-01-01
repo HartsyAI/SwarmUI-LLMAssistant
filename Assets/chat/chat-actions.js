@@ -377,13 +377,18 @@ class LLMAMessageActions {
             // Summarizing is a separate user action. Never replay a tool turn to recover memory.
             let failure = this.failures().get(last.id);
             if ((llmaKvCacheShortfall(failure) || llmaPrefillShortfall(failure)) && llmaContext.canCompact()) {
-                let compact = llmaCreateActionBtn(translate('Compact chat'), async () => {
+                let retryAfter = llmaPrefillShortfall(failure) && !llmaKvCacheShortfall(failure);
+                let compact = llmaCreateActionBtn(retryAfter ? translate('Compact and retry') : translate('Compact chat'), async () => {
+                    let thread = LLMAState.activeThreadId;
+                    let model = LLMAState.currentModel;
+                    let approval = LLMAState.approvalMode;
+                    let summarized = false;
                     let release = llmaLeafCoordinator.acquire(LLMAState.activeThreadId);
                     if (!release) {
                         return;
                     }
                     try {
-                        await llmaContext.compact();
+                        summarized = await llmaContext.compact();
                     }
                     finally {
                         release();
@@ -391,9 +396,16 @@ class LLMAMessageActions {
                             this.syncTail();
                         }
                     }
+                    // Only retry this unanswered user turn after a successful summary.
+                    if (retryAfter && summarized && thread == LLMAState.activeThreadId && model == LLMAState.currentModel
+                        && approval == LLMAState.approvalMode && last.id == LLMAState.activeLeafId
+                        && !llmaChildrenOf(last.id).some(n => !n.unsaved)) {
+                        llmaRegenerateMessage(last.id);
+                    }
                 }, 'basic-button llma-msg-compact');
                 compact.type = 'button';
-                compact.title = translate('Summarize earlier messages without retrying this request');
+                compact.title = retryAfter ? translate('Summarize earlier messages and retry once if the summary succeeds')
+                    : translate('Summarize earlier messages without retrying this request');
                 row.appendChild(compact);
             }
             let retry = llmaCreateActionBtn(translate('Retry'), () => llmaRegenerateMessage(last.id), 'basic-button llma-msg-retry');
