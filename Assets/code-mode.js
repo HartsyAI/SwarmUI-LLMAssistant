@@ -1765,14 +1765,14 @@ class LLMACodeMode {
             return;
         }
         if (!LLMAState.activeThreadId) {
-            body.innerHTML = `<div class="text-muted p-2">${translate('Send a message to start the session. Its files show here.')}</div>`;
+            body.innerHTML = `<div class="text-muted p-2">${translate('Send a message to start the session. Browse workspace files here. Use Ask to review proposed edits and Changes to inspect them afterward.')}</div>`;
             return;
         }
         if (!this.scopeToken) {
             body.innerHTML = `<div class="text-muted p-2">${translate('Confirm this chat’s workspace to view its files.')}</div>`;
             return;
         }
-        body.innerHTML = '<div class="llma-code-instructions"></div><input type="search" class="form-control form-control-sm llma-filter" /><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
+        body.innerHTML = '<div class="llma-code-instructions"></div><input type="search" class="form-control form-control-sm llma-filter" /><div class="llma-file-status text-muted small px-2" role="status"></div><div class="llma-code-tree"></div><div class="llma-code-viewer"></div>';
         let filter = body.querySelector('.llma-filter');
         filter.placeholder = translate('Filter files or press Enter to search this workspace');
         filter.setAttribute('aria-label', filter.placeholder);
@@ -1854,8 +1854,19 @@ class LLMACodeMode {
     /** Limit the visible list without recursively scanning the workspace. */
     filterTree() {
         let query = this.fileFilter?.trim().toLowerCase() || '';
-        for (let row of document.querySelectorAll('#llma-code-body .llma-code-entry')) {
-            row.classList.toggle('d-none', !row.dataset.path.toLowerCase().includes(query));
+        let rows = document.querySelectorAll('#llma-code-body .llma-code-entry');
+        let visible = 0;
+        for (let row of rows) {
+            let match = row.dataset.path.toLowerCase().includes(query);
+            row.classList.toggle('d-none', !match);
+            if (match) {
+                visible++;
+            }
+        }
+        let status = document.querySelector('#llma-code-body .llma-file-status');
+        if (status) {
+            status.textContent = query && !this.searchResults && rows.length && !visible
+                ? translate('No matches in open folders. Press Enter to search the entire workspace.') : '';
         }
     }
 
@@ -1871,7 +1882,7 @@ class LLMACodeMode {
             return;
         }
         let focused = tree.contains(document.activeElement) ? document.activeElement.dataset.path : null;
-        tree.innerHTML = html == '' ? `<div class="text-muted p-2">${translate('The workspace is empty. Ask the assistant to create something.')}</div>` : `<ul class="list-group list-group-flush" role="group" aria-label="${translate('Files')}">${html}</ul>`;
+        tree.innerHTML = html == '' ? `<div class="text-muted p-2">${translate('The workspace is empty. Ask the assistant to create a file, then review the edit in Changes.')}</div>` : `<ul class="list-group list-group-flush" role="group" aria-label="${translate('Files')}">${html}</ul>`;
         if (this.searchResults && !html) {
             tree.textContent = translate('No matching files.');
         }
@@ -1898,7 +1909,7 @@ class LLMACodeMode {
     async treeHtml(path, depth) {
         let listing = this.searchResults || await this.listing(path);
         if (!listing) {
-            return '';
+            return '<li class="list-group-item text-muted" role="status">' + translate('Could not list the folder') + '</li>';
         }
         let html = '';
         for (let entry of listing.entries) {
@@ -1906,9 +1917,9 @@ class LLMACodeMode {
             let isDir = entry.type == 'dir';
             let isOpen = isDir && this.openFolders.has(full);
             let current = this.viewing && this.viewing.path == full ? ' active' : '';
-            html += `<li class="list-group-item list-group-item-action bg-transparent py-1 llma-code-entry${current}" data-path="${llmaEscapeHtml(full)}" data-type="${entry.type}" style="padding-left:${0.5 + depth * 1}rem" role="button" tabindex="0">`
+            html += `<li class="list-group-item list-group-item-action bg-transparent py-1 llma-code-entry${current}" data-path="${llmaEscapeHtml(full)}" data-type="${entry.type}" style="padding-left:${0.5 + depth * 1}rem" role="button" tabindex="0"${isDir ? ` aria-expanded="${isOpen}"` : ''}>`
                 + `${isDir ? (isOpen ? '&#9662; ' : '&#9656; ') : '&nbsp;&nbsp; '}${llmaEscapeHtml(entry.name)}${isDir ? '/' : ''}</li>`;
-            if (isOpen) {
+            if (isOpen && !this.searchResults) {
                 html += await this.treeHtml(full, depth + 1);
             }
         }
