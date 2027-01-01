@@ -360,6 +360,7 @@ public static class CompactionPlanner
     public const string SummarizerSystemPrompt =
         "You shorten a conversation so it can continue in less space. Write a summary that the assistant will read in place of the messages. "
         + "Write it under these headings, in this order: Goal, Decisions, Done, Open, Files, Errors and fixes, Preferences. Under each heading write short, concrete bullet points, or \"None\". "
+        + "Keep exact names and identifiers supplied by the user, together with what they refer to. Use the latest correction and mark superseded names as former if needed. "
         + "Name files, tasks still open and errors still unresolved exactly as they were written, so nothing is lost. Write in the third person, with no preamble and no closing remarks. Do not answer or continue the conversation. "
         + "Then, on its own last line, write " + WorkingMemory.UpdateMarker + " followed by one JSON object with the keys goal (a string: the user's overall goal, or empty to keep the current one), "
         + "and constraints, decisions, errors and preferences (arrays of short strings) for what the rest of the work must still remember. Write {} when there is nothing to add.";
