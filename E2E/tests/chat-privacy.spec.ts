@@ -219,7 +219,10 @@ test('Smart Tool Selection previews the same reduced tools that reach the model'
         await llm.locator('#llma-instructions-btn').click();
         let omitted = llm.locator('details').filter({ hasText: 'Tools omitted for this request' });
         await omitted.locator('summary').click();
-        await expect(omitted).toContainText('web_search');
+        await expect(omitted.getByRole('listitem').filter({ hasText: 'web_search' })).toBeVisible();
+        await omitted.locator('summary').focus();
+        await llm.keyboard.press('Tab');
+        await expect(omitted.getByRole('list')).toBeFocused();
         await expect(omitted).toContainText('Settings > Context by model > Advanced model settings');
         let preview = llm.locator('details').filter({ hasText: 'Tool descriptions sent to the model' });
         let ids = await preview.locator('dt').allTextContents();

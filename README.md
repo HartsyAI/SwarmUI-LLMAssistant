@@ -315,6 +315,10 @@ If a saved backend or device is unavailable, Compare keeps your message unsent. 
 
 ### Long chats <a id="long-chats"></a>
 
+If the model runs out of memory while reading a request, check the error for system RAM or GPU memory (VRAM). **Compact and retry** summarizes older messages and retries an unanswered request once if the summary succeeds. **Retry** sends it again without manually shortening the chat. If a tool already succeeded, use **Finish reply** to answer from its saved result without repeating the action. If the model itself cannot load, free memory or choose a smaller model first.
+
+In Code mode, typing in **Files** filters the open folders. Press **Enter** to search the whole workspace. In ordinary Chat, use `/file_list` to browse the assistant folder. Leave the path empty to start at the top.
+
 The bar above the chat shows, as **Context**, how many **tokens** the conversation holds, out of the model's **context window**. The count is what the model itself reported for its last reply (a `~` in front means it is an estimate, for a provider that reports none). The window is what you set in `Settings > Context by model > My defaults for all models`, else what the model's own listing says; a model that states none (many local endpoints do not) shows the count without a limit, and is never shortened on its own.
 
 When a chat reaches **80%** of the window (`Shorten At`), the start of it is replaced, for the next request, by a short **summary** the model writes (`Shorten Long Chats`, on by default). The newest messages are kept as they are. You can also type **`/compact`** in the composer to do it now, and add what the summary should dwell on (`/compact keep the file names`). A marker row in the chat shows where the summary ends and opens to show its text.

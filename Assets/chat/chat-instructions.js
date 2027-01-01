@@ -279,13 +279,20 @@ class LLMAInstructions {
                 let summary = document.createElement('summary');
                 summary.textContent = translate('Tools omitted for this request') + ' (' + data.omittedTools.length + ')';
                 let note = document.createElement('p');
-                note.textContent = translate('To offer every enabled tool, turn off Smart Tool Selection for this model in Settings > Context by model > Advanced model settings.');
-                let ids = document.createElement('p');
+                note.textContent = translate('To send all enabled tools, turn off Smart Tool Selection in Settings > Context by model > Advanced model settings.');
+                let ids = document.createElement('ul');
+                ids.className = 'llma-inspect-ids';
+                ids.tabIndex = 0;
+                ids.setAttribute('aria-label', summary.textContent);
                 if (data.budget?.toolBudget) {
-                    note.textContent = translate('The model can use find_tools to request these tools in a later round of this turn.') + ' '
+                    note.textContent = translate('The model can request these tools with find_tools.') + ' '
                         + translate('Approximate tool token target') + ' ' + data.budget.toolBudget + '. ' + note.textContent;
                 }
-                ids.textContent = data.omittedTools.join(', ');
+                for (let id of data.omittedTools) {
+                    let item = document.createElement('li');
+                    item.textContent = id;
+                    ids.append(item);
+                }
                 details.append(summary, note, ids);
                 this.sections.append(details);
             }
@@ -297,6 +304,8 @@ class LLMAInstructions {
                 let note = document.createElement('p');
                 note.textContent = translate('These descriptions are sent before a tool runs. SwarmUI Docs only lists or reads files when called. Earlier results may still be in chat history.');
                 let list = document.createElement('dl');
+                list.tabIndex = 0;
+                list.setAttribute('aria-label', summary.textContent);
                 for (let tool of data.toolDescriptions) {
                     let name = document.createElement('dt');
                     name.textContent = tool.id;
