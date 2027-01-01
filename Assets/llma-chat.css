@@ -1386,7 +1386,27 @@ mark.llma-find-mark.active {
 .llma-instructions-text:empty { display: none; }
 .llma-inspect-tools { margin-bottom: 8px; }
 .llma-inspect-tools summary { cursor: pointer; }
-.llma-inspect-tools dl { max-height: 24dvh; overflow: auto; white-space: pre-wrap; }
+.llma-inspect-tools dl, .llma-inspect-ids {
+    max-height: 24dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+.llma-inspect-ids {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 4px 12px;
+    padding-inline-start: 1.25rem;
+}
+.llma-inspect-tools :is(dl, ul, summary):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+@media (max-width: 600px) {
+    .llma-inspect-ids { max-height: none; }
+    .llma-inspect-tools summary, .llma-msg-tail button { min-height: 44px; }
+    .llma-msg-tail-note { min-width: 0; overflow-wrap: anywhere; }
+}
 .llma-budget-breakdown {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
