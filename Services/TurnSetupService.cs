@@ -63,6 +63,7 @@ public static class TurnSetupService
         LLMModelInfo modelInfo = await LLMModelLookup.GetByIdAsync(model, session);
         // The saved notes {{userProfile}} shows depend on what the user just said (see MemoryRecall); a dry run records no use.
         string systemPrompt = await ChatEndpoints.ResolveInstructionForTurnAsync(instructionId, assistantId, settings, session, thread, dryRun, ct, modelInfo);
+        systemPrompt += CharacterSheet.Guidance(settings["assistants"]?[assistantId] as JObject, instructionId, thread);
         preview?.Describe(assistantId, instructionId, modelInfo, session.User);
         preview?.Record("Assistant instructions", systemPrompt);
         // Attach the tools enabled for this assistant, unless tool calling is switched off for this thread or assistant (see EffectiveToolsEnabled).
