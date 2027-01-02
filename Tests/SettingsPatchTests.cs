@@ -8,11 +8,13 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class SettingsPatchTests
 {
     [Theory]
-    [InlineData(0, true, false, true)]
-    [InlineData(1, true, false, true)]
-    [InlineData(0, true, true, false)]
-    [InlineData(0, false, false, false)]
-    public void RefreshSwarmieOnlyChangesShippedBuiltInPrompts(int version, bool builtIn, bool edited, bool refresh)
+    [InlineData(0, true, false, true, false)]
+    [InlineData(0, true, false, true, true)]
+    [InlineData(1, true, false, true, false)]
+    [InlineData(0, true, true, false, false)]
+    [InlineData(0, true, true, false, true)]
+    [InlineData(0, false, false, false, false)]
+    public void RefreshSwarmieOnlyChangesShippedBuiltInPrompts(int version, bool builtIn, bool edited, bool refresh, bool objectFormat)
     {
         JObject settings = SettingsService.DefaultSettings;
         JObject assistant = (JObject)settings["assistants"]["default"];
@@ -23,11 +25,14 @@ public class SettingsPatchTests
             prompt += "\nUse British spelling.";
         }
         assistant["isBuiltIn"] = builtIn;
-        assistant["instructions"]["chat"] = prompt;
+        assistant["instructions"]["chat"] = objectFormat
+            ? new JObject { ["default"] = prompt, ["variants"] = new JArray(new JObject { ["text"] = "Keep my variant." }) }
+            : new JValue(prompt);
         JObject expected = (JObject)settings.DeepClone();
         if (refresh)
         {
-            expected["assistants"]["default"]["instructions"]["chat"] = DefaultInstructions.Swarmie;
+            JToken instruction = expected["assistants"]["default"]["instructions"]["chat"];
+            ((JValue)(objectFormat ? instruction["default"] : instruction)).Value = DefaultInstructions.Swarmie;
         }
 
         SettingsService.RefreshShippedSwarmie(settings);

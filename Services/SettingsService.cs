@@ -416,8 +416,13 @@ public static class SettingsService
     {
         if (settings["assistants"]?[AssistantConstants.DefaultId] is not JObject assistant
             || assistant.Value<bool?>("isBuiltIn") != true
-            || assistant["instructions"] is not JObject instructions
-            || instructions[InstructionIds.Chat] is not JValue { Value: string prompt })
+            || assistant["instructions"] is not JObject instructions)
+        {
+            return;
+        }
+        JToken chat = instructions[InstructionIds.Chat];
+        JToken defaultText = chat is JObject variants ? variants["default"] : chat;
+        if (defaultText is not JValue { Value: string prompt } value)
         {
             return;
         }
@@ -425,7 +430,7 @@ public static class SettingsService
         if (normalized == DefaultInstructions.LegacySwarmie0.ReplaceLineEndings("\n")
             || normalized == DefaultInstructions.LegacySwarmie1.ReplaceLineEndings("\n"))
         {
-            instructions[InstructionIds.Chat] = DefaultInstructions.Swarmie;
+            value.Value = DefaultInstructions.Swarmie;
         }
     }
 
