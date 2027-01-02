@@ -58,7 +58,13 @@ public static class PromptRewriteService
         PromptStyle style = resolution.Style;
         RewriteSettings settings = RewriteSettings.ForUser(user);
         // The default is named here, not only by the dispatcher, so the cache and the image's metadata say which model wrote.
-        string model = await LLMModelLookup.ResolveEffectiveModelIdAsync(WritingModel(request.RewriteModel, settings.Model, chatModel), session);
+        string model = WritingModel(request.RewriteModel, settings.Model, chatModel);
+        if (model.Length == 0)
+        {
+            // A standalone rewrite has no chat. The last picker selection belongs to a different workflow.
+            string preferred = user is null ? null : SettingsService.GetMergedSettings(user)["preferredModel"]?.ToString();
+            model = await LLMModelLookup.DefaultModelIdAsync(preferred, session);
+        }
         // That model's chat-model style and the user's style notes go into its instructions (see PromptRewriter.BuildSystem).
         LlmAddendum addendum = await LlmAddendumService.DescribeUnvariedAsync(user, session, AddendumSettings.ForUser(user), model, ["rewrite"]);
         (string notes, List<string> noteIds) = MemoryService.StyleNotes(user, request.Prompt);
