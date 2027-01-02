@@ -407,6 +407,7 @@ public static class SettingsService
         personalClone.Remove("assistants");
         personalClone.Remove("tools");
         result.Merge(personalClone, MergeSettings);
+        RefreshShippedSwarmie(result);
         return result;
     }
 
