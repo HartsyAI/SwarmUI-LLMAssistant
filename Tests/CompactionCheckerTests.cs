@@ -10,6 +10,24 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class CompactionCheckerTests
 {
     [Fact]
+    public async Task OversizedTranscriptUsesAdvertisedWindowWithoutClipping()
+    {
+        JObject thread = Thread(20);
+        thread.Remove("todos");
+        thread["messages"][0]["content"] = new string('x', 20_000) + " Reference ORCHID.";
+        LLMModelInfo model = new() { Id = "model-a", ContextLength = 16_384 };
+        (CompactionRecord record, _) = await CompactionService.SummarizeWithUpdateAsync(thread, null, model.Id, null,
+            CancellationToken.None, (input, _) =>
+            {
+                Assert.False(input.EnableThinking);
+                Assert.Contains("Reference ORCHID.", input.UserMessage);
+                return Task.FromResult(new LLMGenerateResult("Reference ORCHID.", "", LLMGenerateResult.Stop));
+            }, modelInfo: model);
+        Assert.Contains("Reference ORCHID.", record.Summary);
+        Assert.Null(thread[ContextProfileService.ThreadKey]);
+    }
+
+    [Fact]
     public async Task LongUserMessagesKeepExactReferencesEvenWhenTheModelReturnsNone()
     {
         JObject thread = Thread(20);
