@@ -1045,6 +1045,7 @@ function llmaRenderAssistantPanel(assistantId) {
             <div class="llma-panel-actions">
                 <button class="llma-panel-action-btn translate" type="button" data-action="edit">Edit</button>
                 <button class="llma-panel-action-btn translate" type="button" data-action="switch">Switch</button>
+                ${llmaCharacterPortraitUrl(assistant) ? '<button class="llma-panel-action-btn translate" type="button" data-action="attach-portrait">Attach portrait</button>' : ''}
             </div>
         </div>
         <div class="llma-panel-memories">
@@ -1074,10 +1075,43 @@ function llmaRenderAssistantPanel(assistantId) {
         llmaInstructions.edit(assistantId);
     });
     inner.querySelector('[data-action="switch"]')?.addEventListener('click', () => llmaShowWelcome());
+    inner.querySelector('[data-action="attach-portrait"]')?.addEventListener('click', () => llmaAttachCharacterPortrait(assistant));
 
     // Populate the freshly-created asset list (derived from current messages)
     if (typeof llmaRenderAssetSidebar === 'function') {
         llmaRenderAssetSidebar();
+    }
+}
+
+/** Only profiles with a character sheet and an uploaded Swarm portrait can attach it. */
+function llmaCharacterPortraitUrl(assistant) {
+    if (!assistant?.avatar || !Object.keys(assistant.characterSheet || {}).length) return null;
+    try {
+        const url = new URL(assistant.avatar, window.location.origin);
+        return url.origin === window.location.origin && /^\/(View|Output)\/(?:[^/]+\/)?llm_assistant\/avatars\/[^/]+$/.test(url.pathname) ? url : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Add the portrait to the composer. It is sent only if the user sends the message. */
+async function llmaAttachCharacterPortrait(assistant) {
+    const url = llmaCharacterPortraitUrl(assistant);
+    if (!url) return;
+    const threadId = LLMAState.activeThreadId;
+    try {
+        const response = await fetch(url, { mode: 'same-origin', redirect: 'error' });
+        if (!response.ok) throw new Error('Portrait unavailable');
+        const data = await response.blob();
+        if (!data.type.startsWith('image/')) throw new Error('Portrait unavailable');
+        if (LLMAState.activeThreadId !== threadId || (LLMAState.activeThreadAssistantId || LLMAState.activeAssistantId) !== assistant.id) return;
+        if (LLMAState.attachedImage) {
+            llmaShowToast(translate('Remove the current attachment before adding the portrait.'), 'info');
+            return;
+        }
+        await llmaHandleAttach(new File([data], url.pathname.split('/').pop(), { type: data.type }));
+    } catch {
+        llmaShowToast(translate('Could not attach this portrait.'), 'error');
     }
 }
 
@@ -1926,8 +1960,31 @@ function llmaCancelAssistantEditor() {
     return true;
 }
 
+/** Open an editable starter with behavior suited to the selected purpose. */
 function llmaOpenCreateEditor() {
-    llmaShowAssistantEditor(null);
+    const role = document.getElementById('llma-profile-starter')?.value;
+    const starters = {
+        personal: {
+            icon: 'chat',
+            instructions: { chat: 'You are {{assistantName}}, a practical personal assistant. Help organize tasks, make decisions, and draft messages. Ask for details when they affect the result. Use relevant saved preferences when available.\n\n{{userProfile}}' },
+            toolsEnabled: false,
+            memoryExtraction: true
+        },
+        coding: {
+            icon: 'code',
+            instructions: { chat: 'You are {{assistantName}}, a coding partner. Inspect existing code before proposing changes. Keep edits focused, verify with tests when possible, and report exactly what was verified. Ask before destructive workspace changes.' },
+            toolsEnabled: false,
+            memoryExtraction: false
+        },
+        character: {
+            icon: 'creative',
+            instructions: { chat: 'Write as {{assistantName}} in a collaborative fictional scene. Stay in character, respect established events and the character sheet, and leave the other player free to act.' },
+            roleplay: true,
+            toolsEnabled: false,
+            memoryExtraction: false
+        }
+    };
+    llmaShowAssistantEditor(starters[role] || null, role);
 }
 
 // Lazy load: only ask the server for templates the first time the dropdown is interacted with.
@@ -1967,7 +2024,7 @@ function llmaOpenEditorFromTemplate(templateId) {
     llmaShowAssistantEditor(draft);
 }
 
-function llmaShowAssistantEditor(assistant) {
+function llmaShowAssistantEditor(assistant, starter = null) {
     const editor = document.getElementById('llma-asst-editor');
     if (!editor || !llmaCancelAssistantEditor()) return;
     editor.style.display = '';
@@ -2034,6 +2091,19 @@ function llmaShowAssistantEditor(assistant) {
     llmaRenderInstructionTab('chat');
     document.getElementById('llma-instr-mode').value = 'chat';
     editor.querySelectorAll('details').forEach(section => section.open = false);
+    const sheet = document.getElementById('llma-character-sheet');
+    for (const field of sheet.querySelectorAll('[data-character-field]')) {
+        field.value = assistant?.characterSheet?.[field.dataset.characterField] || '';
+    }
+    sheet.open = starter === 'character' || Object.keys(assistant?.characterSheet || {}).length > 0;
+    const starterHint = document.getElementById('llma-profile-starter-hint');
+    const hints = {
+        personal: 'Uses your saved preferences when relevant. Tool access starts off.',
+        coding: 'Switch to Code in chat to select a workspace and use coding tools.',
+        character: 'Roleplay is on. Personal memory extraction and tools start off. Story continuity stays with the chat.'
+    };
+    starterHint.hidden = !hints[starter];
+    starterHint.textContent = hints[starter] ? translate(hints[starter]) : '';
     document.getElementById('llma-instr-test-panel').style.display = 'none';
     document.getElementById('llma-instr-test-input').value = '';
 
@@ -2205,6 +2275,15 @@ function llmaReadAssistantDraft(name) {
         parameters:   {},
     };
     if (extendsId) assistant.extends = extendsId;
+
+    const sheet = {};
+    for (const field of document.querySelectorAll('#llma-character-sheet [data-character-field]')) {
+        const text = field.value.trim();
+        if (text) {
+            sheet[field.dataset.characterField] = text;
+        }
+    }
+    assistant.characterSheet = Object.keys(sheet).length ? sheet : null;
 
     const temp = document.getElementById('llma-asst-temperature');
     const maxTok = document.getElementById('llma-asst-max-tokens');

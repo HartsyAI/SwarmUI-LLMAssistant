@@ -1533,6 +1533,7 @@ public static class ChatEndpoints
                 // fast bail for this lane rather than starting the model anyway.
                 LLMModelInfo modelInfo = await LLMModelLookup.GetByIdAsync(L.Model, session);
                 string systemPrompt = await ResolveInstructionForTurnAsync(instructionId, assistantId, settings, session, thread, false, cts.Token, modelInfo, sharedRecall);
+                systemPrompt += CharacterSheet.Guidance(settings["assistants"]?[assistantId] as JObject, instructionId, thread);
                 // Each lane gets the chat-model style of its own model (the same call as a single-model turn makes in TurnSetupService).
                 systemPrompt = (await LlmAddendumService.ApplyAsync(systemPrompt, session, settings, assistantId, instructionId, L.Model, modelInfo, enabledTools.Count > 0)).Prompt;
                 // The code-mode preamble, sized to this lane's own model.

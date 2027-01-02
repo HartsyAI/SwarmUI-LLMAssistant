@@ -517,6 +517,13 @@
                 <!-- Assistants -->
                 <div class="llma-modal-panel" id="llma-settings-assistants" style="display:none;">
                     <div class="llma-asst-create-row">
+                        <label for="llma-profile-starter" class="translate">Start with</label>
+                        <select id="llma-profile-starter">
+                            <option value="" class="translate">Blank profile</option>
+                            <option value="personal" class="translate">Personal assistant</option>
+                            <option value="coding" class="translate">Coding agent</option>
+                            <option value="character" class="translate">Story character</option>
+                        </select>
                         <button class="basic-button translate" id="llma-create-asst-btn">+ Create Assistant</button>
                         <select id="llma-template-select" class="llma-template-select translate" title="Clone from a starter template">
                             <option value="" class="translate">Clone from template…</option>
@@ -538,7 +545,7 @@
                                 <input type="text" id="llma-asst-name" placeholder="Assistant name" class="translate">
                             </div>
                             <div class="llma-editor-field">
-                                <label for="llma-asst-category" class="translate">Category</label>
+                                <label for="llma-asst-category" class="translate">Icon</label>
                                 <select id="llma-asst-category">
                                     <option value="chat" class="translate">Chat</option>
                                     <option value="vision" class="translate">Vision</option>
@@ -552,7 +559,7 @@
                             <div class="llma-editor-field llma-editor-field-full">
                                 <label for="llma-asst-desc" class="translate">Description</label>
                                 <input type="text" id="llma-asst-desc" placeholder="Short description shown on welcome screen" class="translate">
-                                <div class="small text-muted translate">The description is shown in assistant lists; it is not automatically included in chat instructions. For a character's personality and behavior, use Instructions → Chat below; you can include brief example dialogue.</div>
+                                <div class="small text-muted translate">Shown in the assistant list. Use Instructions for behavior or the character sheet for fictional details.</div>
                             </div>
                             <div class="llma-editor-field llma-editor-field-full">
                                 <label for="llma-asst-extends" class="translate" title="Inherit instructions, parameters, and tools from another assistant. Child assistants can override or add per-model variants without re-typing the parent's defaults.">Inherit from</label>
@@ -561,6 +568,37 @@
                                 </select>
                             </div>
                         </div>
+                        <p id="llma-profile-starter-hint" class="small text-muted" hidden></p>
+                        <details id="llma-character-sheet">
+                            <summary class="translate">Character sheet (optional)</summary>
+                            <p class="small text-muted translate">These details guide chat and image requests made from chat. Story events stay in each chat. Set a portrait under Avatar and color. Attach reference images in chat when the model needs to see them.</p>
+                            <div class="llma-editor-grid llma-character-fields">
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-identity" class="translate">Identity and background</label>
+                                    <textarea id="llma-character-identity" data-character-field="identity" rows="3" maxlength="800" placeholder="A cartographer keeping watch at a remote lighthouse" class="translate"></textarea>
+                                </div>
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-motivation" class="translate">Motivations and values</label>
+                                    <textarea id="llma-character-motivation" data-character-field="motivation" rows="3" maxlength="800" placeholder="Keeps travelers safe at any cost" class="translate"></textarea>
+                                </div>
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-voice" class="translate">Voice and mannerisms</label>
+                                    <textarea id="llma-character-voice" data-character-field="voice" rows="3" maxlength="800" placeholder="Short sentences and dry humor" class="translate"></textarea>
+                                </div>
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-appearance" class="translate">Appearance</label>
+                                    <textarea id="llma-character-appearance" data-character-field="appearance" rows="3" maxlength="800" placeholder="Weathered red coat and brass lantern" class="translate"></textarea>
+                                </div>
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-references" class="translate">Visual reference notes</label>
+                                    <textarea id="llma-character-references" data-character-field="references" rows="3" maxlength="800" placeholder="Keep the coat and lantern consistent across images" class="translate"></textarea>
+                                </div>
+                                <div class="llma-editor-field">
+                                    <label for="llma-character-boundaries" class="translate">Story boundaries</label>
+                                    <textarea id="llma-character-boundaries" data-character-field="boundaries" rows="3" maxlength="800" placeholder="Keep the story cozy and leave my choices to me" class="translate"></textarea>
+                                </div>
+                            </div>
+                        </details>
                         <div class="llma-instr-section">
                             <h5 class="translate">Instructions</h5>
                             <label for="llma-instr-mode" class="translate">Task</label>
@@ -648,7 +686,7 @@
                         <div class="llma-assist-prompt-style-section">
                             <label class="llma-tools-master-toggle translate" title="When on (the default), the automatic memory extractor may save notes from chats with this assistant, if you have turned it on under Settings, Memory. Turn this off for an assistant whose chats should never be remembered.">
                                 <input type="checkbox" id="llma-asst-memory-extraction" checked>
-                                <span class="translate">Save memories from chats with this assistant</span>
+                                <span class="translate">Allow automatic personal memory from these chats</span>
                             </label>
                         </div>
                         <div class="llma-assist-prompt-style-section">
