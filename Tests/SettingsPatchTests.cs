@@ -8,6 +8,40 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class SettingsPatchTests
 {
     [Theory]
+    [InlineData(0, true, false, true, false)]
+    [InlineData(0, true, false, true, true)]
+    [InlineData(1, true, false, true, false)]
+    [InlineData(0, true, true, false, false)]
+    [InlineData(0, true, true, false, true)]
+    [InlineData(0, false, false, false, false)]
+    public void RefreshSwarmieOnlyChangesShippedBuiltInPrompts(int version, bool builtIn, bool edited, bool refresh, bool objectFormat)
+    {
+        JObject settings = SettingsService.DefaultSettings;
+        JObject assistant = (JObject)settings["assistants"]["default"];
+        string prompt = (version == 0 ? DefaultInstructions.LegacySwarmie0 : DefaultInstructions.LegacySwarmie1)
+            .ReplaceLineEndings("\r\n");
+        if (edited)
+        {
+            prompt += "\nUse British spelling.";
+        }
+        assistant["isBuiltIn"] = builtIn;
+        assistant["instructions"]["chat"] = objectFormat
+            ? new JObject { ["default"] = prompt, ["variants"] = new JArray(new JObject { ["text"] = "Keep my variant." }) }
+            : new JValue(prompt);
+        JObject expected = (JObject)settings.DeepClone();
+        if (refresh)
+        {
+            JToken instruction = expected["assistants"]["default"]["instructions"]["chat"];
+            ((JValue)(objectFormat ? instruction["default"] : instruction)).Value = DefaultInstructions.Swarmie;
+        }
+
+        SettingsService.RefreshShippedSwarmie(settings);
+        SettingsService.RefreshShippedSwarmie(settings);
+
+        Assert.True(JToken.DeepEquals(expected, settings));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void GenericSaveCannotCopyAProfileOrDedicatedSettingsIntoEitherLayer(bool shared)
