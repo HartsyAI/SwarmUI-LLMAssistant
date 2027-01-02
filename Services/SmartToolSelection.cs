@@ -115,7 +115,7 @@ internal static class SmartToolSelection
     {
         string shortText = id switch
         {
-            ToolConstants.GenerateImage => "Generate or edit images in SwarmUI. Return URLs. Use an exact installed model, preset or user default. Never guess names. Use images for variations in one call, initImage for edits. Later presets override earlier ones, params override presets, aspect only fills missing dimensions.",
+            ToolConstants.GenerateImage => "Generate or edit images in SwarmUI. Returns URLs. Copy an exact prompt verbatim, without its surrounding JSON quotes or markup. Keep params separate. Use an installed model, preset or user default. Never guess names. Use images for variations and initImage for edits. Later presets override earlier ones, params override presets, aspect fills missing dimensions.",
             ToolConstants.ListImageModels => "List installed image models with exact names, resolutions and prompt tips. Use an exact name for generate_image.",
             ToolConstants.ListPresets => "List saved image presets and their settings. Pass an exact name to generate_image as preset.",
             ToolConstants.ListLoras => "List installed LoRAs and trigger words. Use exact names for image generation.",
