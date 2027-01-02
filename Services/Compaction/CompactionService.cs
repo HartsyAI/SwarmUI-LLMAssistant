@@ -104,6 +104,11 @@ public static class CompactionService
         // An automatic summary must also fit the measured cache. Chunk the transcript using the same
         // checks as an explicit working window, without writing the temporary budget into the profile.
         int target = ContextWindowService.ResidentTarget(modelInfo, profileSettings, profile, path);
+        if (!bounded && target <= profile.SummaryMaxTokens && CompactionPlanner.TranscriptWouldClip(plan.ToSummarize))
+        {
+            modelInfo ??= session is null ? null : await LLMModelLookup.GetByIdAsync(model, session);
+            target = ContextWindowService.Resolve(modelInfo, profileSettings, thread);
+        }
         if (!bounded && target > profile.SummaryMaxTokens)
         {
             profile = profile with { ContextWindow = target };
@@ -153,6 +158,7 @@ public static class CompactionService
                 (ExtendedLLMInput input, string[] offered) = WithEarlierDecisions(original, earlierNotes, profile, ratio);
                 input.MaxTokens = profile.SummaryMaxTokens;
                 input.Temperature = SummaryTemperature;
+                input.EnableThinking = false;
                 if (bounded && !SummaryFitsWindow(profile.ContextWindow, input.SentChars(), ratio, input.MaxTokens))
                 {
                     // The optional gap-check retry may not fit even when the first prompt did.
