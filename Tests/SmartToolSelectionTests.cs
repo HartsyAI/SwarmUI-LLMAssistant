@@ -100,6 +100,7 @@ public class SmartToolSelectionTests
         Assert.Equal(new[] { "generate_image", "my_files", "lookup", "future_tool" }, selected.Select(t => t.Value<string>("id")));
         Assert.Equal(new[] { "file_read", "swarm_docs" }, preview.OmittedTools.Select(t => t.ToString()));
         Assert.True(selected[0].Value<string>("description").Length < image.Value<string>("description").Length);
+        Assert.Contains("Copy an exact prompt verbatim", selected[0].Value<string>("description"));
         Assert.True(JToken.DeepEquals(image["parameters"], selected[0]["parameters"]));
         Assert.Equal(before, image.ToString());
         Assert.Same(tools, SmartToolSelection.Select(tools, Thread("Hi"), null, null));
