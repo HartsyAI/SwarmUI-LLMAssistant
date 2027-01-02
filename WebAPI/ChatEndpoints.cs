@@ -1826,7 +1826,7 @@ public static class ChatEndpoints
 
     /// <summary>Summarizes the start of the active branch first when the conversation has grown to the configured share of the model's window
     /// (<c>parameters.autoCompact</c>, <c>parameters.compactThreshold</c>), and says so on the socket (<c>compacting</c>, then <c>compaction</c>).
-    /// A model with no known window, a short conversation or a switched-off setting does nothing. A failed summary never fails the reply: the
+    /// A model with no known window, a short conversation or a switched-off setting does nothing. If a local summary fails, an oversized replay would risk a full CPU fallback. For other providers, the
     /// chat goes on with its full history and the client is told (<c>compactionFailed</c>). Returns the thread as it should now be read.</summary>
     internal static async Task<JObject> AutoCompactIfDueAsync(Func<JObject, Task> notify, Session session, string threadId, JObject thread, string model, LLMModelInfo modelInfo,
         JObject settings, string systemPrompt, CancellationToken ct, int toolTokens = 0, JObject rawInput = null, int replyTokens = 0)
@@ -1864,6 +1864,12 @@ public static class ChatEndpoints
         }
         catch (Exception ex)
         {
+            if (modelInfo?.Provider == "hartsy-local")
+            {
+                Logs.Warning($"[LLMAssistant] Compacting local chat {threadId} failed: {ex.Message}");
+                await Notify(notify, new JObject { ["compactionFailed"] = ex.Message });
+                throw new SwarmReadableErrorException("Could not shorten this chat. Free GPU memory or compact the chat manually, then retry. " + ex.Message);
+            }
             Logs.Warning($"[LLMAssistant] Compacting chat {threadId} failed, so the reply goes on with the full history: {ex.Message}");
             await Notify(notify, new JObject { ["compactionFailed"] = ex.Message });
             return thread;
