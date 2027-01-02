@@ -668,3 +668,7 @@ input[type="color"]#llma-asst-color {
 .llma-tool-list-wrap .llma-tool-list-info { flex: 1 1 14rem; overflow-wrap: anywhere; }
 .llma-tool-details summary { color: var(--text-soft); font-size: 0.85rem; cursor: pointer; }
 .llma-tool-details .llma-tool-list-desc { display: block; font-size: 0.9rem; margin-top: 6px; white-space: pre-wrap; }
+
+@media (max-width: 600px) {
+    .llma-character-fields { grid-template-columns: minmax(0, 1fr); }
+}
