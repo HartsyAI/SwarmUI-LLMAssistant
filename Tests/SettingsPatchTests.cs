@@ -8,6 +8,35 @@ namespace Hartsy.Extensions.LLMAssistant.Tests;
 public class SettingsPatchTests
 {
     [Theory]
+    [InlineData(0, true, false, true)]
+    [InlineData(1, true, false, true)]
+    [InlineData(0, true, true, false)]
+    [InlineData(0, false, false, false)]
+    public void RefreshSwarmieOnlyChangesShippedBuiltInPrompts(int version, bool builtIn, bool edited, bool refresh)
+    {
+        JObject settings = SettingsService.DefaultSettings;
+        JObject assistant = (JObject)settings["assistants"]["default"];
+        string prompt = (version == 0 ? DefaultInstructions.LegacySwarmie0 : DefaultInstructions.LegacySwarmie1)
+            .ReplaceLineEndings("\r\n");
+        if (edited)
+        {
+            prompt += "\nUse British spelling.";
+        }
+        assistant["isBuiltIn"] = builtIn;
+        assistant["instructions"]["chat"] = prompt;
+        JObject expected = (JObject)settings.DeepClone();
+        if (refresh)
+        {
+            expected["assistants"]["default"]["instructions"]["chat"] = DefaultInstructions.Swarmie;
+        }
+
+        SettingsService.RefreshShippedSwarmie(settings);
+        SettingsService.RefreshShippedSwarmie(settings);
+
+        Assert.True(JToken.DeepEquals(expected, settings));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void GenericSaveCannotCopyAProfileOrDedicatedSettingsIntoEitherLayer(bool shared)
